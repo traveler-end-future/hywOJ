@@ -556,12 +556,11 @@ def self_is_block(s):
 
 # ---------- 讨论区 ----------
 def create_post(uid, username, board, problem_id, title, content, is_admin=False):
-    board = board if board in ("academic", "problem", "notice") else "academic"
+    # 公告版块已下线：只保留学术版与题目版（历史 notice 帖子在迁移时并入学术版）
+    board = board if board in ("academic", "problem") else "academic"
     pid = int(problem_id or 0) if board == "problem" else 0
     if board == "problem" and pid <= 0:
         return None, "题目版必须选择题目编号"
-    if board == "notice" and not is_admin:
-        return None, "站务板仅管理员可发布公告"
     title, content = (title or "").strip(), (content or "").strip()
     if not title or not content:
         return None, "标题和内容不能为空"
@@ -589,10 +588,24 @@ def list_posts(board=None, problem_id=None, limit=100):
         conds.append("problem_id=?"); vals.append(int(problem_id))
     where = (" WHERE " + " AND ".join(conds)) if conds else ""
     rows = conn.execute("SELECT d.*,(SELECT COUNT(*) FROM discussion_replies r WHERE r.post_id=d.id) AS replies "
-                        "FROM discussions d" + where + " ORDER BY d.id DESC LIMIT ?",
+                        "FROM discussions d" + where + " ORDER BY COALESCE(d.pinned,0) DESC, d.id DESC LIMIT ?",
                         vals + [limit]).fetchall()
     conn.close()
     return rows
+
+
+def set_post_pinned(pid, on, actor_name=""):
+    """置顶 / 撤销置顶（讨论管理员操作）。"""
+    conn = db()
+    row = conn.execute("SELECT id,title FROM discussions WHERE id=?", (int(pid or 0),)).fetchone()
+    if not row:
+        conn.close()
+        return False, "讨论不存在"
+    conn.execute("UPDATE discussions SET pinned=?,pinned_at=? WHERE id=?",
+                 (1 if on else 0, _now_str() if on else "", row["id"]))
+    conn.commit()
+    conn.close()
+    return True, ("已置顶" if on else "已撤销置顶")
 
 
 def get_post(pid):
@@ -604,6 +617,73 @@ def get_post(pid):
 
 def list_notices(limit=5):
     return list_posts("notice", limit=limit)
+
+
+# ---------- 名人名言（首页随机展示，后台可维护）----------
+_QUOTE_CACHE = {"ts": 0.0, "rows": []}
+
+
+def list_quotes():
+    conn = db()
+    rows = conn.execute("SELECT * FROM quotes ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def add_quote(text, author="", by_uid=0):
+    text = (text or "").strip()
+    author = (author or "").strip()
+    if not text:
+        return None, "名言内容不能为空"
+    if len(text) > 500:
+        return None, "名言不能超过 500 个字符"
+    if len(author) > 60:
+        return None, "署名不能超过 60 个字符"
+    conn = db()
+    cur = conn.execute("INSERT INTO quotes (text,author,created_by) VALUES (?,?,?)",
+                       (text, author, int(by_uid or 0)))
+    conn.commit()
+    conn.close()
+    _QUOTE_CACHE["ts"] = 0.0
+    return cur.lastrowid, ""
+
+
+def delete_quote(qid):
+    conn = db()
+    conn.execute("DELETE FROM quotes WHERE id=?", (int(qid or 0),))
+    conn.commit()
+    conn.close()
+    _QUOTE_CACHE["ts"] = 0.0
+    return True, "已删除"
+
+
+def random_quote():
+    """随机取一条名言（30 秒缓存，避免首页每刷一次打一次库）。"""
+    import time as _t
+    now = _t.time()
+    if now - _QUOTE_CACHE["ts"] >= 30 or not _QUOTE_CACHE["rows"]:
+        conn = db()
+        rows = [dict(r) for r in conn.execute("SELECT text,author FROM quotes").fetchall()]
+        conn.close()
+        _QUOTE_CACHE["ts"] = now
+        _QUOTE_CACHE["rows"] = rows
+    rows = _QUOTE_CACHE["rows"]
+    if not rows:
+        return None
+    import random as _r
+    return _r.choice(rows)
+
+
+# ---------- Rating 排名 ----------
+def rating_rank(limit=100, offset=0):
+    conn = db()
+    rows = conn.execute(
+        "SELECT uid,username,nickname,rating,rating_max FROM users "
+        "WHERE is_banned=0 ORDER BY COALESCE(rating,1500) DESC, uid ASC LIMIT ? OFFSET ?",
+        (int(limit), int(offset))).fetchall()
+    total = conn.execute("SELECT COUNT(*) FROM users WHERE is_banned=0").fetchone()[0]
+    conn.close()
+    return [dict(r) for r in rows], total
 
 
 def list_replies(pid):
@@ -993,6 +1073,7 @@ TICKET_TYPES = (
     ("article", "专栏 / 题解审核", False),
     ("solution", "申请/撤销题解", False),
     ("contest", "申请比赛", False),
+    ("publish", "申请题目公开", False),
     ("perm", "权限变更", False),
     ("deactivate", "申请注销", False),
 )
@@ -1007,7 +1088,7 @@ PROBLEM_IMPROVE_ITEMS = (
     ("other", "其它题目相关事项"),
 )
 PROBLEM_IMPROVE_LABELS = dict(PROBLEM_IMPROVE_ITEMS)
-TICKET_PROBLEM_KINDS = ("problem", "solution")   # 可关联题目的工单类型
+TICKET_PROBLEM_KINDS = ("problem", "solution", "publish")   # 可关联题目的工单类型
 
 # 工单状态：区分「处理完毕关闭」与「无意义/不予处理关闭」
 TICKET_STATUSES = (
@@ -1049,8 +1130,49 @@ def unfinished_ticket_count(uid, kind=None):
     return n
 
 
+def parse_perm_items(raw, default_target="", default_action=""):
+    """把「perm_items」解析成 [(target, action), ...]。
+
+    前端既可以提交多行 `perm_items`（如 `problem:grant`、`mute:revoke`），也可以只提交
+    旧式的 perm_target / perm_action 两个字段；两种写法都能用。
+    """
+    items = []
+    if isinstance(raw, (list, tuple)):
+        seq = raw
+    else:
+        seq = [x for x in re.split(r"[,;\n]+", str(raw or "")) if x.strip()]
+    for it in seq:
+        if isinstance(it, (list, tuple)) and len(it) >= 2:
+            t, a = str(it[0]).strip(), str(it[1]).strip()
+        else:
+            parts = str(it).strip().split(":")
+            if len(parts) < 2:
+                continue
+            t, a = parts[0].strip(), parts[1].strip()
+        if a == "unmute":
+            t, a = "mute", "revoke"
+        if t not in dict(PERM_TARGETS) or a not in ("grant", "revoke"):
+            continue
+        if (t, a) not in items:
+            items.append((t, a))
+    if not items and default_target in dict(PERM_TARGETS):
+        a = default_action if default_action in ("grant", "revoke") else "grant"
+        items = [(default_target, a)]
+    return items
+
+
+def perm_items_of(t):
+    """读取工单上的多项权限申请；老工单退回 perm_target/perm_action。"""
+    raw = (t["perm_items"] if "perm_items" in t.keys() else "") or ""
+    items = parse_perm_items(raw) if raw else []
+    if not items:
+        items = parse_perm_items("", t["perm_target"] or "", t["perm_action"] or "grant")
+    return items
+
+
 def create_ticket(uid, username, kind, title, content, problem_id=0, contest_id=0,
-                  perm_target="", perm_action="", improve_item="", article_id=0, mute_days=0):
+                  perm_target="", perm_action="", improve_item="", article_id=0, mute_days=0,
+                  perm_items=""):
     kind = kind if kind in TICKET_TYPE_LABELS else "consult"
     title, content = (title or "").strip(), (content or "").strip()
     if not title or not content:
@@ -1071,16 +1193,24 @@ def create_ticket(uid, username, kind, title, content, problem_id=0, contest_id=
         # 禁言期间同一时间只允许一个处理中的权限变更工单（其它工单不阻塞申诉）
         if unfinished_ticket_count(uid, kind="perm") > 0:
             return None, "禁言期间同时只能有一个处理中的工单，请等待当前工单处理完毕"
+    items = []
     if kind == "perm":
-        if perm_action == "unmute":      # 兼容旧表单：申请解除禁言
-            perm_target, perm_action = "mute", "revoke"
-        if perm_target not in dict(PERM_TARGETS):
-            perm_target = ""
-        perm_action = perm_action if perm_action in ("grant", "revoke") else "grant"
-        if perm_target == "mute" and perm_action == "grant" and muted:
+        # 每个用户每天最多 1 个权限变更工单；一次可以申请多项（获得 / 解除可混合）
+        conn = db()
+        today_n = conn.execute(
+            "SELECT COUNT(*) FROM tickets WHERE uid=? AND kind='perm' "
+            "AND date(created_at)=date('now','localtime')", (uid,)).fetchone()[0]
+        conn.close()
+        if today_n >= 1:
+            return None, "每个用户每天只能提交 1 个权限变更工单，请明天再来"
+        items = parse_perm_items(perm_items, perm_target, perm_action)
+        if not items:
+            return None, "请至少选择一项要申请获得或解除的权限"
+        if muted and ("mute", "grant") in items:
             return None, "你已处于禁言状态，无需再次申请禁言"
+        perm_target, perm_action = items[0]
     else:
-        perm_target, perm_action = "", ""
+        perm_target, perm_action, items = "", "", []
 
     # 关联项按类型规范化：题目类工单只带题号、比赛类工单只带比赛号，其余一律清空。
     # 这样即便前端误提交/伪造，申请比赛工单也不会关联题目。
@@ -1112,6 +1242,20 @@ def create_ticket(uid, username, kind, title, content, problem_id=0, contest_id=
         if not conn.execute("SELECT 1 FROM problems WHERE id=?", (pid,)).fetchone():
             conn.close()
             return None, "相关题目不存在，请重新选择"
+    if kind == "publish":
+        if pid <= 0:
+            conn.close()
+            return None, "「申请题目公开」必须选择题目"
+        prow = conn.execute("SELECT owner_uid,domain FROM problems WHERE id=?", (pid,)).fetchone()
+        if not prow:
+            conn.close()
+            return None, "相关题目不存在，请重新选择"
+        if int(prow["owner_uid"] or 0) != int(uid):
+            conn.close()
+            return None, "只能申请公开自己创建的题目"
+        if normalize_domain(prow["domain"]) == "public":
+            conn.close()
+            return None, "该题目已经是公开状态，无需申请"
     if kind == "article":
         pid, cid = 0, 0
         if aid_rel <= 0:
@@ -1121,9 +1265,12 @@ def create_ticket(uid, username, kind, title, content, problem_id=0, contest_id=
             conn.close()
             return None, "要审核的文章不存在"
     cur = conn.execute("""INSERT INTO tickets (uid,username,kind,problem_id,contest_id,title,content,
-        perm_target,perm_action,improve_item,article_id,mute_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        perm_target,perm_action,perm_items,improve_item,article_id,mute_days)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (uid, username, kind, pid, cid, title, content,
-                        perm_target, perm_action, improve_item, aid_rel, mute_days))
+                        perm_target, perm_action,
+                        json.dumps([{"target": t_, "action": a_} for t_, a_ in items], ensure_ascii=False),
+                        improve_item, aid_rel, mute_days))
     conn.commit()
     conn.close()
     tid = cur.lastrowid
@@ -1226,7 +1373,7 @@ def set_ticket_status(tid, status, actor=None, note=""):
 
 
 def approve_perm_ticket(tid, actor):
-    """处理权限变更工单：授予/解除目标权限，或解除禁言。"""
+    """处理权限变更工单：逐个执行申请项（可同时授予与解除，也可申请/解除禁言）。"""
     t = get_ticket(tid)
     if not t or t["kind"] != "perm":
         return False, "工单不存在或不是权限变更工单"
@@ -1234,50 +1381,79 @@ def approve_perm_ticket(tid, actor):
         return False, "不能审批自己提交的权限变更工单，请由其他管理员处理"
     if (t["status"] or "") not in ("open", "processing"):
         return False, "该工单已经处理完毕，不能重复审批"
-    target = (t["perm_target"] or "").strip()
-    action = (t["perm_action"] or "grant").strip()
     conn = db()
     u = conn.execute("SELECT * FROM users WHERE uid=?", (t["uid"],)).fetchone()
     conn.close()
     if not u:
         return False, "申请人不存在"
-    if action == "unmute" or (target == "mute" and action == "revoke"):
-        unmute_user(t["uid"])
-        msg = "已解除该用户的禁言。"
-    elif target == "mute" and action == "grant":
-        try:
-            days = max(0, min(30, int(_uval(t, "mute_days", 0) or 0)))
-        except (TypeError, ValueError):
-            days = 7
-        ok, err = mute_user(t["uid"], days=days,
-                            reason=f"本人申请禁言（工单 #{tid}）", by_uid=actor["uid"])
-        if not ok:
-            return False, err
-        msg = f"已按本人申请禁言{'永久' if days <= 0 else str(days) + ' 天'}。"
-    elif target == "mute":
-        return False, "「禁言状态」只能申请解除或本人自请禁言"
-    elif target in dict(PERM_TARGETS):
-        # 授予/解除管理权限本身也需要资格：超级管理员、持有「分配权限」的人，
-        # 或已经拥有该项权限的人。但 backup / grant 两项只有超级管理员能动
-        # （否则拿到「分配权限」的人就能自己造一个「备份」权限出来）。
-        is_super = int(actor.get("uid") or 0) == 1
-        if target in SUPER_ONLY_PERMS and not is_super:
-            return False, "「%s」只有超级管理员可以授予或撤销" % dict(PERM_TARGETS)[target]
-        if not is_super and not (has_perm(actor, "grant") or has_perm(actor, target)):
-            return False, "你没有授予/解除该权限的资格"
-        give = (action == "grant")
-        cur = get_perms(t["uid"])
-        cur[target] = give
-        set_perms(t["uid"], cur, actor_uid=actor.get("uid") or 0)
+    items = perm_items_of(t)
+    if not items:
+        return False, "工单未指定有效的权限项"
+    is_super = int(actor.get("uid") or 0) == 1
+    done_msgs, fails = [], []
+    cur_perms = get_perms(t["uid"])
+    for target, action in items:
+        if target == "mute":
+            if action == "revoke" or action == "unmute":
+                unmute_user(t["uid"])
+                done_msgs.append("已解除该用户的禁言")
+            else:
+                try:
+                    days = max(0, min(30, int(_uval(t, "mute_days", 0) or 0)))
+                except (TypeError, ValueError):
+                    days = 7
+                ok, err = mute_user(t["uid"], days=days,
+                                    reason=f"本人申请禁言（工单 #{tid}）", by_uid=actor["uid"])
+                if not ok:
+                    fails.append(err)
+                else:
+                    done_msgs.append("已按本人申请禁言%s" % ("永久" if days <= 0 else str(days) + " 天"))
+            continue
         label = dict(PERM_TARGETS)[target]
-        msg = f"已{'授予' if give else '解除'}该用户的「{label}」权限。"
+        # backup / grant 只有超管能动；其他人需要「分配权限」或已拥有该项
+        if target in SUPER_ONLY_PERMS and not is_super:
+            fails.append("「%s」只有超级管理员可以授予或撤销" % label)
+            continue
+        if not is_super and not (has_perm(actor, "grant") or has_perm(actor, target)):
+            fails.append("你没有授予/解除「%s」的资格" % label)
+            continue
+        give = (action == "grant")
+        cur_perms[target] = give
+        set_perms(t["uid"], cur_perms, actor_uid=actor.get("uid") or 0)
+        done_msgs.append("已%s「%s」权限" % ("授予" if give else "解除", label))
         notify(t["uid"], "system", f"权限变更：{label} 已{'授予' if give else '解除'}",
                body=f"处理人：{actor['username']}", link=f"/ticket/{tid}",
                actor_uid=actor["uid"], actor_name=actor["username"])
-    else:
-        return False, "工单未指定有效的权限项"
+    if not done_msgs:
+        return False, "；".join(fails) or "没有可执行的申请项"
+    msg = "；".join(done_msgs) + "。"
+    if fails:
+        msg += " 未执行：" + "；".join(fails) + "。"
+    add_ticket_reply(tid, actor["uid"], actor["username"], msg, is_admin=True)
+    set_ticket_status(tid, "done" if not fails else "processing", actor=actor, note=msg)
+    return True, msg
+
+
+def approve_publish_ticket(tid, actor):
+    """通过「申请题目公开」工单：把题目设为公开。"""
+    t = get_ticket(tid)
+    if not t or t["kind"] != "publish":
+        return False, "工单不存在或不是「申请题目公开」工单"
+    if (t["status"] or "") not in ("open", "processing"):
+        return False, "该工单已经处理完毕，不能重复审批"
+    pid = int(t["problem_id"] or 0)
+    conn = db()
+    prow = conn.execute("SELECT id FROM problems WHERE id=?", (pid,)).fetchone() if pid > 0 else None
+    conn.close()
+    if not prow:
+        return False, "相关题目不存在"
+    set_problem_domain(pid, "public")
+    msg = "已通过申请，题目 #%d 已设为公开。" % pid
     add_ticket_reply(tid, actor["uid"], actor["username"], msg, is_admin=True)
     set_ticket_status(tid, "done", actor=actor, note=msg)
+    notify(t["uid"], "system", "题目公开申请已通过",
+           body=f"题目 #{pid} 已设为公开。处理人：{actor['username']}",
+           link=f"/problem/{pid}", actor_uid=actor["uid"], actor_name=actor["username"])
     return True, msg
 
 

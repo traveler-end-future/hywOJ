@@ -48,6 +48,7 @@ class GetAdminRoutesMixin:
                                       f'<p class="meta" style="margin-top:4px">以指定用户的名义建题，不需要登录该账号；'
                                       f'题目会出现在该用户的「出题人」名下。</p>')
                 body = f"""<h1>创建题目</h1><div class="quota">{quota}{' · 管理权限无限制' if can_admin else ''}</div>
+{'<div class="warnbox">普通用户创建的题目默认是<b>隐藏</b>的：只有你自己与题目管理员能看到。题面与数据确认无误后，可在题目页提交「申请题目公开」工单。</div>' if not can_admin else ''}
 <div class="card"><form method="post" action="/create_problem" enctype="multipart/form-data" data-big-upload>
 <label>题目标题</label><input name="title" required>
 {provider_field}{dom_field}
@@ -108,7 +109,8 @@ class GetAdminRoutesMixin:
             is_super = (user["uid"] == 1)
             job = job_snapshot()
             job_html = ""
-            if job["task_count"]:
+            # 重测队列状态只给有重测权限的人看，避免越权泄露
+            if job["task_count"] and P["rejudge"]:
                 _open = job["unfinished"]
                 job_html = (
                     f'<div class="jobbox"><b>重测队列</b> · 未完成任务 {_open} 个'
@@ -159,6 +161,8 @@ class GetAdminRoutesMixin:
                 ct_rows += f"""<tr><td>{ct['id']}</td><td><a href="/contest/{ct['id']}">{esc(ct['title'])}</a></td>
 <td class="meta">{esc(ct['nickname'] or ct['owner_uid'])}</td><td>{self.domain_badge(cur_dom)}</td>
 <td class="btnline">{ct_ops}</td></tr>"""
+            # 谁能看用户 IP：超管，或「高级管理 + 用户管理」
+            can_see_ip = bool(is_super or (core.is_senior(user) and P["user"]))
             user_rows = ""
             user_list, user_pager = self.paginate(
                 c.execute("SELECT * FROM users ORDER BY uid").fetchall(), key="upage")
@@ -177,15 +181,17 @@ class GetAdminRoutesMixin:
                 credit_cls = "credit-low" if credit < 100 else "credit-num"
                 credit_html = (f'<b class="{credit_cls}">{credit}</b>'
                                f' <span class="meta">/ 100</span>')
+                lvl = core.user_level(dict(u))
+                lvl_html = f'<span class="level-{lvl}">{core.LEVEL_LABELS[lvl]}</span>'
                 if u["is_banned"]:
-                    st = '<span class="banned">已封禁</span>' + ("（申请注销）" if u["self_banned"] else "（管理员封禁）")
+                    st = lvl_html + ' <span class="banned">已封禁</span>' + ("（申请注销）" if u["self_banned"] else "（管理员封禁）")
                     act = (f'<form class="inline" method="post" action="/admin/unban_user">'
                            f'<input type="hidden" name="uid" value="{u["uid"]}">'
                            f'<button class="btn sm" type="submit">解封</button></form>')
-                elif u["is_admin"] or u["uid"] == 1:
-                    st, act = "正常", '<span class="meta">不可封禁/禁言/处罚/改名/重置密码</span>'
+                elif lvl == "super":
+                    st, act = lvl_html, '<span class="meta">不可封禁/禁言/处罚/改名/重置密码</span>'
                 else:
-                    st = "普通用户" + (" · 有管理权限" if core.has_any_perm(dict(u)) else "")
+                    st = lvl_html
                     act = ""
                     if P["user"]:
                         act = (f'<form class="inline" method="post" action="/admin/ban_user" '
@@ -226,8 +232,10 @@ class GetAdminRoutesMixin:
                                 f'<button class="btn red sm" type="submit" '
                                 f'onclick="var r=prompt(\'处罚原因（会记录并通知本人）：\',\'\'); if(r===null){{return false;}} '
                                 f'this.form.reason.value=r; return true;">处罚</button></form>')
+                # 勾选：超管行不可选；高级管理行只有超管能勾（防止普通管理员批量删掉高级管理）
+                can_sel = (lvl != "super") and (lvl != "senior" or is_super)
                 chk = ('<td><input type="checkbox" form="bulkUsers" name="uids" value="%d"></td>' % u["uid"]
-                       if not (u["is_admin"] or u["uid"] == 1) else "<td></td>")
+                       if can_sel else "<td></td>")
                 # 账号维护：改名 / 重置密码（拥有「用户」权限即可，但超级管理员 UID 1 不可动）
                 acct = ""
                 if P["user"] and u["uid"] != core.ADMIN_UID:
@@ -243,8 +251,15 @@ class GetAdminRoutesMixin:
                              f'<input type="hidden" name="uid" value="{u["uid"]}">'
                              f'<input type="hidden" name="length" value="12">'
                              f'<button class="btn orange sm" type="submit">重置密码</button></form>')
+                ip_cell = ""
+                if can_see_ip:
+                    lip = (u["last_ip"] or "").strip()
+                    lan = core.is_private_ip(lip) or bool(u["last_ip_lan"] if "last_ip_lan" in u.keys() else 0)
+                    ip_cell = ('<td class="meta"><code>%s</code>%s</td>'
+                               % (esc(lip or "—"),
+                                  ' <span class="lan-badge" title="内网地址（同一出口可能有很多人）">内网</span>' if (lip and lan) else ""))
                 user_rows += f"""<tr>{chk}<td>{u['uid']}</td><td>{self.shown(u)}</td><td>{esc(u['nickname'])}</td>
-<td>{st}{mute_tag}{cheat_tag}</td><td>{credit_html}</td><td class="meta">{u['created_at']}</td><td class="btnline">{acct}{act}</td></tr>"""
+<td>{st}{mute_tag}{cheat_tag}</td><td>{credit_html}</td>{ip_cell}<td class="meta">{u['created_at']}</td><td class="btnline">{acct}{act}</td></tr>"""
             rejudge_card = ""
             if P["rejudge"]:
                 _rs = core.slot_stats()
@@ -292,17 +307,27 @@ class GetAdminRoutesMixin:
 <p class="meta">全站题单（含隐藏）。可以进题单查看内容，也可以直接删除；删除不会影响题目本身。</p>
 <table><tr><th>ID</th><th>标题</th><th>创建者</th><th>题目数</th><th>域</th><th>操作</th></tr>
 {lrows or '<tr><td colspan="6">暂无题单</td></tr>'}</table>{l_pager}</div>"""
+            _can_del = bool(is_super or (core.is_senior(user) and P["user"]))
+            _del_hint = "「彻底删除」不可恢复。" if _can_del else "该操作不可恢复。"
             user_card = (f"""<div class="card"><h2>用户管理</h2>
 <p class="meta">每行可直接「改名」（用户目录会一起改名，历史提交/专栏/讨论署名同步更新）或「重置密码」
 （生成随机串并在下一页显示一次，该用户会被强制下线，适合用户忘记密码时使用）。</p>
 <form id="bulkUsers" method="post" action="/admin/bulk_user" class="row" style="align-items:end;margin-bottom:10px"
-  onsubmit="return confirm('对勾选的用户执行批量操作？「彻底删除」不可恢复。')">
+  onsubmit="return confirm('对勾选的用户执行批量操作？{_del_hint}')">
 <div><label>批量操作</label><select name="action">
 <option value="ban">批量封禁</option><option value="unban">批量解封</option>
-{'<option value="delete">彻底删除（含全部内容）</option>' if is_super else ''}</select></div>
+{'<option value="delete">彻底删除（含全部内容）</option>' if _can_del else ''}</select></div>
 <div style="flex:0 0 auto"><button class="btn red" type="submit">执行</button></div>
 </form>
-<table><tr><th></th><th>UID</th><th>用户名</th><th>昵称</th><th>状态</th><th>信用分</th><th>注册时间</th><th>操作</th></tr>
+{f'''<form method="post" action="/admin/uid_ban" class="row" style="align-items:end;margin-bottom:6px"
+  onsubmit="return confirm('按 UID / UID 区间封禁？该区间内已存在的账号会被立即封禁，之后落在该区间的新注册也会被拒绝。')">
+<div><label>按 UID 封禁（单个或区间）</label><input name="spec" placeholder="12 或 20-40" required></div>
+<div><label>原因</label><input name="reason" placeholder="可选，例如：脚本批量注册"></div>
+<div style="flex:0 0 auto"><button class="btn red" type="submit">封禁该 UID 段</button></div></form>
+<p class="meta" style="margin:0 0 10px">区间封禁用来挡脚本：脚本注册到的 UID 落在区间里时会直接被判为封禁账号。
+已存在的区间记录可在「安全」选项卡解除。</p>''' if P["user"] else ''}
+<table><tr><th></th><th>UID</th><th>用户名</th><th>昵称</th><th>权限</th><th>信用分</th>
+{('<th>最后登录 IP</th>' if can_see_ip else '')}<th>注册时间</th><th>操作</th></tr>
 {user_rows}</table>{user_pager}</div>""" if P["user"] else "")
             discuss_card = ""
             if P["discuss"]:
@@ -311,10 +336,15 @@ class GetAdminRoutesMixin:
                     c.execute("SELECT d.*,u.username FROM discussions d LEFT JOIN users u ON d.uid=u.uid "
                               "ORDER BY d.id DESC").fetchall(), key="dpage")
                 for d in d_list:
-                    label = ("题目 #%d" % d["problem_id"]) if d["board"] == "problem" else ("公告" if d["board"] == "notice" else "学术")
+                    label = ("题目 #%d" % d["problem_id"]) if d["board"] == "problem" else "学术"
+                    is_pin = bool("pinned" in d.keys() and d["pinned"])
+                    pin_badge = '<span class="pin-badge">置顶</span>' if is_pin else ""
                     drows += f"""<tr><td><input type="checkbox" form="bulkDisc" name="ids" value="{d['id']}"></td>
-<td>{d['id']}</td><td>{label}</td><td><a href="/discuss/{d['id']}">{esc(d['title'])}</a></td>
+<td>{d['id']}</td><td>{label}</td><td>{pin_badge}<a href="/discuss/{d['id']}">{esc(d['title'])}</a></td>
 <td class="meta">{esc(d['username'] or d['uid'])}</td><td>
+<form class="inline" method="post" action="/discuss/{d['id']}/pin">
+<input type="hidden" name="on" value="{0 if is_pin else 1}">
+<button class="btn blue sm" type="submit">{"撤销置顶" if is_pin else "置顶"}</button></form>
 <form class="inline" method="post" action="/discuss/{d['id']}/delete" onsubmit="return confirm('删除该讨论？')">
 <button class="btn red sm" type="submit">删除</button></form></td></tr>"""
                 discuss_card = f"""<div class="card"><h2>讨论管理</h2>
@@ -397,15 +427,23 @@ class GetAdminRoutesMixin:
                                 f'<input type="checkbox" name="p_{k}" value="1" '
                                 f'{"checked" if perms.get(k) else ""}> {esc(lbl)}</label>')
                     checks = "".join(items)
-                    prows += f"""<div class="post-item"><b>UID {u['uid']} · {esc(u['username'])}</b>
-<form method="post" action="/admin/set_perms" style="margin-top:6px">
-<input type="hidden" name="uid" value="{u['uid']}">{checks}
-<button class="btn sm" type="submit" style="margin-left:10px">保存权限</button></form></div>"""
+                    senior_chk = (
+                        '<label style="display:inline-block;margin-left:6px;color:#1d6fc4">'
+                        '<input type="checkbox" name="is_senior" value="1" '
+                        f'{"checked" if perms.get("is_senior") else ""} '
+                        f'{"disabled" if not is_super else ""} '
+                        'title="仅超级管理员可设置"> 高级管理</label>')
+                    prows += f"""<div class="post-item"><b>UID {u['uid']} · {esc(u['username'])}</b></div>
+<form method="post" action="/admin/set_perms" style="margin-top:2px">
+<input type="hidden" name="uid" value="{u['uid']}">{checks}{senior_chk}
+<button class="btn sm" type="submit" style="margin-left:10px">保存权限</button></form>"""
                 _title = "权限分配（超级管理员）" if is_super else "权限分配（你持有「分配权限」）"
                 _hint = ("勾选即授予对应管理权限；超级管理员 UID 1 恒有全部权限，不可修改。"
+                         "勾选「高级管理」可把该用户升为高级管理（仅超级管理员可设置）："
+                         "额外获得批量永久删号、查看 IP/封禁、提交相关权限附带重测、持「备份权限」时可导入备份。"
                          if is_super else
-                         "你可以给他人分配上面的常规管理权限；置灰的「备份服务器数据」「分配权限」"
-                         "两项只有超级管理员能授予或撤销。")
+                         "你可以给他人分配上面的常规管理权限；置灰的「备份权限」「分配权限」"
+                         "两项与「高级管理」开关只有超级管理员能设置。")
                 perm_card = f"""<div class="card"><h2>{_title}</h2>
 <p class="meta">{_hint}</p>
 {prows or '<p class="meta">暂无其他用户</p>'}{q_pager}</div>"""
@@ -529,7 +567,7 @@ class GetAdminRoutesMixin:
                             f'{an_html}</div>')
 
             ip_card = ""
-            if is_super:
+            if can_see_ip:
                 bans = core.list_ip_bans()
                 ban_rows = "".join(
                     f'<tr><td><code>{esc(b["ip"])}</code></td><td class="meta">{esc(b["reason"])}</td>'
@@ -539,16 +577,29 @@ class GetAdminRoutesMixin:
                     f'<button class="btn sm" type="submit">解封</button></form></td></tr>' for b in bans)
                 ip_rows = ""
                 for r_ in core.users_with_ip()[:100]:
-                    ip_rows += (f'<tr><td><code>{esc(r_["last_ip"])}</code></td><td>{r_["n"]}</td>'
+                    lan = bool(r_.get("lan")) or core.is_private_ip(r_["last_ip"])
+                    lan_tag = ' <span class="lan-badge">内网</span>' if lan else ""
+                    ip_rows += (f'<tr><td><code>{esc(r_["last_ip"])}</code>{lan_tag}</td>'
+                                f'<td>{r_["n"]}</td>'
                                 f'<td class="meta">{esc(r_["names"] or "")}</td>'
                                 f'<td class="meta">{esc(r_["last_at"] or "")}</td>'
                                 f'<td><form class="inline" method="post" action="/admin/ip_ban">'
                                 f'<input type="hidden" name="ip" value="{esc(r_["last_ip"])}">'
                                 f'<input name="reason" placeholder="原因" style="width:110px;display:inline-block;padding:4px 6px">'
                                 f'<button class="btn red sm" type="submit">封禁此 IP</button></form></td></tr>')
-                ip_card = f"""<div class="card"><h2>登录 IP / IP 封禁（仅超级管理员）</h2>
-<p class="meta">显示每个用户最后一次登录的 IP，并按 IP 聚合账号（方便发现同 IP 小号）。被封禁的 IP 将无法访问本站（含登录、注册与提交）。
-IP 来自 Cloudflare 隧道 → nginx 还原的真实地址；用户重新登录后才会刷新记录。</p>
+                uid_bans = core.list_uid_bans()
+                uid_rows = "".join(
+                    f'<tr><td>{b["id"]}</td><td><code>{b["start_uid"]}{"" if b["start_uid"] == b["end_uid"] else " ~ %d" % b["end_uid"]}</code></td>'
+                    f'<td class="meta">{esc(b["reason"])}</td><td class="meta">{esc(b["created_at"])}</td>'
+                    f'<td><form class="inline" method="post" action="/admin/uid_unban">'
+                    f'<input type="hidden" name="id" value="{b["id"]}">'
+                    f'<button class="btn sm" type="submit">解除区间封禁</button></form></td></tr>'
+                    for b in uid_bans)
+                ip_card = f"""<div class="card"><h2>登录 IP / IP 封禁</h2>
+<p class="meta">显示每个用户最后一次登录的 IP，并按 IP 聚合账号（方便发现同 IP 小号）。被封禁的 IP
+<b>仍能打开首页与登录页</b>，但其它页面与提交一律拒绝；管理员账号不受影响（可用于自救）。
+标注 <span class="lan-badge">内网</span> 的是内网/保留地址（如 192.168.x.x、10.x.x.x）——
+这类地址往往一个出口对应很多人，<b>不要因为它和某个人的公网 IP 相同就一封一片</b>。</p>
 <form method="post" action="/admin/ip_ban" class="row" style="align-items:end;margin-bottom:12px">
 <div><label>手动封禁 IP</label><input name="ip" placeholder="如 1.2.3.4" required></div>
 <div><label>原因</label><input name="reason" placeholder="可选"></div>
@@ -558,7 +609,46 @@ IP 来自 Cloudflare 隧道 → nginx 还原的真实地址；用户重新登录
 {ip_rows or '<tr><td colspan="5">暂无记录（用户重新登录后才会记录）</td></tr>'}</table>
 <h3>已封禁 IP</h3>
 <table><tr><th>IP</th><th>原因</th><th>时间</th><th>操作</th></tr>
-{ban_rows or '<tr><td colspan="4">暂无</td></tr>'}</table></div>"""
+{ban_rows or '<tr><td colspan="4">暂无</td></tr>'}</table>
+<h3>按 UID 区间封禁</h3>
+<p class="meta">用于挡脚本批量注册：区间内已存在的账号立即封禁，之后注册落到该区间也会被拒绝。</p>
+<table><tr><th>ID</th><th>UID 区间</th><th>原因</th><th>时间</th><th>操作</th></tr>
+{uid_rows or '<tr><td colspan="5">暂无区间封禁</td></tr>'}</table></div>"""
+                if is_super:
+                    _kinds = "".join(
+                        f'<label style="display:inline-block;margin-right:14px">'
+                        f'<input type="checkbox" name="kinds" value="{k}" checked> {esc(_lbl)}</label>'
+                        for k, _lbl, _t, _c in core.KINDS)
+                    ip_card += f"""<div class="card"><h2>数据前移（编号压缩）</h2>
+<div class="warnbox"><b>危险操作，不可逆：</b>把勾选对象的编号压成连续的 1、2、3……，
+同时改掉所有引用（提交、题单、工单、通知、会话、比赛题目列表）与磁盘目录名，
+并把自增计数器对齐到新的最大编号。执行前会自动备份一份数据库到 <code>data/oj_before_shift_*.db</code>。
+链接里的编号会全部变化，正在浏览旧链接的用户需要刷新。<b>建议先点「保存快照」再操作。</b></div>
+<form method="post" action="/admin/shift_ids" onsubmit="return confirm('确认执行数据前移？编号会整体重排，操作不可逆。')">
+<div style="margin:8px 0">{_kinds}</div>
+<label class="chk"><input type="checkbox" name="confirm" value="1" required> 我确认已了解风险，并已保存快照</label>
+<div style="margin-top:12px"><button class="btn red" type="submit">执行前移</button></div></form></div>"""
+
+            # ---------- 站点文案：名人名言 ----------
+            quotes_card = ""
+            if is_super or P["discuss"]:
+                qrows = ""
+                for q_ in core.list_quotes():
+                    qrows += (f'<tr><td>{q_["id"]}</td><td class="qtext">{esc(q_["text"])}</td>'
+                              f'<td class="meta">{esc(q_["author"] or "—")}</td>'
+                              f'<td class="meta">{esc(q_["created_at"])}</td>'
+                              f'<td><form class="inline" method="post" action="/admin/quote_del" '
+                              f'onsubmit="return confirm(\'删除这条名言？\')">'
+                              f'<input type="hidden" name="qid" value="{q_["id"]}">'
+                              f'<button class="btn red sm" type="submit">删除</button></form></td></tr>')
+                quotes_card = f"""<div class="card"><h2>名人名言</h2>
+<p class="meta">首页顶部会随机展示一条（每次刷新可能不同）。可以手动添加，署名可留空。</p>
+<form method="post" action="/admin/quote_add" class="row" style="align-items:end;margin-bottom:12px">
+<div style="flex:2 1 0"><label>名言内容</label><input name="text" maxlength="500" required placeholder="例如：路漫漫其修远兮，吾将上下而求索。"></div>
+<div style="flex:1 1 0"><label>署名</label><input name="author" maxlength="60" placeholder="例如：屈原"></div>
+<div style="flex:0 0 auto"><button class="btn" type="submit">添加</button></div></form>
+<table><tr><th>ID</th><th>内容</th><th>署名</th><th>添加时间</th><th>操作</th></tr>
+{qrows or '<tr><td colspan="5">还没有名言，先添加一条吧。</td></tr>'}</table></div>"""
 
             # ---------- 选项卡（按功能分组，和题目页一样）----------
             tab_sel = (self.params().get("tab") or "").strip()
@@ -598,12 +688,15 @@ IP 来自 Cloudflare 隧道 → nginx 还原的真实地址；用户重新登录
                 panels.append(("judge", "评测", judge_html))
             if perm_card:
                 panels.append(("perms", "权限", perm_card))
+            if quotes_card:
+                panels.append(("site", "站点文案", quotes_card))
             if ip_card:
                 panels.append(("security", "安全", ip_card))
-            if is_super or P["backup"]:     # 备份：持有「备份服务器数据」权限即可
+            if is_super or P["backup"]:     # 备份：持有「备份权限」即可
                 panels.append(("snapshot", "保存快照", snapshot_card_html(
                     self._qget("job"), self._qget("msg"))))
-            if is_super:                    # 数据导入只对超管开放（整站覆写，风险最高）
+            # 数据导入：超管，或「高级管理 + 备份权限」（普通管理员只能下载，不能导入）
+            if is_super or (core.is_senior(user) and P["backup"]):
                 panels.append(("import", "数据导入", import_card_html(self._qget("job"))))
 
             keys = [x[0] for x in panels]

@@ -282,21 +282,25 @@ class GetContentRoutesMixin:
                             + (f'<br>当前已有 {unfinished} 个处理中的工单，请等待处理完毕后再提交。'
                                if unfinished else "") + '</div>')
             body = f"""<h1>提交工单</h1>{mute_box}
-<div class="card"><form method="post" action="/tickets/new">
+<div class="card"><form method="post" action="/tickets/new" onsubmit="return permCollect(this)">
 <label>工单类型</label><select name="kind" id="kindSel" onchange="ticketKind(this.value)">{type_opts}</select>
-<div id="permRow" style="display:none"><div class="row">
-<div><label>申请项</label><select name="perm_target" id="permTarget" onchange="ticketKind(document.getElementById('kindSel').value)">{perm_opts}</select></div>
-<div><label>申请 / 申请解除</label><select name="perm_action" id="permAction" onchange="ticketKind(document.getElementById('kindSel').value)">
-<option value="grant" {'selected' if not muted else ''}>申请获得</option>
-<option value="revoke" {'selected' if muted else ''}>申请解除</option></select></div></div>
+<div id="permRow" style="display:none">
+<label>申请项目（每天只能提交 1 个权限变更工单，但一次可以申请多项）</label>
+<div id="permRows"><div class="perm-row">
+<select class="permT" onchange="permMute()">{perm_opts}</select>
+<select class="permA" onchange="permMute()">
+<option value="grant">申请获得</option><option value="revoke">申请解除</option></select>
+<button type="button" class="btn grey sm" onclick="permDel(this)">删除</button></div></div>
+<div style="margin:6px 0 10px"><button type="button" class="btn blue sm" onclick="permAdd()">+ 添加一项</button></div>
+<input type="hidden" name="perm_items" id="permItems" value="">
 <div id="muteDayRow" style="display:none">
 <label>自请禁言天数（1~30，0 为永久）</label><input name="mute_days" type="number" min="0" max="30" value="7">
 <p class="meta">仅用于自己申请禁言；管理员批准后生效。想提前结束仍可提交「禁言状态 + 申请解除」。</p></div>
-<p class="meta">申请管理权限：选对应权限项 +「申请获得」；撤销已有权限：选「申请解除」；
-<b>自己申请禁言</b>：选「禁言状态」+「申请获得」并填天数；被禁言后申请解除：选「禁言状态」+「申请解除」，不需要申请任何管理权限。</p></div>
+<p class="meta">选权限项 +「申请获得」表示申请该权限；选「申请解除」表示撤销已有权限；
+<b>自己申请禁言</b>：选「禁言状态」+「申请获得」并填天数。可以一次勾选多项，管理员审批时逐项执行。</p></div>
 <div id="probRow" style="display:none">
 <label>相关题目</label><select name="problem_id" id="problem_id"><option value="0">不指定</option>{prob_opts}</select>
-<p class="meta">「题目完善」与「申请/撤销题解」需选择相关题目，其中<b>题目完善必须选择</b>。</p></div>
+<p class="meta">「题目完善」「申请题目公开」与「申请/撤销题解」需选择相关题目，其中<b>题目完善必须选择</b>。</p></div>
 <div id="ctRow" style="display:none">
 <label>相关比赛</label><select name="contest_id" id="contest_id"><option value="0">不指定</option>{ct_opts}</select>
 <p class="meta">申请比赛公开时请指定对应比赛，管理员可在工单内一键设为公开。</p></div>
@@ -308,24 +312,52 @@ class GetContentRoutesMixin:
 <p class="meta" style="margin-top:6px">标题与内容均不能为空。用 <b>@用户名</b> 可以让对方收到通知。</p>
 <div style="margin-top:14px"><button class="btn" type="submit">提交</button> <a href="/tickets" class="btn grey">取消</a></div></form></div>
 <script>
+function permAdd(){{
+  var box=document.getElementById('permRows');
+  var row=box.firstElementChild.cloneNode(true);
+  row.querySelectorAll('select').forEach(function(s){{ s.selectedIndex=0; }});
+  box.appendChild(row);
+}}
+function permDel(btn){{
+  var box=document.getElementById('permRows');
+  if(box.children.length>1) btn.parentNode.remove();
+  else alert('至少保留一项申请');
+}}
+function permMute(){{
+  var on=false;
+  document.querySelectorAll('#permRows .perm-row').forEach(function(r){{
+    if(r.querySelector('.permT').value==='mute' && r.querySelector('.permA').value==='grant') on=true;
+  }});
+  var box=document.getElementById('muteDayRow');
+  box.style.display=on?'':'none';
+  document.querySelector('[name="mute_days"]').disabled=!on;
+}}
+function permCollect(form){{
+  var out=[];
+  document.querySelectorAll('#permRows .perm-row').forEach(function(r){{
+    out.push(r.querySelector('.permT').value+':'+r.querySelector('.permA').value);
+  }});
+  document.getElementById('permItems').value=out.join(',');
+  return true;
+}}
 function ticketKind(v){{
-  var isProb=(v==='solution'||v==='problem'), isCt=(v==='contest'),
+  var isProb=(v==='solution'||v==='problem'||v==='publish'), isCt=(v==='contest'),
       isImp=(v==='problem'), isPerm=(v==='perm');
   document.getElementById('probRow').style.display=isProb?'':'none';
   document.getElementById('ctRow').style.display=isCt?'':'none';
   document.getElementById('improveRow').style.display=isImp?'':'none';
   document.getElementById('permRow').style.display=isPerm?'':'none';
-  var mu = isPerm && document.getElementById('permTarget').value==='mute'
-    && document.getElementById('permAction').value==='grant';
-  document.getElementById('muteDayRow').style.display=mu?'':'none';
-  document.querySelector('[name="mute_days"]').disabled=!mu;
+  if(isPerm) permMute();
+  else {{ document.getElementById('muteDayRow').style.display='none';
+         document.querySelector('[name="mute_days"]').disabled=true; }}
   // 隐藏的关联项一并禁用，避免误提交：申请比赛工单不再携带「相关题目」字段
   document.getElementById('problem_id').disabled=!isProb;
   document.getElementById('contest_id').disabled=!isCt;
   document.getElementById('improve_item').disabled=!isImp;
   document.getElementById('content').placeholder=isImp
     ?'请描述需要完善的内容：例如题面表述勘误、数据范围/测试点需要加强、需要配置交互题或 SPJ 等，越具体越好'
-    :'请描述清楚你的问题或申请内容';
+    :(v==='publish'?'请说明为什么希望这道题公开（例如已补全题面与数据、希望让更多同学练习）：'
+      :'请描述清楚你的问题或申请内容');
 }}
 ticketKind(document.getElementById('kindSel').value);
 </script>"""
@@ -357,15 +389,18 @@ ticketKind(document.getElementById('kindSel').value);
 <div style="margin-top:10px"><button class="btn" type="submit">回复</button></div></form></div>"""
             perm_info = ""
             if t["kind"] == "perm":
-                act = {"grant": "申请获得", "revoke": "申请解除", "unmute": "申请解除"}.get(
-                    (t["perm_action"] or "grant"), "申请获得")
-                target = dict(core.PERM_TARGETS).get((t["perm_target"] or ""), "（未指定）")
+                act_lbl = {"grant": "申请获得", "revoke": "申请解除", "unmute": "申请解除"}
+                items = core.perm_items_of(t)
+                rows_txt = "；".join(
+                    "%s · %s" % (dict(core.PERM_TARGETS).get(tg, "（未指定）"),
+                                 act_lbl.get(ac, ac))
+                    for tg, ac in items) or "（未指定）"
                 extra = ""
-                if (t["perm_target"] or "") == "mute" and (t["perm_action"] or "") == "grant":
+                if ("mute", "grant") in items:
                     md = int(t["mute_days"] or 0)
-                    extra = f'，期限 {"永久" if md <= 0 else str(md) + " 天"}'
-                perm_info = (f'<div class="rulebox"><b>权限变更申请：</b>{esc(act)} · '
-                             f'申请项 {esc(target)}{esc(extra)}</div>')
+                    extra = f'（自请禁言期限：{"永久" if md <= 0 else str(md) + " 天"}）'
+                perm_info = (f'<div class="rulebox"><b>权限变更申请（共 {len(items)} 项）：</b>'
+                             f'{esc(rows_txt)}{esc(extra)}</div>')
             rel_info = ""
             pid_rel = int(t["problem_id"] or 0)
             cid_rel = int(t["contest_id"] or 0)
@@ -409,6 +444,9 @@ ticketKind(document.getElementById('kindSel').value);
                 if t["kind"] == "contest" and t["contest_id"]:
                     admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/make_public" onsubmit="return confirm('将比赛 #{t['contest_id']} 设为公开？')">
 <input type="hidden" name="contest_id" value="{t['contest_id']}"><button class="btn blue sm" type="submit">通过：设为公开</button></form>"""
+                if t["kind"] == "publish" and t["problem_id"]:
+                    admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/approve_publish" onsubmit="return confirm('将题目 #{t['problem_id']} 设为公开？')">
+<button class="btn blue sm" type="submit">通过：题目设为公开</button></form>"""
                 if t["kind"] == "perm":
                     admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/approve_perm" onsubmit="return confirm('按申请内容执行权限变更？')">
 <button class="btn sm" type="submit">批准：执行权限变更</button></form>"""
@@ -441,6 +479,40 @@ ticketKind(document.getElementById('kindSel').value);
             return self.send(200, page(t["title"], body, user, "tickets"))
 
         # ===================== 题单 =====================
+        if path == "/rating" or path.startswith("/rating?"):
+            q = self.params()
+            try:
+                page_no = max(1, int(q.get("p", "1") or 1))
+            except ValueError:
+                page_no = 1
+            per = 50
+            rows, total = core.rating_rank(limit=per, offset=(page_no - 1) * per)
+            trs = ""
+            for i, r in enumerate(rows, 1):
+                rank = (page_no - 1) * per + i
+                medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, "")
+                trs += (f'<tr><td>{rank} {medal}</td>'
+                        f'<td><a href="/user/{r["uid"]}">{self.shown(r)}</a>'
+                        f'{(" · " + esc(r["nickname"])) if r.get("nickname") and r["nickname"] != r["username"] else ""}</td>'
+                        f'<td><b>{int(r.get("rating") or 1500)}</b></td>'
+                        f'<td class="meta">{int(r.get("rating_max") or 1500)}</td></tr>')
+            pages = max(1, (total + per - 1) // per)
+            pager = ""
+            if pages > 1:
+                links = []
+                for pno in range(max(1, page_no - 3), min(pages, page_no + 3) + 1):
+                    links.append(f'<a class="btn {"blue" if pno == page_no else "grey"} sm" '
+                                 f'href="/rating?p={pno}">{pno}</a>')
+                pager = '<div class="btnline" style="margin-top:10px">%s</div>' % " ".join(links)
+            body = f"""<h1>Rating 排名</h1>
+<div class="card"><div class="rulebox">按 Rating 从高到低排名（初始 1500）。只有计入 Rating 的比赛才会改变分数，
+结算后自动更新；被封禁的账号不参与排名。</div>
+<table><tr><th style="width:90px">排名</th><th>用户</th><th>Rating</th><th>最高</th></tr>
+{trs or '<tr><td colspan="4">暂无用户</td></tr>'}</table>{pager}
+<p class="meta">共 {total} 位用户参与排名。</p></div>"""
+            conn.close()
+            return self.send(200, page("Rating 排名", body, user, "rating"))
+
         if path == "/guzhi" or path.startswith("/guzhi?"):
             core.refresh_all_guzhi_async()
             rows = core.guzhi_rank(100)

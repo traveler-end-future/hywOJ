@@ -934,6 +934,26 @@ body.ide-page .CodeMirror{height:clamp(180px,calc(100vh - 300px),480px)}
   body.ide-page .ide-split{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
   body.ide-page .CodeMirror{height:clamp(180px,calc(50vh - 110px),420px)}
 }
+/* ===== 首页随机名言 ===== */
+.quote-card{display:flex;gap:12px;align-items:flex-start;padding:14px 18px}
+.quote-card .qmark{font-size:34px;line-height:1;color:#c7d7ea;font-family:Georgia,serif}
+.quote-card .qtext{font-size:15px;line-height:1.75;color:#25384f}
+.quote-card .qauth{margin-top:6px;font-size:12px;color:#7a8aa0;text-align:right}
+.quote-card .qauth::before{content:'—— '}
+/* ===== 置顶标记 ===== */
+.pin-badge{display:inline-block;background:#e8f1ff;color:#1d6fc4;border:1px solid #cfe2fb;
+  padding:1px 7px;border-radius:9px;font-size:11px;margin-right:6px;vertical-align:1px;font-weight:600}
+/* ===== 内网 IP / 管理级别 ===== */
+.lan-badge{display:inline-block;background:#fff4e6;color:#b35c00;border:1px solid #ffd8a8;
+  padding:1px 6px;border-radius:8px;font-size:11px;margin-left:4px;white-space:nowrap}
+.level-super{color:#7c3aed;font-weight:700}
+.level-senior{color:#1d6fc4;font-weight:700}
+.level-admin{color:#2f6db5;font-weight:600}
+.level-user{color:#64748b}
+/* 权限变更工单：多项申请行 */
+.perm-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.perm-row select{flex:1 1 0;min-width:0}
+.perm-row .btn{flex:0 0 auto}
 """
 
 # 多组样例的增删脚本（创建/编辑题目共用）
@@ -1130,6 +1150,9 @@ _ICONS = {
     "code": '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     "chart": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    "trophy": '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H5v2a3 3 0 0 0 3 3"/>'
+              '<path d="M16 5h3v2a3 3 0 0 1-3 3"/><path d="M12 13v4"/><path d="M9 21h6"/>'
+              '<path d="M10 17h4l1 4H9z"/>',
     "bell": '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>'
             '<path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
     "gear": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'
@@ -1153,16 +1176,12 @@ def site_stats():
     now = time.time()
     if _SITE_CACHE["d"] is not None and now - _SITE_CACHE["t"] < 30:
         return _SITE_CACHE["d"]
-    d = {"problems": 0, "users": 0, "submissions": 0, "notice": None}
+    d = {"problems": 0, "users": 0, "submissions": 0}
     try:
         conn = core.db()
         d["problems"] = conn.execute("SELECT COUNT(*) FROM problems").fetchone()[0]
         d["users"] = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         d["submissions"] = conn.execute("SELECT COUNT(*) FROM submissions").fetchone()[0]
-        row = conn.execute("SELECT id,title FROM discussions WHERE board='notice' "
-                           "ORDER BY id DESC LIMIT 1").fetchone()
-        if row:
-            d["notice"] = (row[0], row[1])
         conn.close()
     except Exception:
         pass
@@ -1171,7 +1190,7 @@ def site_stats():
 
 
 def _right_rail(user):
-    """右侧信息栏：用户卡 + 快捷入口 + 站点数据 + 最新公告（洛谷式）。"""
+    """右侧信息栏：用户卡 + 快捷入口 + 站点数据（公告已下线）。"""
     st = site_stats()
     if user:
         uname = esc(user["username"])
@@ -1200,10 +1219,6 @@ def _right_rail(user):
                  '<div class="kvs"><span>提交</span><b>%d</b></div></div>'
                  % (st["problems"], st["users"], st["submissions"]))
     notice_card = ""
-    if st.get("notice"):
-        nid, ntitle = st["notice"]
-        notice_card = ('<div class="rcard"><h4>最新公告</h4>'
-                       '<a class="notice" href="/discuss/%s">%s</a></div>' % (nid, esc(ntitle)))
     return '<aside class="rail">' + user_card + stat_card + notice_card + '</aside>'
 
 
@@ -1214,7 +1229,7 @@ def page(title, body, user=None, active="", extra_head="", extra_script="", rail
         ("社区", [("/articles", "专栏", "articles", "file"), ("/discuss", "讨论", "discuss", "msg"),
                 ("/tickets", "工单", "tickets", "inbox")]),
         ("练习", [("/submit", "提交", "submit", "code"), ("/submissions", "记录", "submissions", "clock"),
-                ("/guzhi", "估值", "guzhi", "chart")]),
+                ("/guzhi", "估值", "guzhi", "chart"), ("/rating", "Rating 排名", "rating", "trophy")]),
     ]
     account = []
     unread = core.unread_count(user["uid"]) if user else 0

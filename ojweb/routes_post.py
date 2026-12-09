@@ -34,9 +34,10 @@ class PostRoutesMixin:
             if not user:
                 return self.send(403, page("请先登录",
                     '<div class="card"><h1>请先登录</h1><p><a href="/login">去登录</a></p></div>', None))
-            if user["uid"] != 1:
+            # 导入 = 整站覆写，风险最高：超管，或「高级管理 + 备份权限」才能做
+            if not (user["uid"] == 1 or (core.is_senior(user) and core.has_perm(user, "backup"))):
                 return self.send(403, page("403",
-                    '<div class="card"><h1>无权限</h1><p>只有超级管理员可以导入数据。</p></div>', user))
+                    '<div class="card"><h1>无权限</h1><p>只有超级管理员，或拥有「备份权限」的高级管理可以导入数据。</p></div>', user))
             p = self.params()
             back = ('<div class="card"><a class="btn grey" href="/manage?tab=import">'
                     '返回数据导入</a></div>')
@@ -443,7 +444,8 @@ class PostRoutesMixin:
                                           p.get("kind", "consult"), p.get("title", ""), p.get("content", ""),
                                           p.get("problem_id", "0"), p.get("contest_id", "0"),
                                           p.get("perm_target", ""), p.get("perm_action", ""),
-                                          p.get("improve_item", ""), mute_days=p.get("mute_days", "7"))
+                                          p.get("improve_item", ""), mute_days=p.get("mute_days", "7"),
+                                          perm_items=p.get("perm_items", ""))
             if not tid:
                 return self.send(200, page("提交失败", f"<div class='err'>{esc(err)}</div>"
                                            "<div class='card'><a href='/tickets/new'>返回</a></div>", user))
@@ -499,6 +501,17 @@ class PostRoutesMixin:
                 return self.send(403, page("403", "<div class='card'>无权限</div>", user))
             tid = int(m.group(1))
             ok, msg = core.approve_perm_ticket(tid, user)
+            if not ok:
+                return self.send(200, page("处理失败", f"<div class='err'>{esc(msg)}</div>"
+                                           f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
+            return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
+
+        m = re.fullmatch(r"/ticket/(\d+)/approve_publish", path)
+        if m:
+            if not core.has_perm(user, "problem"):
+                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            tid = int(m.group(1))
+            ok, msg = core.approve_publish_ticket(tid, user)
             if not ok:
                 return self.send(200, page("处理失败", f"<div class='err'>{esc(msg)}</div>"
                                            f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
@@ -587,6 +600,17 @@ class PostRoutesMixin:
             if not ok:
                 return self.send(200, page("回复失败", f"<div class='err'>{esc(err)}</div>"
                                            f"<div class='card'><a href='/discuss/{pid}'>返回</a></div>", user))
+            return self.send(303, "", headers=[("Location", f"/discuss/{pid}")])
+
+        m = re.fullmatch(r"/discuss/(\d+)/pin", path)
+        if m:
+            if not core.has_perm(user, "discuss"):
+                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            pid = int(m.group(1))
+            on = self.params().get("on", "1") == "1"
+            ok, msg = core.set_post_pinned(pid, on, actor_name=user["username"])
+            if not ok:
+                return self.send(404, page("404", f"<div class='card'>{esc(msg)}</div>", user))
             return self.send(303, "", headers=[("Location", f"/discuss/{pid}")])
 
         m = re.fullmatch(r"/discuss/(\d+)/delete", path)
@@ -1034,7 +1058,9 @@ class PostRoutesMixin:
                             f"<div class='err'>题目提供者不存在：{esc(raw_provider)}</div>"
                             "<div class='card'><a href='/create_problem'>返回重试</a></div>", user))
                     owner_uid = prow["uid"]
-            dom = core.normalize_domain(p.get("domain", "public")) if is_admin else "public"
+            # 普通用户建题一律先落到「隐藏」域：题目只有自己（与题管）能看到，
+            # 想公开必须发「申请题目公开」工单，由题管确认题面/数据后再放出来。
+            dom = core.normalize_domain(p.get("domain", "public")) if is_admin else "hidden"
             cur = c.execute("""INSERT INTO problems (owner_uid,title,description,difficulty,tags,time_limit,memory_limit,scoring,domain)
                 VALUES (?,?,?,?,?,?,?,?,?)""",
                 (owner_uid, title, p.get("description", ""), core.normalize_difficulty(p.get("difficulty", "入门")),
@@ -1105,7 +1131,9 @@ class PostRoutesMixin:
                        "/admin/sandbox_bench", "/admin/judge_pause", "/admin/judge_stop",
                        "/admin/bulk_user", "/admin/bulk_delete", "/admin/delete_ticket",
                        "/admin/rename_user", "/admin/reset_password",
-                       "/admin/ip_ban", "/admin/ip_unban")
+                       "/admin/ip_ban", "/admin/ip_unban",
+                       "/admin/shift_ids", "/admin/uid_ban", "/admin/uid_unban",
+                       "/admin/quote_add", "/admin/quote_del", "/admin/set_senior")
         if path in ADMIN_POSTS:
             if self.need_login(user):
                 return
@@ -1119,16 +1147,28 @@ class PostRoutesMixin:
                      "/admin/rejudge_contest": "rejudge", "/admin/rejudge_all": "rejudge",
                      "/admin/rejudge_clear": "rejudge",
                      "/admin/set_perms": "GRANT", "/admin/sandbox_test": "SUPER",
-                     "/admin/sandbox_bench": "SUPER", "/admin/ip_ban": "SUPER",
-                     "/admin/ip_unban": "SUPER",
+                     "/admin/sandbox_bench": "SUPER", "/admin/ip_ban": "SEC",
+                     "/admin/ip_unban": "SEC",
                      "/admin/judge_pause": "rejudge", "/admin/judge_stop": "rejudge",
                      "/admin/bulk_user": None, "/admin/bulk_delete": None,
                      "/admin/rename_user": "user", "/admin/reset_password": "user",
-                     "/admin/delete_ticket": "ticket"}
+                     "/admin/delete_ticket": "ticket",
+                     "/admin/shift_ids": "SUPER", "/admin/set_senior": "SUPER",
+                     "/admin/uid_ban": "user", "/admin/uid_unban": "user",
+                     "/admin/quote_add": "SITE", "/admin/quote_del": "SITE"}
             need = _NEED.get(path)
             if need == "SUPER":
                 if user["uid"] != 1:
-                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1><p>仅超级管理员可分配权限</p></div>", user))
+                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1><p>仅超级管理员可操作</p></div>", user))
+            elif need == "SEC":
+                # IP / 封禁：超管，或「高级管理 + 用户管理权限」
+                if not (user["uid"] == 1 or (core.is_senior(user) and core.has_perm(user, "user"))):
+                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1>"
+                                               "<p>需要「高级管理 + 用户管理」权限。</p></div>", user))
+            elif need == "SITE":
+                # 站点文案（名人名言）：超管或讨论管理
+                if not (user["uid"] == 1 or core.has_perm(user, "discuss")):
+                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1></div>", user))
             elif need == "GRANT":
                 # 「分配权限」本身可以下放给他人，但被授权者只能分配常规管理权限；
                 # backup / grant 两项的授予与撤销仍然只有超级管理员能做（核心层再兜一次）。
@@ -1156,6 +1196,7 @@ class PostRoutesMixin:
                     return self.send(303, "", headers=[("Location", MSGBACK +
                                                        urllib.parse.quote("超级管理员权限不可修改"))])
                 pd = {k: bool(p.get("p_" + k)) for k, _, _ in core.PERMISSIONS}
+                pd["is_senior"] = bool(p.get("is_senior"))
                 core.set_perms(uid, pd, actor_uid=user["uid"])
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote("已更新用户权限"))])
@@ -1272,9 +1313,10 @@ class PostRoutesMixin:
                     return self.send(303, "", headers=[("Location", MSGBACK +
                                                        urllib.parse.quote("没有选中任何用户"))])
                 if action == "delete":
-                    if user["uid"] != 1:
+                    # 彻底删除用户：超管可做；高级管理在拥有「用户管理」权限时也可以
+                    if not (user["uid"] == 1 or (core.is_senior(user) and core.has_perm(user, "user"))):
                         return self.send(403, page("403", "<div class='card'><h1>无权限</h1>"
-                                                   "<p>彻底删除用户仅超级管理员可用</p></div>", user))
+                                                   "<p>彻底删除用户需要「高级管理 + 用户管理」权限</p></div>", user))
                     okn, fail = 0, []
                     for one in ids:
                         good, msg = core.purge_user(int(one))
@@ -1351,6 +1393,44 @@ class PostRoutesMixin:
                 ok, msg = core.unban_ip(p.get("ip", "").strip())
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote(msg))])
+
+            if path == "/admin/uid_ban":
+                spec = (p.get("spec", "") or p.get("uid", "")).strip()
+                rng = core.parse_uid_spec(spec)
+                if not rng:
+                    return self.send(303, "", headers=[("Location", MSGBACK +
+                                                       urllib.parse.quote("UID 格式不对，示例：12 或 20-40"))])
+                ok, msg = core.ban_uid_range(rng[0], rng[1], p.get("reason", ""), by_uid=user["uid"])
+                return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
+
+            if path == "/admin/uid_unban":
+                ok, msg = core.unban_uid_range(p.get("id", 0))
+                return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
+
+            if path == "/admin/shift_ids":
+                kinds = [x.strip() for x in self._multi.get("kinds", []) if x.strip()]
+                if p.get("confirm", "") != "1":
+                    return self.send(303, "", headers=[("Location", MSGBACK +
+                                                       urllib.parse.quote("请先勾选「我确认已了解风险」"))])
+                ok, msg = core.shift_ids(kinds)
+                return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
+
+            if path == "/admin/quote_add":
+                qid, err = core.add_quote(p.get("text", ""), p.get("author", ""), by_uid=user["uid"])
+                return self.send(303, "", headers=[("Location", MSGBACK +
+                                                   urllib.parse.quote(err or "已添加一条名言"))])
+
+            if path == "/admin/quote_del":
+                core.delete_quote(p.get("qid", 0))
+                return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote("已删除"))])
+
+            if path == "/admin/set_senior":
+                on = str(p.get("on", "0")) == "1"
+                ok, msg = core.set_senior(int(p.get("uid", 0) or 0), on, actor_uid=user["uid"])
+                if not ok:
+                    return self.send(403, page("403", f"<div class='card'><h1>无权限</h1><p>{esc(msg)}</p></div>", user))
+                return self.send(303, "", headers=[("Location", MSGBACK +
+                                                   urllib.parse.quote("已设为高级管理" if on else "已取消高级管理"))])
 
             if path == "/admin/mute_user":
                 try:

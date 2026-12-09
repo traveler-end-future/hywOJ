@@ -43,8 +43,12 @@ python3 --version
 
 echo "==> [2/4] 编译 ++C 编译器"
 mkdir -p toolchain
-g++ -std=c++14 -O2 -o toolchain/++g toolchain/++g_linux.cpp
-chmod +x toolchain/++g
+if [ -f toolchain/build_cqq.sh ]; then
+  sh toolchain/build_cqq.sh            # 静态优先、失败退回动态，并检查 gcc 是否存在
+else
+  g++ -std=c++14 -O2 -o toolchain/++g toolchain/++g_linux.cpp
+  chmod +x toolchain/++g
+fi
 echo "    已生成 toolchain/++g"
 if [ -f toolchain/ojruns.c ]; then
   gcc -O2 -o toolchain/ojruns toolchain/ojruns.c

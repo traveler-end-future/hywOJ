@@ -75,6 +75,13 @@ def register_user(username, password, nickname=""):
     # uid=1 即超级管理员：公开分发版里由第一个注册的人自动获得
     if uid == ADMIN_UID:
         conn.execute("UPDATE users SET is_admin=1 WHERE uid=?", (uid,))
+    elif uid_range_blocked(uid):
+        # 该 UID 落进了管理员封禁的区间（防脚本批量注册）：直接标记封禁并拒绝注册。
+        conn.execute("UPDATE users SET is_banned=1,banned_at=datetime('now','localtime'),"
+                     "self_banned=0 WHERE uid=?", (uid,))
+        conn.commit()
+        conn.close()
+        return None, "注册失败：管理员已封禁该 UID 区间"
     conn.execute("INSERT OR IGNORE INTO uid_reserved(uid) VALUES (?)", (uid,))
     conn.commit()
     conn.close()
@@ -124,7 +131,7 @@ def check_login(username, password):
 
 def get_user(uid):
     conn = db()
-    u = conn.execute("SELECT uid,username,nickname,is_admin,is_banned,banned_at,self_banned,home_text,"
+    u = conn.execute("SELECT uid,username,nickname,is_admin,is_senior,is_banned,banned_at,self_banned,home_text,"
                      "perm_problem,perm_contest,perm_discuss,perm_user,perm_submit,perm_ticket,perm_solution,"
                      "perm_rejudge,perm_backup,perm_grant,"
                      "is_muted,muted_at,mute_until,mute_reason,rating,rating_max,"
@@ -148,7 +155,8 @@ def get_session(token):
     if not token:
         return None
     conn = db()
-    r = conn.execute("""SELECT u.uid,u.username,u.nickname,u.is_admin,u.perm_problem,u.perm_contest,
+    r = conn.execute("""SELECT u.uid,u.username,u.nickname,u.is_admin,u.is_senior,
+        u.perm_problem,u.perm_contest,
         u.perm_discuss,u.perm_user,u.perm_submit,u.perm_ticket,u.perm_solution,u.perm_rejudge,
         u.perm_backup,u.perm_grant,
         u.is_muted,u.muted_at,u.mute_until,u.mute_reason,u.rating,u.rating_max FROM sessions s
@@ -231,14 +239,15 @@ _IP_BAN_CACHE = {"ts": 0.0, "ips": frozenset()}
 
 
 def record_login(uid, ip, ua=""):
-    """记录最后一次登录 IP（用于超管排查与 IP 封禁）。"""
+    """记录最后一次登录 IP（用于管理排查、IP 封禁与内网标注）。"""
     if not uid:
         return
     ip = (ip or "").strip()[:64]
     ua = (ua or "").strip()[:200]
     conn = db()
-    conn.execute("UPDATE users SET last_ip=?,last_login_at=datetime('now','localtime'),last_ua=? "
-                 "WHERE uid=?", (ip, ua, int(uid)))
+    conn.execute("UPDATE users SET last_ip=?,last_ip_lan=?,last_login_at=datetime('now','localtime'),"
+                 "last_ua=? WHERE uid=?",
+                 (ip, 1 if is_private_ip(ip) else 0, ua, int(uid)))
     conn.commit()
     conn.close()
 
@@ -296,13 +305,110 @@ def list_ip_bans():
 
 
 def users_with_ip():
-    """按最后登录 IP 聚合用户，方便超管发现同 IP 小号。"""
+    """按最后登录 IP 聚合用户，方便管理员发现同 IP 小号。"""
     conn = db()
     rows = conn.execute("""SELECT last_ip,COUNT(*) AS n,GROUP_CONCAT(username,' / ') AS names,
-        MAX(last_login_at) AS last_at FROM users
+        MAX(last_login_at) AS last_at,MAX(COALESCE(last_ip_lan,0)) AS lan FROM users
         WHERE COALESCE(last_ip,'')<>'' GROUP BY last_ip ORDER BY n DESC,last_at DESC""").fetchall()
     conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["lan"] = bool(d.get("lan")) or is_private_ip(d.get("last_ip"))
+        out.append(d)
+    return out
+
+
+# ---------- UID 区间封禁（防脚本批量注册）----------
+def parse_uid_spec(text):
+    """把「3」「10-20」「#7」解析成 (start, end)；非法返回 None。"""
+    s = (text or "").strip().lstrip("#").lower().replace("uid", "").strip()
+    if not s:
+        return None
+    m = re.fullmatch(r"(\d+)\s*(?:[-~到至]\s*(\d+))?", s)
+    if not m:
+        return None
+    a = int(m.group(1))
+    b = int(m.group(2) or a)
+    if a <= 0 or b <= 0:
+        return None
+    return (min(a, b), max(a, b))
+
+
+def ban_uid_range(start, end, reason="", by_uid=0):
+    """封禁一段 UID：已存在的账号立即封禁，之后落在该区间的新注册也会被拒。"""
+    a, b = min(int(start), int(end)), max(int(start), int(end))
+    if a <= 0:
+        a = 1
+    if a == ADMIN_UID:
+        return False, "超级管理员 UID 1 不能被封禁"
+    if b - a > 100000:
+        return False, "区间过大（一次最多 100000 个 UID）"
+    conn = db()
+    conn.execute("INSERT INTO uid_bans (start_uid,end_uid,reason,by_uid) VALUES (?,?,?,?)",
+                 (a, b, (reason or "")[:200], int(by_uid or 0)))
+    conn.commit()
+    rows = conn.execute("SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND uid<>? AND is_banned=0",
+                        (a, b, ADMIN_UID)).fetchall()
+    conn.close()
+    n = 0
+    for r in rows:
+        good, _ = ban_user(r["uid"], by_uid=by_uid)
+        if good:
+            n += 1
+    invalidate_uid_ban_cache()
+    if a == b:
+        return True, "已封禁 UID %d（同时封掉该区间的新注册）%s" % (
+            a, ("，现有账号 %d 个已封禁" % n) if n else "")
+    return True, "已封禁 UID %d~%d（同时封掉该区间的新注册），现有账号 %d 个已封禁" % (a, b, n)
+
+
+def unban_uid_range(ban_id):
+    conn = db()
+    row = conn.execute("SELECT * FROM uid_bans WHERE id=?", (int(ban_id or 0),)).fetchone()
+    if not row:
+        conn.close()
+        return False, "记录不存在"
+    conn.execute("DELETE FROM uid_bans WHERE id=?", (row["id"],))
+    conn.commit()
+    conn.close()
+    invalidate_uid_ban_cache()
+    return True, "已解除 UID %d~%d 的区间封禁（已封账号需另行解封）" % (
+        row["start_uid"], row["end_uid"])
+
+
+def list_uid_bans():
+    conn = db()
+    rows = conn.execute("SELECT * FROM uid_bans ORDER BY id DESC").fetchall()
+    conn.close()
     return [dict(r) for r in rows]
+
+
+_UID_BAN_CACHE = {"ts": 0.0, "ranges": ()}
+
+
+def invalidate_uid_ban_cache():
+    _UID_BAN_CACHE["ts"] = 0.0
+
+
+def uid_range_blocked(uid):
+    """该 UID 是否落在被封禁的区间里（10 秒缓存）。"""
+    import time
+    try:
+        uid = int(uid or 0)
+    except (TypeError, ValueError):
+        return False
+    if uid <= 0:
+        return False
+    now = time.time()
+    if now - _UID_BAN_CACHE["ts"] >= 10:
+        conn = db()
+        rs = tuple((int(r["start_uid"]), int(r["end_uid"]))
+                   for r in conn.execute("SELECT start_uid,end_uid FROM uid_bans"))
+        conn.close()
+        _UID_BAN_CACHE["ts"] = now
+        _UID_BAN_CACHE["ranges"] = rs
+    return any(a <= uid <= b for a, b in _UID_BAN_CACHE["ranges"])
 
 
 # ---------- 批量封禁 / 彻底删除用户 ----------

@@ -1,6 +1,8 @@
 // ++g.cpp —— ++C 语言编译器，C 后端版（完整扩展）
-// Linux 编译: g++ -std=c++14 -O2 -o ++g ++g_linux.cpp
+// Linux 编译: g++ -std=c++14 -O2 -static -o ++g ++g_linux.cpp
+//   静态链接让 ++g 不依赖目标机的 libstdc++ 版本；发行版没装静态库时去掉 -static。
 // 使用: ./++g source.cqq -o output
+// 运行期依赖: gcc（++g 把 .cqq 翻译成 C，再调 gcc -std=gnu99 编译）
 
 #include <bits/stdc++.h>
 using namespace std;

@@ -373,6 +373,37 @@ class HandlerBase(BaseHTTPRequestHandler):
             return default
         return back
 
+    def _ip_blocked_here(self, path, method="GET"):
+        """IP 被封时的访问闸门。
+
+        规则（用户要求）：
+          * 未登录：只能看首页与登录页（不能注册、不能浏览其它页面、不能提交）。
+          * 已登录：管理员（UID 1 或拥有任一管理权限）直接放行；普通用户仍然只能看首页。
+        静态资源一律放行，否则首页样式都会挂。
+        """
+        ip = self.client_ip()
+        if not core.ip_banned(ip):
+            return False
+        if path.startswith("/static/"):
+            return False
+        user = self.current_user()
+        if user and (int(user.get("uid") or 0) == 1 or core.has_any_perm(user)):
+            return False
+        allowed_get = {"", "/", "/login", "/logout"}
+        allowed_post = {"/login", "/logout"}
+        if method == "GET":
+            return path not in allowed_get
+        return path not in allowed_post
+
+    def _ip_blocked_page(self):
+        return self.send(403, page("访问受限",
+            '<div class="card"><h1>访问受限</h1>'
+            f'<p>你的 IP（<code>{esc(self.client_ip())}</code>）已被本站封禁，'
+            '当前只能浏览首页或登录。</p>'
+            '<p class="meta">如有异议，请通过其它网络访问并提交申诉。</p>'
+            '<p><a class="btn" href="/">返回首页</a> '
+            '<a class="btn grey" href="/login">登录</a></p></div>', None))
+
     def do_GET(self):
         import traceback
         path = urllib.parse.urlparse(self.path).path
@@ -384,11 +415,8 @@ class HandlerBase(BaseHTTPRequestHandler):
                 return self._import_wait_page()
         if not path.startswith("/static/"):
             _auto_rating_tick()
-        if not path.startswith("/static/") and core.ip_banned(self.client_ip()):
-            return self.send(403, page("访问受限",
-                '<div class="card"><h1>访问受限</h1>'
-                f'<p>你的 IP（<code>{esc(self.client_ip())}</code>）已被本站封禁。</p>'
-                '<p class="meta">如有异议，请通过其它网络访问并提交申诉。</p></div>', None))
+        if self._ip_blocked_here(path, "GET"):
+            return self._ip_blocked_page()
         try:
             self.route_get(path)
         except ValueError as e:
@@ -408,10 +436,8 @@ class HandlerBase(BaseHTTPRequestHandler):
         if core.IMPORT_FLAG.is_set():
             return self._import_wait_page()      # 导入期间不接受任何写操作
         _auto_rating_tick()
-        if core.ip_banned(self.client_ip()):
-            return self.send(403, page("访问受限",
-                '<div class="card"><h1>访问受限</h1>'
-                f'<p>你的 IP（<code>{esc(self.client_ip())}</code>）已被本站封禁。</p></div>', None))
+        if self._ip_blocked_here(path, "POST"):
+            return self._ip_blocked_page()
         # CSRF 纵深防御：浏览器跨站 POST 会带 Origin；与本站 Host 不一致直接拒绝。
         # 配合 Cookie 的 SameSite=Lax，跨站表单无法携带登录态。
         origin = (self.headers.get("Origin") or "").strip()

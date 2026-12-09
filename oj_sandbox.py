@@ -725,7 +725,21 @@ def run(cmd, *, workdir, stdin_data=b"", timeout=10.0, mem_bytes=0,
             mem_guard.join(0.3)
         # 注意：proc 此时已经被 wait() 回收，/proc/<pid> 不再存在，不能再靠它找残留子进程。
         # 容器内的 PID namespace 随进程退出由内核统一回收；真正的重启式清理在
-        # session_end() 里按工作目录扫描。这里不再做无效的“事后 _tree(proc.pid)”。
+        # session_end() 里按工作目录扫描。这里改为探测「进程组」是否还活着：
+        # Popen 用了 start_new_session=True，进程组号就是 proc.pid，组里还有进程时
+        # killpg(pid, 0) 不会报错（沙箱模式下 bwrap 带 --new-session，自身退出即空组）。
+        leftover = []
+        if IS_LINUX and not timed_out:
+            try:
+                os.killpg(proc.pid, 0)
+            except OSError:
+                pass
+            else:
+                leftover = [proc.pid]
+                try:
+                    os.killpg(proc.pid, SIGKILL)   # 残留一律清掉，别让它继续吃 CPU
+                except OSError:
+                    pass
     elapsed = wall_end - start
     rc = proc.returncode
     err_text = (err or b"").decode("utf-8", "replace")

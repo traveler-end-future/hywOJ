@@ -596,7 +596,7 @@ smoke_urls = [
     "/", "/problems", "/problem/1", "/problem/1/solutions", "/contests",
     "/contest/%d" % cid_x, "/contest/%d?tab=rank" % cid_x, "/contest/%d?tab=vp" % cid_x,
     "/contest/%d/submissions" % cid_x, "/submissions", "/discuss", "/articles",
-    "/article/%d" % aid_x, "/lists", "/guzhi", "/manage", "/manage?tab=users",
+    "/article/%d" % aid_x, "/lists", "/guzhi", "/rating", "/manage", "/manage?tab=users",
     "/tags", "/settings", "/notifications", "/tickets", "/ticket/%d" % tid,
     "/submit", "/admin/rejudge_status",
 ]
@@ -1248,6 +1248,207 @@ record("V49", "copied statement Markdown puts 题目背景 first (old files reor
        _st_src == 200 and _new_ok and _old_ok and _pg_ok,
        {"new_ok": _new_ok, "old_ok": _old_ok, "render_ok": _pg_ok,
         "new_head": md_new[:60].replace("\n", "⏎")})
+
+# ===================== V50 评测不再因 leftover 未定义而全语言 CE =====================
+import shutil as _sh
+_gpp = _sh.which("g++") or _sh.which("g++.exe")
+_v50 = {"cpp_compiler": _gpp, "py_status": ac_row[0]["status"] if ac_row else None}
+_v50_ok = bool(ac_row and ac_row[0]["status"] == "AC")
+if _gpp:
+    sid_cpp, st_cpp, _b, _h = submit(u1, P, "#include <cstdio>\nint main(){int a,b;scanf(\"%d%d\",&a,&b);printf(\"%d\",a+b);}\n")
+    # submit() 固定用 python3；这里换语言需要单独发一次
+    st_c, _b, h_c = u1.post("/submit", {"problem_id": str(P), "language": "cpp14",
+                                        "code": "#include <cstdio>\nint main(){int a,b;scanf(\"%d%d\",&a,&b);printf(\"%d\",a+b);}\n"})
+    sid_c = loc_id(h_c, r"/result/(\d+)")
+    _deadline = time.time() + 120
+    row_c = None
+    while time.time() < _deadline:
+        r_ = dbq("SELECT status,detail FROM submissions WHERE id=?", (sid_c,))
+        if r_ and r_[0]["status"] not in ("PENDING",):
+            row_c = r_[0]
+            break
+        time.sleep(0.5)
+    _v50["cpp_status"] = row_c["status"] if row_c else "PENDING"
+    _v50["cpp_detail"] = (row_c["detail"] or "")[:120] if row_c else ""
+    _v50_ok = _v50_ok and bool(row_c and row_c["status"] == "AC")
+else:
+    _v50["cpp_status"] = "skip(no compiler)"
+record("V50", "judging works for py/cpp (leftover NameError regression)",
+       _v50_ok, _v50)
+
+# ===================== V51 首页随机名言（后台可增删、支持署名） =====================
+_qtxt = "V51-TEST-QUOTE-路漫漫其修远兮"
+admin.post("/admin/quote_add", {"text": _qtxt, "author": "屈原"})
+_home_st, home_body, _ = anon.get("/")
+_quote_in = (_qtxt in home_body and "屈原" in home_body)
+_qrows = dbq("SELECT id FROM quotes WHERE text=?", (_qtxt,))
+_qid = _qrows[0]["id"] if _qrows else 0
+admin.post("/admin/quote_del", {"qid": str(_qid)})
+_, home_body2, _ = anon.get("/")
+record("V51", "random quote on homepage, add/delete from admin, author shown",
+       _home_st == 200 and _quote_in and bool(_qid) and _qtxt not in home_body2,
+       {"in_home": _quote_in, "qid": _qid, "gone": _qtxt not in home_body2})
+
+# ===================== V52 讨论置顶 / 撤销置顶，公告项已下线 =====================
+u1.post("/discuss/new", {"board": "academic", "title": "V52-pin-target", "content": "pin me"})
+_did = dbq("SELECT id FROM discussions WHERE title='V52-pin-target' ORDER BY id DESC LIMIT 1")
+_did = _did[0]["id"] if _did else 0
+_st_pin, _b, _ = admin.post("/discuss/%d/pin" % _did, {"on": "1"})
+_pinned = dbq("SELECT pinned FROM discussions WHERE id=?", (_did,))[0]["pinned"]
+_lst_body = anon.get("/discuss")[1]
+_pos = _lst_body.find("V52-pin-target")
+admin.post("/discuss/%d/pin" % _did, {"on": "0"})
+_pinned2 = dbq("SELECT pinned FROM discussions WHERE id=?", (_did,))[0]["pinned"]
+_home = anon.get("/")[1]
+record("V52", "discussion pin/unpin (置顶 shown first), 公告 removed from home",
+       _st_pin == 303 and _pinned == 1 and "置顶" in _lst_body and _pos >= 0
+       and "站务公告" not in _home and _pinned2 == 0,
+       {"pinned": _pinned, "unpinned": _pinned2, "home_notice": "站务公告" in _home})
+
+# ===================== V53 普通用户建题默认隐藏，公开需工单审批 =====================
+u2.post("/login", {"username": "neguser2", "password": "Passw0rd!x"})
+_pid_hide, _st_hide = create_problem(u2, "V53-hidden-by-default")
+_dom = dbq("SELECT domain FROM problems WHERE id=?", (_pid_hide,))[0]["domain"] if _pid_hide else "?"
+_st_other = u1.get("/problem/%d" % _pid_hide)[0]
+_st_own = u2.get("/problem/%d" % _pid_hide)[0]
+_st_t, _b_t, _h_t = u2.post("/tickets/new", {"kind": "publish", "problem_id": str(_pid_hide),
+                                             "title": "V53-publish", "content": "please publish"})
+_tid_pub = loc_id(_h_t, r"/ticket/(\d+)")
+admin.post("/ticket/%d/approve_publish" % _tid_pub, {})
+_dom2 = dbq("SELECT domain FROM problems WHERE id=?", (_pid_hide,))[0]["domain"]
+_st_other2 = u1.get("/problem/%d" % _pid_hide)[0]
+record("V53", "user-created problem hidden by default, publish requires ticket approval",
+       _dom == "hidden" and _st_other == 404 and _st_own == 200 and bool(_tid_pub)
+       and _dom2 == "public" and _st_other2 == 200,
+       {"domain": _dom, "other_before": _st_other, "own": _st_own, "tid": _tid_pub,
+        "domain_after": _dom2, "other_after": _st_other2})
+
+# ===================== V54 权限变更工单：一次多项、每天 1 个 =====================
+admin.post("/admin/set_perms", {"uid": str(uid3)})          # 复位
+admin.post("/admin/unmute_user", {"uid": str(uid3)})
+_st_pm, _b_pm, _h_pm = u2.post("/tickets/new", {
+    "kind": "perm", "perm_items": "problem:grant,contest:revoke",
+    "title": "V54-multi-perm", "content": "want problem, drop contest"})
+_tid_pm = loc_id(_h_pm, r"/ticket/(\d+)")
+_items = dbq("SELECT perm_items FROM tickets WHERE id=?", (_tid_pm,))
+_st_appr, _, _ = admin.post("/ticket/%d/approve_perm" % _tid_pm, {})
+_prow = dbq("SELECT perm_problem,perm_contest FROM users WHERE uid=?", (uid3,))[0]
+_st_again, _b_again, _h_again = u2.post("/tickets/new", {
+    "kind": "perm", "perm_items": "rejudge:grant", "title": "V54-second", "content": "second today"})
+_tid2 = loc_id(_h_again, r"/ticket/(\d+)")
+record("V54", "perm ticket: multi items in one, max 1 per user per day",
+       bool(_tid_pm) and _items and "problem" in (_items[0]["perm_items"] or "")
+       and _prow["perm_problem"] == 1 and _prow["perm_contest"] == 0
+       and _tid2 == 0 and "每天只能提交 1 个" in _b_again,
+       {"tid": _tid_pm, "items": _items[0]["perm_items"] if _items else None,
+        "perms": dict(_prow), "second_tid": _tid2,
+        "second_msg": "每天只能提交 1 个" in _b_again})
+
+# ===================== V55 按 UID / UID 区间封禁（防脚本） =====================
+_next_uid = dbq("SELECT MAX(uid) AS m FROM users")[0]["m"] + 1
+_st_ub, _b_ub, _ = admin.post("/admin/uid_ban", {"spec": str(_next_uid), "reason": "V55 script"})
+_c_script = Client()
+_st_rb, _b_rb, _h_rb = _c_script.post("/register", {"username": "v55script", "password": "Passw0rd!x"})
+_row_b = dbq("SELECT uid,is_banned FROM users WHERE username='v55script'")
+_banned_ok = bool(_row_b and _row_b[0]["is_banned"] == 1 and _row_b[0]["uid"] == _next_uid)
+_bid = dbq("SELECT id FROM uid_bans ORDER BY id DESC LIMIT 1")
+admin.post("/admin/uid_unban", {"id": str(_bid[0]["id"] if _bid else 0)})
+_st_rb2, _b_rb2, _h_rb2 = _c_script.post("/register", {"username": "v55after", "password": "Passw0rd!x"})
+_after_ok = dbq("SELECT COUNT(*) AS n FROM users WHERE username='v55after' AND is_banned=0")[0]["n"] == 1
+record("V55", "ban by UID range blocks scripted registration, unban restores it",
+       _st_ub == 303 and _banned_ok and _after_ok,
+       {"spec": _next_uid, "reg_http": _st_rb, "banned_row": [dict(r) for r in _row_b],
+        "after_unban": _after_ok})
+
+# ===================== V56 内网 IP 单独标注 =====================
+dbx("UPDATE users SET last_ip=?,last_ip_lan=1 WHERE uid=?", ("192.168.31.7", uid2))
+dbx("UPDATE users SET last_ip=?,last_ip_lan=0 WHERE uid=?", ("203.0.113.77", uid3))
+_um = admin.get("/manage?tab=users")[1]
+_ipm = admin.get("/manage?tab=security")[1]
+record("V56", "private (LAN) login IP is labelled in user management / security",
+       "192.168.31.7" in _um and "内网" in _um and "192.168.31.7" in _ipm,
+       {"in_users": "192.168.31.7" in _um, "badge": "内网" in _um,
+        "lan_flag": dbq("SELECT last_ip_lan FROM users WHERE uid=?", (uid2,))[0]["last_ip_lan"],
+        "wan_flag": dbq("SELECT last_ip_lan FROM users WHERE uid=?", (uid3,))[0]["last_ip_lan"]})
+
+# ===================== V57 被封 IP：仅首页/登录，管理员豁免 =====================
+_evil_ip = "203.0.113.99"
+admin.post("/admin/set_perms", {"uid": str(uid2)})   # 确保 u1 没有任何管理权限
+admin.post("/admin/ip_ban", {"ip": _evil_ip, "reason": "V57"})
+_ipc = Client()
+_ipc.headers["X-Real-IP"] = _evil_ip
+_st_home_b, _hb, _ = _ipc.get("/")
+_st_prob_b, _pb, _ = _ipc.get("/problems")
+_st_reg_g, _rb, _ = _ipc.get("/register")
+_st_reg_p, _rp, _ = _ipc.post("/register", {"username": "v57reg", "password": "Passw0rd!x"})
+_st_login_b, _lb, _ = _ipc.get("/login")
+_u1b = Client(); _u1b.cookie = u1.cookie; _u1b.headers["X-Real-IP"] = _evil_ip
+_st_u1_b, _u1b_body, _ = _u1b.get("/problems")
+_admb = Client(); _admb.cookie = admin.cookie; _admb.headers["X-Real-IP"] = _evil_ip
+_st_adm_b, _adm_body, _ = _admb.get("/problems")
+admin.post("/admin/ip_unban", {"ip": _evil_ip})
+_st_free, _fb, _ = _ipc.get("/problems")
+record("V57", "banned IP: homepage+login only, no register; admins exempt",
+       _st_home_b == 200 and _st_login_b == 200 and _st_prob_b == 403
+       and _st_reg_g == 403 and _st_reg_p == 403 and _st_u1_b == 403
+       and _st_adm_b == 200 and _st_free == 200,
+       {"home": _st_home_b, "login": _st_login_b, "problems": _st_prob_b,
+        "reg_get": _st_reg_g, "reg_post": _st_reg_p, "user": _st_u1_b,
+        "admin": _st_adm_b, "after_unban": _st_free})
+
+# ===================== V58 高级管理：删号 / 安全页 / 重测 / 导入 =====================
+admin.post("/admin/set_perms", {"uid": str(uid3), "p_ticket": "1", "p_problem": "1", "p_user": "1"})
+_norm_users = u2.get("/manage?tab=users")[1]
+_norm_sec = u2.get("/manage?tab=security")[1]
+_norm_judge = u2.get("/manage?tab=judge")[1]
+admin.post("/admin/set_perms", {"uid": str(uid3), "p_ticket": "1", "p_problem": "1", "p_user": "1",
+                                "p_backup": "1", "is_senior": "1"})
+_sen_row = dbq("SELECT is_senior FROM users WHERE uid=?", (uid3,))[0]["is_senior"]
+_sen_users = u2.get("/manage?tab=users")[1]
+_sen_sec = u2.get("/manage?tab=security")[1]
+_sen_imp = u2.get("/manage?tab=import")[1]
+_sen_judge = u2.get("/manage?tab=judge")[1]
+admin.post("/admin/set_perms", {"uid": str(uid3), "p_ticket": "1"})
+_after_sec = u2.get("/manage?tab=security")[1]
+record("V58", "senior admin: bulk delete, IP/ban page, rejudge via submit perm, import with backup",
+       _sen_row == 1 and "高级管理" in _sen_users and 'value="delete"' in _sen_users
+       and 'value="delete"' not in _norm_users and "登录 IP" not in _norm_sec
+       and "登录 IP" in _sen_sec and "数据导入" in _sen_imp
+       and "重测队列" in _sen_judge and "重测队列" not in _norm_judge
+       and "登录 IP" not in _after_sec,
+       {"senior": _sen_row, "norm_has_delete": 'value="delete"' in _norm_users,
+        "sen_has_delete": 'value="delete"' in _sen_users,
+        "norm_sec": "登录 IP" in _norm_sec, "sen_sec": "登录 IP" in _sen_sec,
+        "sen_import": "数据导入" in _sen_imp, "sen_rejudge": "重测队列" in _sen_judge,
+        "norm_rejudge": "重测队列" in _norm_judge})
+admin.post("/admin/set_perms", {"uid": str(uid3)})
+
+# ===================== V59 数据前移：编号压缩 + 计数器对齐 + 引用同步 =====================
+_ids0 = [r["id"] for r in dbq("SELECT id FROM problems ORDER BY id")]
+admin.post("/admin/delete_problem", {"pid": str(HP)})       # 人为制造空号
+_ids1 = [r["id"] for r in dbq("SELECT id FROM problems ORDER BY id")]
+_c1 = _ids1[0] if _ids1 else 0
+_c2 = _ids1[1] if len(_ids1) > 1 else _c1
+dbx("INSERT INTO contests (owner_uid,title,start_time,end_time,problem_ids) VALUES (?,?,?,?,?)",
+    (uid1, "V59-shift-contest", "2020-01-01 00:00:00", "2099-12-31 23:59:59", "%d,%d" % (_c1, _c2)))
+_st_sh, _b_sh, _ = admin.post("/admin/shift_ids", {"kinds": ["problems"], "confirm": "1"})
+_ids2 = [r["id"] for r in dbq("SELECT id FROM problems ORDER BY id")]
+_contig = _ids2 == list(range(1, len(_ids2) + 1))
+_seq = dbq("SELECT seq FROM sqlite_sequence WHERE name='problems'")
+_seq_ok = bool(_seq and _seq[0]["seq"] == len(_ids2))
+_orph_tc = dbq("SELECT COUNT(*) AS n FROM testcases WHERE problem_id NOT IN (SELECT id FROM problems)")[0]["n"]
+_orph_sub = dbq("SELECT COUNT(*) AS n FROM submissions WHERE problem_id NOT IN (SELECT id FROM problems)")[0]["n"]
+_ct = dbq("SELECT problem_ids FROM contests WHERE title='V59-shift-contest'")
+_ct_ok = bool(_ct and _ct[0]["problem_ids"] == "1,2")
+_dir_ok = all(os.path.isdir(os.path.join(ENV, "data", "problems", str(i))) for i in _ids2)
+_page_ok = admin.get("/problem/%d" % _ids2[0])[0] == 200 if _ids2 else False
+record("V59", "data shift compacts IDs, syncs refs/dirs and resets AUTOINCREMENT",
+       _st_sh == 303 and _contig and _seq_ok and _orph_tc == 0 and _orph_sub == 0
+       and _ct_ok and _dir_ok and _page_ok,
+       {"before": _ids1, "after": _ids2, "seq": _seq[0]["seq"] if _seq else None,
+        "contig": _contig, "orphan_tc": _orph_tc, "orphan_sub": _orph_sub,
+        "contest_ids": _ct[0]["problem_ids"] if _ct else None, "dirs": _dir_ok,
+        "msg": _b_sh[:0] if isinstance(_b_sh, str) else ""})
 
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)

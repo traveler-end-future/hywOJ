@@ -1,0 +1,4 @@
+# hywOJ 评测用的 Python3 可选依赖（不进评测也能跑，只用标准库同样可以 AC）。
+# 安装：python3 -m pip install -r toolchain/requirements-python.txt
+# 刻意不收录 requests / urllib3 等网络库：评测沙箱没有外网，装了也用不上。
+numpy>=1.24

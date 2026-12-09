@@ -405,7 +405,14 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
 <a href="/tickets/new?kind=problem&problem_id={pid}">提交题目完善工单 →</a></div></div>
 </aside>"""
             sol_notice = (f'<div class="warnbox">{esc(sol_reason)}</div>' if sol_blocked else '')
-            body = tabs + sol_notice + f"""<div class="card page-head"><div class="card-head" style="margin:0">
+            pub_box = ""
+            if user and int(user["uid"]) == int(owner_uid or 0) and dom != "public" \
+                    and not core.has_perm(user, "problem"):
+                pub_box = ('<div class="warnbox">这道题目前是<b>隐藏</b>状态：只有你与题目管理员能看到。'
+                           '确认题面与数据都没问题后，可以'
+                           f'<a href="/tickets/new?kind=publish&amp;problem_id={pid}">提交「申请题目公开」工单</a>，'
+                           '由题目管理员审核后公开。</div>')
+            body = tabs + sol_notice + pub_box + f"""<div class="card page-head"><div class="card-head" style="margin:0">
 <h1 style="margin:0">{pid}. {esc(title)} {dom_badge}</h1>
 <button class="btn grey sm" type="button" onclick="ojCopyUrl('/problem/{pid}/src', this)">复制 Markdown</button></div>{stats}</div>
 <div class="detail-grid"><div class="detail-main">{main_cards}</div>{side}</div>"""
@@ -426,6 +433,9 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
                 return self.hidden_404(user, "题目")
             is_admin = core.has_perm(user, "problem")
             dom_field = self.domain_select(dom) if is_admin else ""
+            dom_hint = ("" if is_admin else
+                        '<p class="meta" style="margin:-4px 0 12px">普通用户的题目默认是<b>隐藏</b>的；'
+                        '想公开请到题目页点「申请题目公开」，由题目管理员审核。</p>')
             owner = meta.get("owner_uid", 0)
             if not user or (not core.has_perm(user, "problem") and user["uid"] != owner):
                 conn.close()
@@ -448,7 +458,7 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
 <h1>编辑题目 #{pid}</h1>
 <div class="card"><form method="post" action="/problem/{pid}/edit">
 <label>标题</label><input name="title" value="{esc(meta.get('title',''))}" required>
-{dom_field}
+{dom_field}{dom_hint}
 <div class="row"><div><label>难度</label><select name="difficulty">{diff_opts}</select></div>
 <div><label>时限(ms)</label><input name="time_limit" type="number" value="{cfg.get('time_limit',1000)}"></div>
 <div><label>空间(MiB)</label><input name="memory_limit" type="number" value="{cfg.get('memory_limit',256*core.MB)//(1024*1024)}"></div></div>

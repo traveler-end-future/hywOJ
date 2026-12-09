@@ -8,6 +8,7 @@
 """hywOJ 核心模块 v2：用户系统 + 数据库 + 评测引擎 + Markdown 渲染"""
 import os, sqlite3, subprocess, tempfile, shutil, time, json, re, hashlib, secrets, zipfile, threading
 import concurrent.futures
+import ipaddress
 from pathlib import Path
 
 try:
@@ -135,6 +136,23 @@ def init_db():
         ip TEXT PRIMARY KEY,
         reason TEXT DEFAULT '',
         by_uid INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
+    -- 按 UID 区间封禁：既立即封掉已存在的账号，也挡住脚本在这一区间注册新号
+    CREATE TABLE IF NOT EXISTS uid_bans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        start_uid INTEGER NOT NULL,
+        end_uid INTEGER NOT NULL,
+        reason TEXT DEFAULT '',
+        by_uid INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
+    -- 首页随机展示的名人名言（后台可增删，支持署名）
+    CREATE TABLE IF NOT EXISTS quotes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        text TEXT NOT NULL,
+        author TEXT DEFAULT '',
+        created_by INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now','localtime'))
     );
     CREATE TABLE IF NOT EXISTS problems (
@@ -442,8 +460,10 @@ def init_db():
                      ("cheated_at", "TEXT DEFAULT ''"),
                      ("cheat_count", "INTEGER DEFAULT 0"),
                      ("last_ip", "TEXT DEFAULT ''"),            # 最后一次登录 IP（仅超管可见）
+                     ("last_ip_lan", "INTEGER DEFAULT 0"),      # 最后一次登录 IP 是否内网地址
                      ("last_login_at", "TEXT DEFAULT ''"),      # 最后一次登录时间
                      ("last_ua", "TEXT DEFAULT ''"),            # 最后一次登录 UA（排障用）
+                     ("is_senior", "INTEGER DEFAULT 0"),        # 高级管理（超管指定）：额外的删号/IP/重测/导入能力
                      ("username_changed_at", "TEXT DEFAULT ''")]:  # 上次「自助改名」时间（30 天冷却）
         if col not in ucols:
             c.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
@@ -459,11 +479,19 @@ def init_db():
     tkcols = [r[1] for r in c.execute("PRAGMA table_info(tickets)").fetchall()]
     for col, ddl in (("perm_target", "TEXT DEFAULT ''"),      # 权限变更工单：目标权限
                      ("perm_action", "TEXT DEFAULT ''"),      # grant / revoke
+                     ("perm_items", "TEXT DEFAULT ''"),       # 一次申请多项：JSON [{target,action}]
                      ("improve_item", "TEXT DEFAULT ''"),     # 题目完善工单：完善事项类别
                      ("article_id", "INTEGER DEFAULT 0"),     # 专栏/题解审核工单：文章号
                      ("mute_days", "INTEGER DEFAULT 0")):     # 自请禁言工单：禁言天数（0=永久）
         if col not in tkcols:
             c.execute(f"ALTER TABLE tickets ADD COLUMN {col} {ddl}")
+    # 讨论置顶（仅讨论管理员可设置）
+    dcols = [r[1] for r in c.execute("PRAGMA table_info(discussions)").fetchall()]
+    for col, ddl in (("pinned", "INTEGER DEFAULT 0"), ("pinned_at", "TEXT DEFAULT ''")):
+        if col not in dcols:
+            c.execute(f"ALTER TABLE discussions ADD COLUMN {col} {ddl}")
+    # 公告版块下线：历史「站务板」帖子并入学术版，避免出现只能看不能发的孤立版块
+    c.execute("UPDATE discussions SET board='academic' WHERE board='notice'")
     # 题目「题解通道」开关：是否允许该题提交题解（历史题目默认开）
     pcols = [r[1] for r in c.execute("PRAGMA table_info(problems)").fetchall()]
     if "allow_solution" not in pcols:
@@ -885,8 +913,8 @@ PERMISSIONS = (
     ("ticket", "工单&用户管理", "处理全部工单、设定工单状态；同时拥有用户管理权：封禁/解封、禁言/解除禁言"),
     ("solution", "题解审核", "审核专栏中的题解：通过后对其他用户可见，驳回并填写理由"),
     ("rejudge", "重测管理", "重测单条/批量/全站提交，并可以暂停或强制停止评测"),
-    ("backup", "备份服务器数据", "生成并下载全站数据快照（只读导出；数据导入仍然只有超级管理员能做）"),
-    ("grant", "分配权限", "给其他用户分配管理权限；但不能授予或撤销「备份服务器数据」「分配权限」这两项本身"),
+    ("backup", "备份权限", "生成并下载全站数据快照；高级管理在拥有本权限时可导入备份（普通管理员只能下载）"),
+    ("grant", "分配权限", "给其他用户分配管理权限；但不能授予或撤销「备份权限」「分配权限」这两项本身"),
 )
 
 # 只能由超级管理员（uid=1）分配的权限项：拥有 grant 的人不能把它们二次分配给任何人，
@@ -910,8 +938,64 @@ def has_perm(user, perm):
     if perm == "user":
         return bool(user.get("perm_ticket") or user.get("perm_user"))
     if perm == "rejudge":
+        # 历史上「重测」挂在「提交管理」（perm_submit）上；现在仍兼容该列。
+        # 高级管理的额外能力：只要手里有与提交相关的管理权（题目 / 比赛 / 重测 / 提交），
+        # 就能重测与暂停评测——「把重测权限再塞回提交管理」。
+        if user.get("is_senior") and (user.get("perm_problem") or user.get("perm_contest")
+                                      or user.get("perm_rejudge") or user.get("perm_submit")):
+            return True
         return bool(user.get("perm_rejudge") or user.get("perm_submit"))
     return bool(user.get("perm_" + perm))
+
+
+def is_senior(user):
+    """高级管理：由超级管理员（uid=1）单独指定。"""
+    return bool(user and user.get("is_senior"))
+
+
+LEVEL_LABELS = {"super": "超级管理员", "senior": "高级管理", "admin": "管理员", "user": "普通用户"}
+
+
+def user_level(user):
+    """管理级别：super（uid 1）/ senior（高级管理）/ admin（有任一管理权限）/ user。"""
+    if not user:
+        return "user"
+    if int(user.get("uid") or 0) == 1 or user.get("is_admin"):
+        return "super"
+    if user.get("is_senior"):
+        return "senior"
+    return "admin" if has_any_perm(user) else "user"
+
+
+def set_senior(uid, on, actor_uid=0):
+    """指定 / 取消高级管理。只有超级管理员（uid=1）能调用，uid=1 自身不可被降级。"""
+    if int(actor_uid or 0) != 1:
+        return False, "只有超级管理员可以指定高级管理"
+    uid = int(uid or 0)
+    if uid <= 0 or uid == 1:
+        return False, "该账号不能设置为高级管理"
+    conn = db()
+    conn.execute("UPDATE users SET is_senior=? WHERE uid=?", (1 if on else 0, uid))
+    conn.commit()
+    conn.close()
+    return True, ""
+
+
+def is_private_ip(ip):
+    """判断是否为内网 / 保留地址（含 IPv6 与 CGNAT 100.64/10）。
+
+    Cloudflare 隧道后面，nginx 会把真实公网 IP 写进 X-Real-IP；只有同局域网/本机
+    直连时才会看到内网地址。这类地址在用户管理里要单独标注，避免「公网出口 IP
+    相同」被当成同一个人一封封一片。
+    """
+    s = (ip or "").strip()
+    if not s:
+        return False
+    try:
+        addr = ipaddress.ip_address(s)
+    except ValueError:
+        return False
+    return bool(addr.is_private or addr.is_loopback or addr.is_link_local)
 
 
 def has_any_perm(user):
@@ -927,6 +1011,7 @@ def get_perms(uid):
     d = {p: bool(u["perm_" + p]) for p, _, _ in PERMISSIONS}
     d["user"] = bool(u["perm_ticket"] or u["perm_user"])
     d["rejudge"] = bool(u["perm_rejudge"] or u["perm_submit"])
+    d["is_senior"] = bool(u["is_senior"]) if "is_senior" in u.keys() else False
     return d
 
 
@@ -961,6 +1046,10 @@ def set_perms(uid, perm_dict, actor_uid=1):
     # 旧列同步：「提交管理」已改名「重测管理」，perm_submit 保留只为兼容
     if "rejudge" in perm_dict:
         conn.execute("UPDATE users SET perm_submit=? WHERE uid=?", (1 if perm_dict["rejudge"] else 0, uid))
+    # 高级管理级别：只有超级管理员能指定/取消
+    if "is_senior" in perm_dict and is_super:
+        conn.execute("UPDATE users SET is_senior=? WHERE uid=?",
+                     (1 if perm_dict["is_senior"] else 0, uid))
     conn.commit()
     conn.close()
 
