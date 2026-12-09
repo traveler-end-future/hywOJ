@@ -4,7 +4,7 @@
 来自 upstream：超管上传数据快照包整体覆写 data/；本模块只负责内存任务状态、
 进度轮询与卡片 HTML，真正的解压/替换在 ojcore.dataio。
 """
-import os, threading
+import os, time, threading
 
 import oj_core as core
 
@@ -34,8 +34,12 @@ def _import_counts_text(counts):
     return " · ".join(parts)
 
 
-def _run_import_job(job_id, zip_path):
-    """后台线程：解压校验并把 data/ 整体换掉。前端轮询 /admin/import_status 看进度。"""
+def _run_import_job(job_id, zip_path, keep_source=False):
+    """后台线程：解压校验并把 data/ 整体换掉。前端轮询 /admin/import_status 看进度。
+
+    keep_source=True 时不清掉源文件——直接把服务器 run/snapshots/ 里的快照拿来导入时，
+    那份包要留着继续可下载 / 可再次导入。
+    """
     def progress(pct, text):
         with _IMPORT_JOBS_LOCK:
             rec = _IMPORT_JOBS.get(job_id)
@@ -56,10 +60,11 @@ def _run_import_job(job_id, zip_path):
         msg = f"导入失败：{e or e.__class__.__name__}（现有数据保持原样）"
     finally:
         core.IMPORT_FLAG.clear()
-        try:
-            os.unlink(str(zip_path))
-        except OSError:
-            pass
+        if not keep_source:
+            try:
+                os.unlink(str(zip_path))
+            except OSError:
+                pass
     with _IMPORT_JOBS_LOCK:
         rec = _IMPORT_JOBS.get(job_id)
         if rec:
@@ -125,6 +130,54 @@ _IMPORT_JOB_CARD = """<div class="card"><h2>导入进度</h2>
 </script>"""
 
 
+_SERVER_SNAP_HEAD = """<div class="card"><h2>用服务器上的快照导入</h2>
+<p class="meta">「保存快照」生成的数据包会留在服务器 <code>run/snapshots/</code>
+（只保留最近 __KEEP__ 份）。直接选一份就地导入，不必先下载到本地再上传，
+适合「试了改动、发现不对，退回刚才那份备份」的场景。</p>"""
+
+_SERVER_SNAP_FORM = """<form method="post" action="/admin/import_data"
+      data-confirm="用选中的服务器快照整体覆写现有数据？现有账号与提交会被替换，旧数据只保留一份备份。">
+<label>选择服务器上的快照</label>
+<select name="server_name" required>__OPTIONS__</select>
+<label style="margin-top:10px">确认口令（请输入 <code>覆盖导入</code> 四个字）</label>
+<input name="confirm" required autocomplete="off" placeholder="覆盖导入" style="max-width:220px">
+<div style="margin-top:12px"><button class="btn red" type="submit">用这份快照导入</button></div>
+</form></div>"""
+
+_SERVER_SNAP_EMPTY = """<p class="meta">服务器上还没有快照。先在「保存快照」生成一份，
+生成后这里就能直接选择导入。</p>
+<p><a class="btn grey sm" href="/manage?tab=snapshot">去生成快照</a></p></div>"""
+
+
+def _server_snapshots_card():
+    """列出 run/snapshots/ 里现有的快照，并给出「就地导入」表单。"""
+    rows, options, items = "", "", []
+    try:
+        d = core.SNAPSHOT_DIR
+        if d.exists():
+            items = sorted([p for p in d.glob("hywoj_data_*.zip") if p.is_file()],
+                           key=lambda x: x.stat().st_mtime, reverse=True)
+    except OSError:
+        items = []
+    for p in items:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+        mb = st.st_size / 1048576.0
+        size = ("%.1f MB" % mb) if mb < 1024 else ("%.2f GB" % (mb / 1024.0))
+        rows += ('<tr><td><code>%s</code></td><td class="nowrap">%s</td>'
+                 '<td class="nowrap">%s</td></tr>' % (esc(p.name), when, size))
+        options += ('<option value="%s">%s · %s · %s</option>'
+                    % (esc(p.name), esc(p.name), when, size))
+    if not items:
+        return _SERVER_SNAP_HEAD.replace("__KEEP__", str(core.SNAPSHOT_KEEP)) + _SERVER_SNAP_EMPTY
+    head = _SERVER_SNAP_HEAD.replace("__KEEP__", str(core.SNAPSHOT_KEEP))
+    table = ('<table><tr><th>文件</th><th>生成时间</th><th>大小</th></tr>%s</table>' % rows)
+    return head + table + _SERVER_SNAP_FORM.replace("__OPTIONS__", options)
+
+
 def import_card_html(job_id=""):
     maxtxt = ("不限大小" if not IMPORT_MAX_UPLOAD_BYTES
               else "上限 " + human_size(IMPORT_MAX_UPLOAD_BYTES))
@@ -132,7 +185,7 @@ def import_card_html(job_id=""):
     job_id = str(job_id or "").strip()
     if job_id:
         body += _IMPORT_JOB_CARD.replace("__JOB__", esc(job_id))
-    return body
+    return body + _server_snapshots_card()
 
 
 # 导入期间的占位页：完全静态，不碰数据库（此刻 data/ 可能正被换掉）

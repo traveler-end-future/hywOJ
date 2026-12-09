@@ -18,6 +18,7 @@ from .assets import _first_diff
 from .jobs import *
 from .dataimport import import_job_snapshot
 from .snapshot import snapshot_job_snapshot, resolve_snapshot_file
+from .update import update_job_snapshot
 
 
 # ---------- 静态资源：内存缓存 + ETag/304 ----------
@@ -117,6 +118,13 @@ class GetRoutesMixin:
         if path == "/admin/import_status":
             # 导入进度：只读内存状态，不碰数据库（导入正把 data/ 换掉的瞬间也能用）
             return self._json(import_job_snapshot(self._qget("job")))
+        if path == "/admin/update_status":
+            user = self.current_user()
+            if not user or not (user["uid"] == 1 or
+                                (core.is_senior(user) and core.has_perm(user, "backup"))):
+                return self._json({"state": "error", "text": "需要超级管理员或「备份权限」高级管理",
+                                   "pct": 0}, 403)
+            return self._json(update_job_snapshot(self._qget("job")))
         if path == "/admin/snapshot_status":
             user = self.current_user()
             if not user or not core.has_perm(user, "backup"):

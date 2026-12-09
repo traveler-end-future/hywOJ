@@ -19,13 +19,13 @@ cd "$ROOT"
 
 echo "==> [1/4] 检查环境"
 need=0
-for c in g++ gcc python3; do
+for c in g++ gcc python3 git; do
   command -v "$c" >/dev/null 2>&1 || need=1
 done
 if [ "$need" -eq 1 ]; then
-  echo "    安装 build-essential / python3（需要 sudo）"
+  echo "    安装 build-essential / python3 / git（需要 sudo）"
   sudo apt-get update -y
-  sudo apt-get install -y build-essential python3
+  sudo apt-get install -y build-essential python3 git
 fi
 if ! command -v bwrap >/dev/null 2>&1; then
   echo "    安装评测沙箱 bubblewrap（需要 sudo）"
@@ -105,6 +105,10 @@ Restart=always
 RestartSec=3
 User=$(id -un)
 Environment=NO_COLOR=1
+# 「管理面板 → 数据导入 / 更新 → 重启服务」按钮靠这个变量执行重启命令。
+# 服务用户是 root 时可直接用 systemctl；非 root 需要 sudo 或 polkit 授权，
+# 否则按钮点了也会失败（面板会显示报错）。不配也能更新，只是要手动重启。
+#Environment="HYWOJ_RESTART_CMD=/usr/bin/systemctl restart hywoj"
 # 注意：这里绝对不要写 LimitCPU / LimitAS / LimitNPROC！
 #   LimitCPU=N 给的是 RLIMIT_CPU：累计 CPU 用满 N 秒就 SIGXCPU 杀进程。本服务是
 #   7x24 常驻的，几分钟就会用满 120 秒，结果就是「部署后服务反复重启、机器被

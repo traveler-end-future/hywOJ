@@ -16,7 +16,8 @@ from .assets import *
 from .jobs import *
 from .state import _UPLOADS, _UPLOAD_LOCK, _RUN_LOCK, _RUN_LAST
 from .dataimport import IMPORT_CONFIRM_WORD, _IMPORT_JOBS, _IMPORT_JOBS_LOCK, _run_import_job
-from .snapshot import start_snapshot_job, snapshot_busy
+from .update import UPDATE_CONFIRM_WORD, RESTART_CONFIRM_WORD, start_update_job
+from .snapshot import start_snapshot_job, snapshot_busy, resolve_snapshot_file
 
 
 
@@ -53,9 +54,17 @@ class PostRoutesMixin:
                 return self.send(400, page("导入未开始",
                     f'<div class="err">确认口令不正确：请输入「{IMPORT_CONFIRM_WORD}」四个字。</div>'
                     + back, user))
-            src, err = None, ""
+            src, err, keep_src = None, "", False
+            sname = (p.get("server_name", "") or "").strip()
             tok = (p.get("upload_token", "") or "").strip()
-            if tok:
+            if sname:
+                # 直接用服务器 run/snapshots/ 里已有的快照：不复制、不删除，原包留着可再下载
+                got = resolve_snapshot_file("", sname)
+                if not got:
+                    err = "服务器上找不到这份快照（可能已被自动清理），刷新页面看看现有列表"
+                else:
+                    src, keep_src = got[0], True
+            elif tok:
                 # 大包走分片上传：文件已经在 run/uploads/<token>.part，直接拿来用（不读内存）
                 src, err = self._take_upload_file(tok, user["uid"])
             else:
@@ -87,8 +96,62 @@ class PostRoutesMixin:
             except Exception:
                 pass
             threading.Thread(target=_run_import_job, args=(job_id, Path(src)),
-                             daemon=True).start()
+                             kwargs={"keep_source": keep_src}, daemon=True).start()
             return self.send(303, "", headers=[("Location", f"/manage?tab=import&job={job_id}")])
+
+        # ===================== 更新服务：从 GitHub 拉取代码并与服务器现有代码合并 =====================
+        if path == "/admin/update_service":
+            if not user:
+                return self.send(403, page("请先登录",
+                    '<div class="card"><h1>请先登录</h1><p><a href="/login">去登录</a></p></div>', None))
+            # 与「数据导入」同一门槛：超管，或「高级管理 + 备份权限」
+            if not (user["uid"] == 1 or (core.is_senior(user) and core.has_perm(user, "backup"))):
+                return self.send(403, page("403",
+                    '<div class="card"><h1>无权限</h1><p>只有超级管理员，或拥有「备份权限」的高级管理可以更新服务。</p></div>',
+                    user))
+            back = ('<div class="card"><a class="btn grey" href="/manage?tab=import">'
+                    '返回数据导入</a></div>')
+            if core.IMPORT_FLAG.is_set():
+                return self.send(409, page("正在导入",
+                    '<div class="err">正在导入数据，等导入结束后再更新代码。</div>' + back, user))
+            p = self.params()
+            if (p.get("confirm", "") or "").strip() != UPDATE_CONFIRM_WORD:
+                return self.send(400, page("更新未开始",
+                    f'<div class="err">确认口令不正确：请输入「{UPDATE_CONFIRM_WORD}」四个字。</div>'
+                    + back, user))
+            job_id, err = start_update_job((p.get("repo", "") or "").strip())
+            if not job_id:
+                return self.send(409, page("更新未开始",
+                    f'<div class="err">{esc(err)}</div>' + back, user))
+            return self.send(303, "", headers=[("Location", f"/manage?tab=import&upjob={job_id}")])
+
+        # ===================== 重启服务：更新完代码后让它生效 =====================
+        if path == "/admin/restart_service":
+            if not user:
+                return self.send(403, page("请先登录",
+                    '<div class="card"><h1>请先登录</h1><p><a href="/login">去登录</a></p></div>', None))
+            if not (user["uid"] == 1 or (core.is_senior(user) and core.has_perm(user, "backup"))):
+                return self.send(403, page("403",
+                    '<div class="card"><h1>无权限</h1><p>只有超级管理员，或拥有「备份权限」的高级管理可以重启服务。</p></div>',
+                    user))
+            p = self.params()
+            if (p.get("confirm", "") or "").strip() != RESTART_CONFIRM_WORD:
+                return self.send(400, page("重启未执行",
+                    f'<div class="err">确认口令不正确：请输入「{RESTART_CONFIRM_WORD}」四个字。</div>'
+                    '<div class="card"><a class="btn grey" href="/manage?tab=import">返回数据导入</a></div>',
+                    user))
+            try:
+                msg = core.restart_service()
+            except Exception as e:
+                return self.send(400, page("重启未执行",
+                    f'<div class="err">{esc(e or e.__class__.__name__)}</div>'
+                    '<div class="card"><a class="btn grey" href="/manage?tab=import">返回数据导入</a></div>',
+                    user))
+            body = (f'<div class="card"><h1>正在重启服务</h1><p>{esc(msg)}</p>'
+                    '<p class="meta">本页会在 6 秒后回到首页；如果一直打不开，说明重启命令没生效，'
+                    '请到服务器上看服务日志。</p></div>')
+            return self.send(200, page("正在重启", body, user,
+                                       extra_head='<meta http-equiv="refresh" content="6;url=/">'))
 
         # ===================== 保存 OJ 快照：需要「备份服务器数据」权限 =====================
         if path == "/admin/snapshot":

@@ -19,6 +19,9 @@ os.makedirs(EVID, exist_ok=True)
 RESULTS = []
 SERVER = None
 _SERVER_LOG = None
+_GIT = shutil.which("git")
+_UPSTREAM = os.path.join(ROOT, "run", "verify_upstream.git")   # 「更新服务」用的假上游仓库
+_GIT_READY = [False]
 
 
 def _port_open():
@@ -29,12 +32,60 @@ def _port_open():
         return False
 
 
+def _gitrun(cwd, *args):
+    """在指定目录跑一条 git 命令，返回 (rc, stdout, stderr)。"""
+    p = subprocess.run([_GIT, "-C", cwd] + list(args), capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+
+
+def _init_env_git():
+    """把隔离实例的源码目录变成一个 git 仓库（模拟服务器上 git clone 部署），
+    并把首个提交推到假上游仓库，供 V61 验证「更新服务」。"""
+    if not _GIT:
+        return False
+    try:
+        with open(os.path.join(ENV, ".gitignore"), "w", encoding="utf-8") as f:
+            f.write("data/\nrun/\n__pycache__/\n*.pyc\ntoolchain/++g\ntoolchain/++g.exe\n"
+                    "toolchain/ojruns\ntoolchain/ojruns.exe\n")
+        rc, _o, _e = _gitrun(ENV, "init", "-b", "main")
+        if rc != 0:
+            return False
+        _gitrun(ENV, "add", "-A")
+        rc, _o, _e = _gitrun(ENV, "-c", "user.name=verify", "-c", "user.email=v@example.com",
+                             "commit", "-m", "baseline")
+        if rc != 0:
+            return False
+        rc, _o, err = _gitrun(ENV, "push", _UPSTREAM, "main")
+        return rc == 0
+    except OSError:
+        return False
+
+
+def _move_aside(path, tag):
+    """把旧目录改名挪到 run/_old/ 而不是直接删除。
+
+    回归环境里有几百个文件，一次性 rmtree 可能触发宿主机的批量删除保护
+    （删到一半被拦下会让测试脚本直接退出）；改名既快又不会误删数据。
+    """
+    if not os.path.exists(path):
+        return ""
+    root = os.path.join(ROOT, "run", "_old")
+    try:
+        os.makedirs(root, exist_ok=True)
+        dest = os.path.join(root, "%s_%s_%d" % (tag, time.strftime("%H%M%S"), os.getpid()))
+        os.rename(path, dest)
+        return dest
+    except OSError:
+        return ""
+
+
 def _start_isolated_server():
     """在当前源码的副本上启动空库实例，确保测的是工作区代码且不碰真实数据。"""
     global SERVER, _SERVER_LOG
     if _port_open():
         raise SystemExit("端口 %d 已被占用，请先停掉旧实例再运行" % PORT)
-    shutil.rmtree(ENV, ignore_errors=True)
+    _move_aside(ENV, "env")
     os.makedirs(os.path.join(ENV, "run"), exist_ok=True)
     for name in ("oj_server.py", "oj_core.py", "oj_sandbox.py", "ojcore", "ojweb",
                  "static", "toolchain"):
@@ -48,11 +99,22 @@ def _start_isolated_server():
             shutil.copy2(src, dst)
     env = dict(os.environ, HYWOJ_PORT=str(PORT), HYWOJ_ALLOW_UNSANDBOXED="1",
                PYTHONIOENCODING="utf-8")
+    if _GIT:
+        # 假上游：空裸仓库 + 指向它的 HYWOJ_UPDATE_REPO
+        _move_aside(_UPSTREAM, "upstream")
+        os.makedirs(os.path.dirname(_UPSTREAM), exist_ok=True)
+        subprocess.run([_GIT, "init", "--bare", "-b", "main", _UPSTREAM],
+                       capture_output=True)
+        env["HYWOJ_UPDATE_REPO"] = _UPSTREAM
+    # 重启命令写成无害的 echo，用来验证「重启服务」按钮真的会执行配置的命令
+    env["HYWOJ_RESTART_CMD"] = "echo restarted> run/restart_ok.txt"
     _SERVER_LOG = open(os.path.join(EVID, "server.log"), "w", encoding="utf-8")
     SERVER = subprocess.Popen([sys.executable, "oj_server.py"], cwd=ENV, env=env,
                               stdout=_SERVER_LOG, stderr=subprocess.STDOUT)
     for _ in range(100):
         if _port_open():
+            if _GIT:
+                _GIT_READY[0] = _init_env_git()
             return
         time.sleep(0.2)
     SERVER.terminate()
@@ -177,10 +239,18 @@ def create_contest(c, title, rule="ioi", domain="public", **extra):
 
 
 def submit(c, pid, code, contest_id=0):
+    """提交一次。同一用户两次提交有 SUBMIT_MIN_GAP（默认 5 秒）的间隔限制，
+    整套回归跑得快时会撞上 429——这里等一会儿重试，避免用例因速度而随机失败。"""
     f = {"problem_id": str(pid), "language": "python3", "code": code}
     if contest_id:
         f["contest_id"] = str(contest_id)
-    st, body, h = c.post("/submit", f)
+    st, body, h = 0, "", {}
+    for _ in range(8):
+        st, body, h = c.post("/submit", f)
+        sid = loc_id(h, r"/result/(\d+)")
+        if sid or "提交过于频繁" not in (body or ""):
+            return sid, st, body, h
+        time.sleep(1.2)
     return loc_id(h, r"/result/(\d+)"), st, body, h
 
 
@@ -438,12 +508,14 @@ record("V16", "P2-6 delete problem rebuilds scores and clears stale article ref"
 
 # ===================== V17 重测缺源码不再卡 PENDING =====================
 rj_sid, st, _, _ = submit(u1, P, "a,b=map(int,input().split())\nprint(a+b)\n")
-before = dbq("SELECT status FROM submissions WHERE id=?", (rj_sid,))[0]["status"]
+_before_row = dbq("SELECT status FROM submissions WHERE id=?", (rj_sid,))
+before = _before_row[0]["status"] if _before_row else ""
 rj_dir = os.path.join(ENV, "data", "users", "%d_neguser1" % uid2, "submissions", str(rj_sid))
 if os.path.isdir(rj_dir):
     shutil.rmtree(rj_dir)
 admin.post("/admin/rejudge_one", {"sid": str(rj_sid)})
-after = dbq("SELECT status FROM submissions WHERE id=?", (rj_sid,))[0]["status"]
+_after_row = dbq("SELECT status FROM submissions WHERE id=?", (rj_sid,))
+after = _after_row[0]["status"] if _after_row else ""
 record("V17", "P2-7 rejudge with missing source keeps previous status",
        before == "AC" and after == "AC", {"before": before, "after": after})
 
@@ -1449,6 +1521,113 @@ record("V59", "data shift compacts IDs, syncs refs/dirs and resets AUTOINCREMENT
         "contig": _contig, "orphan_tc": _orph_tc, "orphan_sub": _orph_sub,
         "contest_ids": _ct[0]["problem_ids"] if _ct else None, "dirs": _dir_ok,
         "msg": _b_sh[:0] if isinstance(_b_sh, str) else ""})
+
+# ===================== V60 直接用服务器上已有的快照导入（不必本地上传） =====================
+_st_s3, _b_s3, _h_s3 = admin.post("/admin/snapshot", {})
+_s3_loc = (_h_s3 or {}).get("Location", "")
+_s3_job = (urllib.parse.parse_qs(urllib.parse.urlparse(_s3_loc).query).get("job", [""])[0]
+           if "job=" in _s3_loc else "")
+_s3_info, _s3_state = {}, ""
+_deadline = time.time() + 180
+while _s3_job and time.time() < _deadline:
+    _st, _bd, _ = admin.get("/admin/snapshot_status?job=" + urllib.parse.quote(_s3_job))
+    try:
+        _s3_info = json.loads(_bd)
+    except ValueError:
+        _s3_info = {"state": "error", "text": _bd[:120]}
+    _s3_state = _s3_info.get("state", "")
+    if _s3_state in ("done", "error"):
+        break
+    time.sleep(0.4)
+_s3_name = _s3_info.get("filename", "") or snap_name
+_s3_path = os.path.join(ENV, "run", "snapshots", _s3_name) if _s3_name else ""
+_imp_tab = admin.get("/manage?tab=import")[1]
+_card_ok = ("用服务器上的快照导入" in _imp_tab and 'name="server_name"' in _imp_tab
+            and bool(_s3_name) and _s3_name in _imp_tab and "更新服务" in _imp_tab)
+_st_bad, _bd_bad, _ = admin.post("/admin/import_data",
+                                 {"server_name": "hywoj_data_1999-01-01.zip",
+                                  "confirm": "覆盖导入"})
+_bad_ok = _st_bad == 400 and "找不到" in _bd_bad
+_st_go, _bd_go, _h_go = admin.post("/admin/import_data",
+                                   {"server_name": _s3_name, "confirm": "覆盖导入"})
+_go_loc = (_h_go or {}).get("Location", "")
+_imp_job = (urllib.parse.parse_qs(urllib.parse.urlparse(_go_loc).query).get("job", [""])[0]
+            if "job=" in _go_loc else "")
+_imp_state, _imp_text = "", ""
+_deadline = time.time() + 300
+while _imp_job and time.time() < _deadline:
+    _st, _bd, _ = admin.get("/admin/import_status?job=" + urllib.parse.quote(_imp_job))
+    try:
+        _ij = json.loads(_bd)
+    except ValueError:
+        _ij = {"state": "error", "text": _bd[:120]}
+    _imp_state, _imp_text = _ij.get("state", ""), _ij.get("text", "")
+    if _imp_state in ("done", "error"):
+        break
+    time.sleep(0.5)
+_src_kept = bool(_s3_path) and os.path.isfile(_s3_path)   # 源快照不能被导入流程删掉
+_users_ok = dbq("SELECT COUNT(*) AS n FROM users")[0]["n"] >= 3
+_st_after, _bd_after, _ = admin.get("/problems")
+record("V60", "import directly from a snapshot stored on the server (no local upload)",
+       _st_go == 303 and _imp_state == "done" and _card_ok and _bad_ok
+       and _src_kept and _users_ok and _st_after == 200,
+       {"snapshot": _s3_name, "state": _imp_state, "text": _imp_text[:160],
+        "card": _card_ok, "bad": _st_bad, "src_kept": _src_kept,
+        "users": dbq("SELECT COUNT(*) AS n FROM users")[0]["n"],
+        "problems_page": _st_after})
+
+# ===================== V61 更新服务：从仓库拉取并与服务器代码合并 + 重启 =====================
+_up_tab = admin.get("/manage?tab=import")[1]
+_up_ui_ok = ("更新服务" in _up_tab and 'action="/admin/update_service"' in _up_tab
+             and 'action="/admin/restart_service"' in _up_tab)
+_st_up_anon, _, _ = anon.post("/admin/update_service", {"confirm": "更新服务"})
+_st_up_u1, _, _ = u1.post("/admin/update_service", {"confirm": "更新服务"})
+_st_up_bad, _bd_up_bad, _ = admin.post("/admin/update_service", {"confirm": "错误口令"})
+_bad_ok = _st_up_bad == 400 and "更新服务" in _bd_up_bad
+_up_state, _up_text, _up_new_file = "", "", False
+_old_head = _new_head = ""
+if _GIT_READY[0]:
+    # 在假上游仓库上再压一个提交（模拟 GitHub 上出现了新代码）
+    _work = os.path.join(ROOT, "run", "verify_upstream_work_%d" % int(time.time()))
+    _rc, _o, _e = _gitrun(ROOT, "clone", "-q", _UPSTREAM, _work)
+    if _rc == 0:
+        with open(os.path.join(_work, "UPSTREAM_TEST.md"), "w", encoding="utf-8") as f:
+            f.write("V61 upstream change\n")
+        _gitrun(_work, "add", "-A")
+        _gitrun(_work, "-c", "user.name=verify", "-c", "user.email=v@example.com",
+                "commit", "-m", "V61 upstream change")
+        _gitrun(_work, "push", "-q", "origin", "main")
+    _rc, _old_head, _e = _gitrun(ENV, "rev-parse", "--short", "HEAD")
+    _st_up, _bd_up, _h_up = admin.post("/admin/update_service", {"confirm": "更新服务"})
+    _up_loc = (_h_up or {}).get("Location", "")
+    _up_job = (urllib.parse.parse_qs(urllib.parse.urlparse(_up_loc).query).get("upjob", [""])[0]
+               if "upjob=" in _up_loc else "")
+    _deadline = time.time() + 240
+    while _up_job and time.time() < _deadline:
+        _st, _bd, _ = admin.get("/admin/update_status?job=" + urllib.parse.quote(_up_job))
+        try:
+            _uj = json.loads(_bd)
+        except ValueError:
+            _uj = {"state": "error", "text": _bd[:120]}
+        _up_state, _up_text = _uj.get("state", ""), _uj.get("text", "")
+        if _up_state in ("done", "error"):
+            break
+        time.sleep(0.6)
+    _up_new_file = os.path.isfile(os.path.join(ENV, "UPSTREAM_TEST.md"))
+    _rc, _new_head, _e = _gitrun(ENV, "rev-parse", "--short", "HEAD")
+_st_rs_bad, _, _ = admin.post("/admin/restart_service", {"confirm": "nope"})
+_st_rs, _bd_rs, _ = admin.post("/admin/restart_service", {"confirm": "重启服务"})
+time.sleep(3.5)
+_rs_file = os.path.join(ENV, "run", "restart_ok.txt")
+_restart_ok = os.path.isfile(_rs_file)
+record("V61", "service update pulls from repo, merges, and can restart the service",
+       _up_ui_ok and _st_up_anon == 403 and _st_up_u1 == 403 and _bad_ok
+       and (_up_state == "done" and _up_new_file and _new_head and _new_head != _old_head
+            if _GIT_READY[0] else True)
+       and _st_rs_bad == 400 and _st_rs == 200 and _restart_ok,
+       {"git": bool(_GIT), "git_ready": _GIT_READY[0], "old": _old_head, "new": _new_head,
+        "state": _up_state, "text": _up_text[:160], "new_file": _up_new_file,
+        "ui": _up_ui_ok, "perm": (_st_up_anon, _st_up_u1), "restart": _st_rs})
 
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)

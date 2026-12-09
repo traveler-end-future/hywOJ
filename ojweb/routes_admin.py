@@ -17,6 +17,7 @@ from .assets import _first_diff
 from .jobs import *
 from .dataimport import import_card_html
 from .snapshot import snapshot_card_html
+from .update import update_card_html
 
 
 
@@ -695,9 +696,11 @@ class GetAdminRoutesMixin:
             if is_super or P["backup"]:     # 备份：持有「备份权限」即可
                 panels.append(("snapshot", "保存快照", snapshot_card_html(
                     self._qget("job"), self._qget("msg"))))
-            # 数据导入：超管，或「高级管理 + 备份权限」（普通管理员只能下载，不能导入）
+            # 数据导入 / 更新服务：超管，或「高级管理 + 备份权限」（普通管理员只能下载，不能导入）
             if is_super or (core.is_senior(user) and P["backup"]):
-                panels.append(("import", "数据导入", import_card_html(self._qget("job"))))
+                panels.append(("import", "数据导入 / 更新",
+                               import_card_html(self._qget("job"))
+                               + update_card_html(self._qget("upjob"))))
 
             keys = [x[0] for x in panels]
             if tab_sel not in keys:
