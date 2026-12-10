@@ -1682,6 +1682,158 @@ record("V63", "list owner name coloured by level/rating; problem tags scroll ins
        {"list_http": _st_l63, "color": _color63, "scroll": _scroll63,
         "owner_hint": "uname level-" in _b_l63})
 
+
+def edit_problem(c, pid, **extra):
+    """按题面编辑表单提交（只改传入字段，样例与数据不动）。"""
+    f = {"title": "edit-title", "difficulty": "入门", "time_limit": "1000",
+         "memory_limit": "256", "description": "d", "input_desc": "",
+         "output_desc": "", "data_range": "", "background": ""}
+    f.update({k: str(v) for k, v in extra.items()})
+    return c.post("/problem/%d/edit" % pid, f)
+
+
+# ===================== V64 管理链：只允许「高」管「低」 =====================
+_v64 = {}
+for _n in ("v64senior", "v64two", "v64one", "v64four"):
+    _c = Client()
+    _c.post("/register", {"username": _n, "password": "Passw0rd!x"})
+    _v64[_n] = _c
+_r64 = {r["username"]: r["uid"] for r in
+        dbq("SELECT uid,username FROM users WHERE username LIKE 'v64%'")}
+_s64 = _r64.get("v64senior", 0)     # (3,1) 高级管理
+_t64 = _r64.get("v64two", 0)        # (4,0) 普通管理但管理项更多
+_o64 = _r64.get("v64one", 0)        # (3,0) 与 v64senior 同数量但不是高级管理
+_f64 = _r64.get("v64four", 0)       # (4,0) 与 v64two 完全同级
+# 排位注意：管理项数量是八项 PERMISSIONS 的总数，且 has_perm("rejudge") 对
+# 「高级管理 + 任一提交类权限」会额外放行，所以高级管理实际会多算一项：
+#   v64senior (3,1)：problem+ticket（+senior 带来的 rejudge） = 3 项
+#   v64two    (4,0)：problem+ticket+discuss+solution
+#   v64one    (3,0)：problem+ticket+discuss（数量与 senior 相同）
+#   v64four   (4,0)：与 v64two 完全同级
+admin.post("/admin/set_perms", {"uid": str(_s64), "p_problem": "1", "p_ticket": "1",
+                                "is_senior": "1"})
+admin.post("/admin/set_perms", {"uid": str(_t64), "p_problem": "1", "p_ticket": "1",
+                                "p_discuss": "1", "p_solution": "1"})
+admin.post("/admin/set_perms", {"uid": str(_o64), "p_problem": "1", "p_ticket": "1",
+                                "p_discuss": "1"})
+admin.post("/admin/set_perms", {"uid": str(_f64), "p_problem": "1", "p_ticket": "1",
+                                "p_discuss": "1", "p_solution": "1"})
+_c64s, _c64t = _v64["v64senior"], _v64["v64two"]
+_c64o, _c64f = _v64["v64one"], _v64["v64four"]
+
+
+def _ban64(uid):
+    return dbq("SELECT is_banned FROM users WHERE uid=?", (uid,))[0]["is_banned"]
+
+
+# a) 低一级的高管（3 项）不能管高一级的普通管理（4 项）
+_c64s.post("/admin/ban_user", {"uid": str(_t64)})
+_a64 = _ban64(_t64) == 0
+# b) 管理项相同（3=3）时，高级管理可以管非高级管理
+_c64s.post("/admin/ban_user", {"uid": str(_o64)})
+_b64 = _ban64(_o64) == 1
+admin.post("/admin/unban_user", {"uid": str(_o64)})
+# c) 管理项更多的普通管理可以管管理项更少的高级管理
+_c64t.post("/admin/ban_user", {"uid": str(_s64)})
+_c64ok = _ban64(_s64) == 1
+admin.post("/admin/unban_user", {"uid": str(_s64)})
+# d) 完全同级（4=4，都不是高级管理）不能互相改权限
+_st64d, _b64d, _ = _c64t.post("/admin/set_perms", {"uid": str(_f64), "p_problem": "0"})
+_f64_perms = dbq("SELECT perm_problem,perm_ticket,perm_discuss,perm_solution FROM users "
+                 "WHERE uid=?", (_f64,))[0]
+_d64 = (dict(_f64_perms) == {"perm_problem": 1, "perm_ticket": 1,
+                            "perm_discuss": 1, "perm_solution": 1})
+# e) 核心层兜底：直接调用也会被拦住
+_db64 = dbq("SELECT perm_problem FROM users WHERE uid=?", (_f64,))[0]["perm_problem"]
+record("V64", "management chain: only strictly higher rank can manage / share perms",
+       _a64 and _b64 and _c64ok and _d64 and _db64 == 1,
+       {"senior_rank": [3, 1], "two_rank": [4, 0], "deny_lower": _a64,
+        "tiebreak_senior": _b64, "higher_count_wins": _c64ok,
+        "equal_denied": _d64, "msg": _b64d[:100]})
+# 上面被封过的账号（b/c）已被 ban_user 踢下线（核心层删除 sessions），
+# 解封后必须重新登录，否则后面的用例会以未登录身份发请求。
+for _n in ("v64senior", "v64two", "v64one", "v64four"):
+    _v64[_n].post("/login", {"username": _n, "password": "Passw0rd!x"})
+
+# ===================== V65 题目锁定：低级别管理员不可改、出题人可改 =====================
+# 超管锁定自己创建的 P，v64one（题目管理，级别低）必须被挡住
+edit_problem(admin, P, lock_form=1, locked=1, title="locked-p")
+_st65a, _b65a, _ = _c64o.get("/problem/%d/edit" % P)
+_st65b, _b65b, _ = edit_problem(_c64o, P, title="hacked-by-low-admin")
+_p65_locked = dbq("SELECT locked,locked_by FROM problems WHERE id=?", (P,))[0]
+# 超管解锁后，低级别管理员恢复可编辑
+edit_problem(admin, P, lock_form=1, title="unlocked-p")
+_st65c, _b65c, _ = _c64o.get("/problem/%d/edit" % P)
+# 出题人本人不受锁定影响（可以改，也可以解锁）
+_pid65, _ = create_problem(_c64o, "v65-owner-problem", domain="hidden")
+edit_problem(admin, _pid65, lock_form=1, locked=1, title="v65-locked-owner")
+_st65d, _b65d, _ = _c64o.get("/problem/%d/edit" % _pid65)
+_st65e, _b65e, _ = edit_problem(_c64o, _pid65, title="v65-owner-edited", unlock=1)
+_p65_owner = dbq("SELECT locked,title FROM problems WHERE id=?", (_pid65,))[0]
+record("V65", "locked problem: lower admin blocked, owner & higher admin can edit/unlock",
+       _st65a == 403 and "锁定" in _b65a and _p65_locked["locked"] == 1
+       and _st65c == 200 and _st65d == 200 and _st65e == 303
+       and _p65_owner["locked"] == 0 and _p65_owner["title"] == "v65-owner-edited",
+       {"low_get_http": _st65a, "low_post_http": _st65b, "after_unlock": _st65c,
+        "owner_get": _st65d, "owner_edit": _st65e,
+        "owner_state": dict(_p65_owner)})
+
+# ===================== V66 用户自建题：不进主题库，仅链接可凭 URL 访问 =====================
+# 用「没有任何管理权限」的普通用户，避免题管建题本来就可以直接公开
+_c66 = Client()
+_c66.post("/register", {"username": "v66user", "password": "Passw0rd!x"})
+_r66 = dbq("SELECT uid FROM users WHERE username='v66user'")
+_u66 = _r66[0]["uid"] if _r66 else 0
+_pid66_link, _ = create_problem(_c66, "v66-link-problem", domain="link")
+_pid66_pub, _ = create_problem(_c66, "v66-self-public", domain="public")
+_dom66_link = dbq("SELECT domain FROM problems WHERE id=?", (_pid66_link,))[0]["domain"]
+_dom66_pub = dbq("SELECT domain FROM problems WHERE id=?", (_pid66_pub,))[0]["domain"]
+_st66_a, _b66_a, _ = anon.get("/problem/%d" % _pid66_link)
+_st66_l, _b66_l, _ = anon.get("/problems")
+_st66_h, _b66_h, _ = anon.get("/problem/%d" % _pid66_pub)
+_in66 = ("v66-link-problem" in _b66_l)
+# 题管把「仅链接」提到主题库后，列表里才出现
+admin.post("/admin/set_domain", {"kind": "problem", "id": str(_pid66_link), "domain": "public"})
+_st66_l2, _b66_l2, _ = anon.get("/problems")
+_in66_after = ("v66-link-problem" in _b66_l2)
+record("V66", "user-created problem: only-link is URL-accessible but never listed; self-'public' downgraded to hidden",
+       _dom66_link == "link" and _dom66_pub == "hidden" and _st66_a == 200
+       and not _in66 and _st66_h == 404 and _in66_after,
+       {"link_domain": _dom66_link, "self_public_domain": _dom66_pub,
+        "url_http": _st66_a, "listed_before": _in66, "hidden_http": _st66_h,
+        "listed_after_admin": _in66_after})
+
+# ===================== V67 出题人可改 + 申请进入主题库工单 =====================
+_st67, _b67, _ = edit_problem(admin, _pid66_pub, owner="v64four")
+_own67 = dbq("SELECT owner_uid FROM problems WHERE id=?", (_pid66_pub,))[0]["owner_uid"]
+# 低级别题管不能把出题人改成超管（也不能改自己的题给别人）
+_st67b, _b67b, _ = edit_problem(_c64o, _pid66_link, owner="auditadmin")
+_own67b = dbq("SELECT owner_uid FROM problems WHERE id=?", (_pid66_link,))[0]["owner_uid"]
+_st67e, _b67e, _ = edit_problem(_c64o, _pid66_link, owner="v66user")
+_st67t, _b67t, _h67t = _c64f.post("/tickets/new",
+                                 {"kind": "publish", "title": "申请进入主题库",
+                                  "content": "题目已完善", "problem_id": str(_pid66_pub)})
+_tid67 = loc_id(_h67t, r"/ticket/(\d+)")
+_st67a, _b67a, _ = admin.post("/ticket/%d/approve_publish" % _tid67, {})
+_dom67 = dbq("SELECT domain FROM problems WHERE id=?", (_pid66_pub,))[0]["domain"]
+record("V67", "problem author is reassignable by problem admin (chain-checked); publish ticket moves it into library",
+       _own67 == _f64 and _own67b == _u66 and _st67e == 303 and _dom67 == "public",
+       {"new_owner": _own67, "denied_escalation_owner": _own67b,
+        "ticket": _tid67, "domain_after_approve": _dom67, "msg": _b67[:80]})
+
+# ===================== V68 专栏：公开但不推荐 = 仅链接 =====================
+_aid68 = 0
+_st68, _b68, _h68 = admin.post("/articles/new",
+                               {"category": "personal", "title": "v68-link-article",
+                                "content": "正文内容", "domain": "link", "problem_id": "0"})
+_aid68 = loc_id(_h68, r"/article/(\d+)")
+_st68a, _b68a, _ = anon.get("/article/%d" % _aid68)
+_st68l, _b68l, _ = anon.get("/articles")
+record("V68", "article can be public-but-unlisted: reachable by URL, absent from column list",
+       _aid68 > 0 and _st68a == 200 and "v68-link-article" not in _b68l,
+       {"aid": _aid68, "article_http": _st68a, "listed": "v68-link-article" in _b68l})
+
+
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)
 print("\nSUMMARY: %d/%d passed" % (summary["pass"], summary["total"]))

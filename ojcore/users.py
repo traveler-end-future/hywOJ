@@ -455,13 +455,18 @@ def uid_bulk(action, spec, reason="", by_uid=0, confirm=""):
             "SELECT id FROM uid_bans WHERE start_uid<=? AND end_uid>=?", (b, a)).fetchall()]
         conn.close()
         n = 0
+        skipped = 0
         for uid in rows:
-            good, _m = unban_user(uid)
+            good, _m = unban_user(uid, by_uid=by_uid)
             if good:
                 n += 1
+            elif "管理链" in (_m or ""):
+                skipped += 1
         for bid in bans:
             unban_uid_range(bid)
         msg = "已解封 UID %d~%d 内的 %d 个账号" % (a, b, n)
+        if skipped:
+            msg += "，%d 个级别不低于你、未解封" % skipped
         if bans:
             msg += "，并移除 %d 条区间封禁规则（新注册不再被拒）" % len(bans)
         return True, msg + tail
@@ -483,7 +488,7 @@ def uid_bulk(action, spec, reason="", by_uid=0, confirm=""):
                        % (a, b, len(uids), UID_BULK_MAX_DELETE))
     done, fail = 0, []
     for uid in uids:
-        good, m = purge_user(uid)
+        good, m = purge_user(uid, by_uid=by_uid)
         if good:
             done += 1
         else:
@@ -511,7 +516,7 @@ def bulk_ban(uids, by_uid=None):
     return ok, fail
 
 
-def admin_rename_user(uid, new_username, loose=True):
+def admin_rename_user(uid, new_username, loose=True, by_uid=0):
     """管理员改名：改 users.username、所有反规范化列，并把用户目录一起改名。
 
     用户目录名是 `<uid>_<username>`，里面有提交代码，所以必须和数据库同步改；
@@ -521,6 +526,9 @@ def admin_rename_user(uid, new_username, loose=True):
     uid = int(uid or 0)
     if uid == ADMIN_UID:
         return False, "超级管理员账号不可改名"
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     new_username, err = (validate_admin_username(new_username) if loose
                          else validate_username(new_username))
     if err:
@@ -596,11 +604,14 @@ def admin_rename_user(uid, new_username, loose=True):
     return True, f"已把 {old} 改名为 {new_username}"
 
 
-def admin_reset_password(uid, length=12):
+def admin_reset_password(uid, length=12, by_uid=0):
     """管理员重置密码：生成随机串并返回（只显示这一次），同时踢掉该用户所有登录态。"""
     uid = int(uid or 0)
     if uid == ADMIN_UID:
         return False, "", "超级管理员账号不可重置密码，请在「设置」中自行修改"
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, "", gmsg
     try:
         n = int(length or 12)
     except (TypeError, ValueError):
@@ -621,13 +632,16 @@ def admin_reset_password(uid, length=12):
     return True, pwd, u["username"]
 
 
-def purge_user(uid):
+def purge_user(uid, by_uid=0):
     """彻底删除一个用户及其全部内容（专栏、讨论、回复、提交、工单、题单…）。
 
     该用户创建的**题目/比赛不删除**（避免连带删掉别人的提交与测试数据），
     统一移交给超级管理员（uid=1）。
     """
     uid = int(uid or 0)
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     conn = db()
     u = conn.execute("SELECT uid,username FROM users WHERE uid=?", (uid,)).fetchone()
     if not u:
@@ -709,6 +723,9 @@ def mute_user(uid, days=0, reason="", by_uid=0):
     """禁言用户。days<=0 表示永久。"""
     if uid == 1:
         return False, "超级管理员不可禁言"
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     conn = db()
     row = conn.execute("SELECT is_admin FROM users WHERE uid=?", (uid,)).fetchone()
     if not row:
@@ -733,6 +750,9 @@ def mute_user(uid, days=0, reason="", by_uid=0):
 
 
 def unmute_user(uid, by_uid=0):
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     conn = db()
     conn.execute("UPDATE users SET is_muted=0, mute_until='', mute_reason='' WHERE uid=?", (uid,))
     conn.commit()
@@ -779,6 +799,9 @@ def punish_user(uid, reason="", credit_delta=20, by_uid=0, by_name=""):
     """
     if uid == 1:
         return False, "超级管理员不可处罚"
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     try:
         delta = int(credit_delta)
     except (TypeError, ValueError):
@@ -821,6 +844,9 @@ def punish_user(uid, reason="", credit_delta=20, by_uid=0, by_name=""):
 
 def unpunish_user(uid, by_uid=0, by_name=""):
     """撤销处罚：清除棕名，信用分恢复满分（历史处罚记录与累计次数保留作审计）。"""
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     conn = db()
     u = conn.execute("SELECT * FROM users WHERE uid=?", (uid,)).fetchone()
     if not u:
@@ -964,6 +990,11 @@ def ban_user(uid, by_uid=None, self_ban=False):
     if self_ban and by_uid != uid:
         conn.close()
         return False, "只能注销自己的账号"
+    if not self_ban:
+        ok, gmsg = manage_guard(by_uid, uid)
+        if not ok:
+            conn.close()
+            return False, gmsg
     if u["is_banned"]:
         conn.close()
         return False, "该账号已被封禁"
@@ -977,8 +1008,11 @@ def ban_user(uid, by_uid=None, self_ban=False):
     return True, ""
 
 
-def unban_user(uid):
+def unban_user(uid, by_uid=0):
     """解封：注销/自主注销同样可解封（注销不等于永久注销，数据一直保留）。"""
+    ok, gmsg = manage_guard(by_uid, uid)
+    if not ok:
+        return False, gmsg
     conn = db()
     u = conn.execute("SELECT uid FROM users WHERE uid=?", (uid,)).fetchone()
     if not u:

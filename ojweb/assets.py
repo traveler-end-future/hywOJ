@@ -383,6 +383,7 @@ label{display:block;margin:10px 0 5px;font-weight:600;color:#475569;font-size:14
 .tag{display:inline-block;background:rgba(77,210,122,.14);color:#1f7a45;padding:2px 9px;border-radius:12px;font-size:12px;margin-right:5px}
 .tag.mid{background:rgba(255,180,84,.16);color:#c2760b} .tag.hard{background:rgba(208,48,80,.10);color:#b3253f}
 .tag.hide{background:rgba(47,109,181,.10);color:#475569}
+.tag.link{background:rgba(255,180,84,.16);color:#c2760b}
 .st{font-weight:700;padding:2px 8px;border-radius:4px;font-size:13px}
 .st.AC{color:#1f7a45} .st.WA{color:#b3253f} .st.TLE{color:#c2760b}
 .st.CE{color:#8e24aa} .st.RE{color:#d32f2f} .st.OLE{color:#b26a00} .st.PENDING{color:#64748b}
@@ -822,7 +823,7 @@ label{color:#475569; font-weight:600}
 .tab.sel{color:var(--ui-primary); border-bottom-color:var(--ui-primary);
   background:rgba(47,109,181,.08); font-weight:600}
 .tag{border-radius:4px; background:rgba(47,109,181,.10); color:var(--ui-primary); font-weight:500}
-.tag.hide{background:#eef2f7; color:#64748b}
+.tag.hide{background:#eef2f7; color:#64748b}.tag.link{background:#fff4e0; color:#b06a00}
 .tag.diff{border-radius:4px}
 .pager .pg{border-radius:var(--ui-radius); border-color:var(--ui-border); color:var(--ui-ink)}
 .pg.cur{background:var(--ui-primary); border-color:var(--ui-primary); color:#fff}

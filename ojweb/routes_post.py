@@ -438,7 +438,7 @@ class PostRoutesMixin:
                 return self.send(200, page("发布失败",
                     "<div class='err'>这道题没有开放题解通道，不能提交题解。</div>"
                     "<div class='card'><a href='/articles/new'>返回</a></div>", user))
-            dom = p.get("domain", "public") if core.has_any_perm(user) else "public"
+            dom = core.normalize_domain(p.get("domain", "public"))
             aid, err = core.create_article(user["uid"], user["username"],
                                            cat, p.get("problem_id", "0"),
                                            p.get("title", ""), p.get("content", ""), domain=dom)
@@ -458,7 +458,8 @@ class PostRoutesMixin:
             if user["uid"] != a["uid"] and not core.has_any_perm(user):
                 return self.send(403, page("403", "<div class='card'>无权限</div>", user))
             p = self.params()
-            dom = p.get("domain") if core.has_any_perm(user) else None
+            _raw_dom = (p.get("domain") or "").strip()
+            dom = core.normalize_domain(_raw_dom) if _raw_dom else None
             ok, err = core.update_article(aid, p.get("category", "personal"), p.get("problem_id", "0"),
                                           p.get("title", ""), p.get("content", ""), domain=dom)
             if not ok:
@@ -857,8 +858,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             p = self.params()
             tags_str = core.normalize_tag_string(",".join(getattr(self, "_multi", {}).get("tags", [])))
             meta = {"title": p.get("title", "").strip(), "difficulty": core.normalize_difficulty(p.get("difficulty", "入门")),
@@ -885,8 +887,47 @@ class PostRoutesMixin:
                         new_samples.append((si, so))
                 core.replace_samples(pid, new_samples, time_limit=cfg["time_limit"],
                                      memory_limit=cfg["memory_limit"])
-            if core.has_perm(user, "problem") and "domain" in p:
-                core.set_problem_domain(pid, p.get("domain", "public"))
+            is_admin = core.has_perm(user, "problem")
+            if "domain" in p:
+                want = core.normalize_domain(p.get("domain", ""))
+                cur_dom = core.get_problem_domain(pid)
+                if is_admin:
+                    core.set_problem_domain(pid, want)
+                elif cur_dom != "public":
+                    # 普通作者只能在「隐藏 / 仅链接公开」之间切；进主题库要题管或工单
+                    core.set_problem_domain(pid, want if want in core.DOMAINS_SELF else "hidden")
+            # 出题人可改（题管操作，受管理链约束：只能改比自己低的人，也不能指定给比自己高的人）
+            raw_owner = (p.get("owner", "") or "").strip()
+            if is_admin and raw_owner:
+                conn2 = core.db()
+                if raw_owner.isdigit():
+                    orow = conn2.execute("SELECT uid,username FROM users WHERE uid=?",
+                                         (int(raw_owner),)).fetchone()
+                else:
+                    orow = conn2.execute("SELECT uid,username FROM users WHERE username=?",
+                                         (raw_owner,)).fetchone()
+                conn2.close()
+                if not orow:
+                    return self.send(400, page("错误", f"<div class='err'>出题人不存在：{esc(raw_owner)}</div>"
+                                                       f"<div class='card'><a href='/problem/{pid}/edit'>返回</a></div>", user))
+                old_owner = int(got[0].get("owner_uid", 0) or 0)
+                new_owner = int(orow["uid"])
+                if new_owner != old_owner:
+                    if not core.can_manage(user, old_owner):
+                        return self.send(403, page("403", "<div class='card'>管理链限制："
+                                                   "你只能改级别低于你的作者的题目</div>", user))
+                    if new_owner != int(user["uid"]) and not core.can_manage(user, new_owner):
+                        return self.send(403, page("403", "<div class='card'>管理链限制："
+                                                   "不能把出题人指定给级别不低于你的人</div>", user))
+                    core.update_problem(pid, owner_uid=new_owner)
+                    core.notify(new_owner, "system", "你被指定为题目出题人",
+                                body=f"题目 #{pid} 的出题人已改为你（操作人：{user['username']}）",
+                                link=f"/problem/{pid}", actor_uid=user["uid"], actor_name=user["username"])
+            # 锁定 / 解锁（表单里带 lock_form=1 才处理，避免「没勾选=误解锁」）
+            if is_admin and p.get("lock_form") == "1":
+                core.set_problem_lock(pid, "locked" in p, user["uid"])
+            if "unlock" in p:
+                core.set_problem_lock(pid, False, user["uid"])
             core.set_problem_allow_solution(pid, "allow_solution" in p)
             return self.send(303, "", headers=[("Location", f"/problem/{pid}")])
 
@@ -898,8 +939,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             p = self.params()
             _, cfg = core._load_case_cfg(pid)
             if cfg and idx < len(cfg):
@@ -929,8 +971,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             p = self.params()
             cfg = got[2]
             _, tcfg = core._load_case_cfg(pid)
@@ -1004,8 +1047,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             meta, st, cfg = got
             p = self.params()                   # 读完 body（分片上传时只有一个 token 字段）
             zip_src, zip_data = None, b""
@@ -1046,8 +1090,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             cfg = got[2]
             p = self.params()
             ip, op = p.get("input", ""), p.get("output", "")
@@ -1067,8 +1112,9 @@ class PostRoutesMixin:
                 return self.send(404, page("404", "<div class='card'>题目不存在</div>", user))
             if not self.visible(user, "problem", pid):
                 return self.hidden_404(user, "题目")
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != got[0].get("owner_uid", 0)):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            _ok_edit, _why_edit = core.can_edit_problem(user, pid, got[0].get("owner_uid", 0))
+            if not _ok_edit:
+                return self.send(403, page("403", f"<div class='card'>{esc(_why_edit)}</div>", user))
             if core.delete_case(pid, idx, only_sample=True):
                 return self._data_msg(pid, "已删除该样例")
             return self._data_msg(pid, "只能删除样例（测试点请直接覆盖上传）")
@@ -1121,9 +1167,13 @@ class PostRoutesMixin:
                             f"<div class='err'>题目提供者不存在：{esc(raw_provider)}</div>"
                             "<div class='card'><a href='/create_problem'>返回重试</a></div>", user))
                     owner_uid = prow["uid"]
-            # 普通用户建题一律先落到「隐藏」域：题目只有自己（与题管）能看到，
-            # 想公开必须发「申请题目公开」工单，由题管确认题面/数据后再放出来。
-            dom = core.normalize_domain(p.get("domain", "public")) if is_admin else "hidden"
+            # 普通用户建题：默认「隐藏」，可自选「仅链接公开」，但绝不可能自己放进主题库
+            if is_admin:
+                dom = core.normalize_domain(p.get("domain", "public"))
+            else:
+                dom = core.normalize_domain(p.get("domain", "hidden"))
+                if dom not in core.DOMAINS_SELF:
+                    dom = "hidden"
             cur = c.execute("""INSERT INTO problems (owner_uid,title,description,difficulty,tags,time_limit,memory_limit,scoring,domain)
                 VALUES (?,?,?,?,?,?,?,?,?)""",
                 (owner_uid, title, p.get("description", ""), core.normalize_difficulty(p.get("difficulty", "入门")),
@@ -1197,7 +1247,8 @@ class PostRoutesMixin:
                        "/admin/ip_ban", "/admin/ip_unban",
                        "/admin/shift_ids", "/admin/uid_ban", "/admin/uid_unban",
                        "/admin/uid_bulk",
-                       "/admin/quote_add", "/admin/quote_del", "/admin/set_senior")
+                       "/admin/quote_add", "/admin/quote_del", "/admin/set_senior",
+                       "/admin/lock_problem")
         if path in ADMIN_POSTS:
             if self.need_login(user):
                 return
@@ -1220,7 +1271,8 @@ class PostRoutesMixin:
                      "/admin/shift_ids": "SUPER", "/admin/set_senior": "SUPER",
                      "/admin/uid_ban": "user", "/admin/uid_unban": "user",
                      "/admin/uid_bulk": "user",
-                     "/admin/quote_add": "SITE", "/admin/quote_del": "SITE"}
+                     "/admin/quote_add": "SITE", "/admin/quote_del": "SITE",
+                     "/admin/lock_problem": "problem"}
             need = _NEED.get(path)
             if need == "SUPER":
                 if user["uid"] != 1:
@@ -1260,9 +1312,14 @@ class PostRoutesMixin:
                 if uid == 1:
                     return self.send(303, "", headers=[("Location", MSGBACK +
                                                        urllib.parse.quote("超级管理员权限不可修改"))])
+                if not (user["uid"] == 1 or core.can_manage(user, uid)):
+                    return self.send(303, "", headers=[("Location", MSGBACK +
+                                                       urllib.parse.quote("管理链限制：你只能分配级别低于你的用户"))])
                 pd = {k: bool(p.get("p_" + k)) for k, _, _ in core.PERMISSIONS}
                 pd["is_senior"] = bool(p.get("is_senior"))
-                core.set_perms(uid, pd, actor_uid=user["uid"])
+                _ok, _msg = core.set_perms(uid, pd, actor_uid=user["uid"]) or (True, "")
+                if _ok is False:
+                    return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(_msg))])
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote("已更新用户权限"))])
 
@@ -1271,6 +1328,11 @@ class PostRoutesMixin:
                 if kind not in ("problem", "contest") or not str(ident).isdigit():
                     return self.send(303, "", headers=[("Location", MSGBACK +
                                                        urllib.parse.quote("参数不合法"))])
+                if kind == "problem":
+                    ok_edit, why_edit = core.can_edit_problem(user, int(ident))
+                    if not ok_edit:
+                        return self.send(303, "", headers=[("Location", MSGBACK +
+                                                           urllib.parse.quote(why_edit))])
                 nd = (core.set_problem_domain(int(ident), d) if kind == "problem"
                       else core.set_contest_domain(int(ident), d))
                 return self.send(303, "", headers=[("Location", MSGBACK +
@@ -1329,8 +1391,21 @@ class PostRoutesMixin:
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote(msg))])
 
+            if path == "/admin/lock_problem":
+                _pid = int(p.get("pid", 0))
+                _okl, _msg = core.can_edit_problem(user, _pid)
+                if _okl:
+                    _on = str(p.get("on", "1")) == "1"
+                    _okl, _msg = core.set_problem_lock(_pid, _on, user["uid"])
+                return self.send(303, "", headers=[("Location", MSGBACK +
+                                                   urllib.parse.quote(_msg or "已更新锁定状态"))])
+
             if path == "/admin/delete_problem":
-                ok, msg = core.delete_problem(int(p.get("pid", 0)))
+                _pid = int(p.get("pid", 0))
+                ok_edit, why_edit = core.can_edit_problem(user, _pid)
+                if not ok_edit:
+                    return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(why_edit))])
+                ok, msg = core.delete_problem(_pid)
                 return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
 
             if path == "/admin/delete_contest":
@@ -1343,17 +1418,18 @@ class PostRoutesMixin:
                                                    urllib.parse.quote(msg or "已封禁该用户"))])
 
             if path == "/admin/unban_user":
-                ok, msg = core.unban_user(int(p.get("uid", 0)))
+                ok, msg = core.unban_user(int(p.get("uid", 0)), by_uid=user["uid"])
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote(msg or "已解封该用户"))])
 
             if path == "/admin/rename_user":
-                ok, msg = core.admin_rename_user(int(p.get("uid", 0)), p.get("username", ""))
+                ok, msg = core.admin_rename_user(int(p.get("uid", 0)), p.get("username", ""), by_uid=user["uid"])
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote(msg))])
 
             if path == "/admin/reset_password":
-                ok, pwd, who = core.admin_reset_password(int(p.get("uid", 0)), p.get("length", "12"))
+                ok, pwd, who = core.admin_reset_password(int(p.get("uid", 0)), p.get("length", "12"),
+                                                              by_uid=user["uid"])
                 if not ok:
                     return self.send(303, "", headers=[("Location", MSGBACK +
                                                        urllib.parse.quote(who))])
@@ -1384,7 +1460,7 @@ class PostRoutesMixin:
                                                    "<p>彻底删除用户需要「高级管理 + 用户管理」权限</p></div>", user))
                     okn, fail = 0, []
                     for one in ids:
-                        good, msg = core.purge_user(int(one))
+                        good, msg = core.purge_user(int(one), by_uid=user["uid"])
                         if good:
                             okn += 1
                         else:
@@ -1397,7 +1473,7 @@ class PostRoutesMixin:
                         return self.send(403, page("403", "<div class='card'><h1>无权限</h1></div>", user))
                     okn = 0
                     for one in ids:
-                        good, _ = core.unban_user(int(one))
+                        good, _ = core.unban_user(int(one), by_uid=user["uid"])
                         okn += 1 if good else 0
                     msg = f"已解封 {okn} 个用户"
                 else:

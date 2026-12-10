@@ -36,7 +36,8 @@ class GetAdminRoutesMixin:
                 n = c.execute("SELECT COUNT(*) FROM problems WHERE owner_uid=?", (user["uid"],)).fetchone()[0]
                 quota = f"已创建 {n}/50 道题目"
                 can_admin = core.has_perm(user, "problem")
-                dom_field = self.domain_select("public") if can_admin else ""
+                dom_field = (self.domain_select("public") if can_admin
+                             else self.domain_select("hidden", admin=False))
                 provider_field = ""
                 if can_admin:
                     provider_opts = "".join(
@@ -49,7 +50,9 @@ class GetAdminRoutesMixin:
                                       f'<p class="meta" style="margin-top:4px">以指定用户的名义建题，不需要登录该账号；'
                                       f'题目会出现在该用户的「出题人」名下。</p>')
                 body = f"""<h1>创建题目</h1><div class="quota">{quota}{' · 管理权限无限制' if can_admin else ''}</div>
-{'<div class="warnbox">普通用户创建的题目默认是<b>隐藏</b>的：只有你自己与题目管理员能看到。题面与数据确认无误后，可在题目页提交「申请题目公开」工单。</div>' if not can_admin else ''}
+{'<div class="warnbox">普通用户创建的题目<b>不会</b>直接进入主题库：默认「隐藏」（只有你与题目管理员能看到），'
+ '也可以选「仅链接公开」（任何人凭链接可访问与提交，但不在题库列表里）。'
+ '要让题目进主题库，请到题目页提交「申请进入主题库」工单，由题目管理员审核。</div>' if not can_admin else ''}
 <div class="card"><form method="post" action="/create_problem" enctype="multipart/form-data" data-big-upload>
 <label>题目标题</label><input name="title" required>
 {provider_field}{dom_field}
@@ -124,13 +127,21 @@ class GetAdminRoutesMixin:
                           "LEFT JOIN users u ON p.owner_uid=u.uid ORDER BY p.id").fetchall(), key="ppage")
             for p in prob_list:
                 cur_dom = core.normalize_domain(p["domain"])
-                nxt = "hidden" if cur_dom == "public" else "public"
-                nxt_label = "设为隐藏" if cur_dom == "public" else "设为公开"
+                _lk = core.get_problem_lock(p["id"])
+                lock_badge = (' <span class="tag hide" title="已锁定：级别不高于锁定人的管理员不可改">锁定</span>'
+                              if _lk["locked"] else "")
                 p_ops = ""
                 if P["problem"]:
+                    _dopts = "".join(
+                        f'<option value="{d}" {"selected" if d == cur_dom else ""}>'
+                        f'{core.DOMAIN_LABELS[d]}</option>' for d in core.DOMAINS_ADMIN)
                     p_ops = f"""<form class="inline" method="post" action="/admin/set_domain">
 <input type="hidden" name="kind" value="problem"><input type="hidden" name="id" value="{p['id']}">
-<input type="hidden" name="domain" value="{nxt}"><button class="btn blue sm" type="submit">{nxt_label}</button></form>"""
+<select name="domain" style="width:auto;display:inline-block;padding:3px 6px">{_dopts}</select>
+<button class="btn blue sm" type="submit">设域</button></form>
+<form class="inline" method="post" action="/admin/lock_problem">
+<input type="hidden" name="pid" value="{p['id']}"><input type="hidden" name="on" value="{0 if _lk['locked'] else 1}">
+<button class="btn {'grey' if _lk['locked'] else 'orange'} sm" type="submit">{'解锁' if _lk['locked'] else '锁定'}</button></form>"""
                 if P["rejudge"]:
                     p_ops += f"""<form class="inline" method="post" action="/admin/rejudge_problem" onsubmit="return confirm('用当前数据重测本题全部提交？')">
 <input type="hidden" name="pid" value="{p['id']}"><button class="btn orange sm" type="submit">重测本题</button></form>"""
@@ -138,7 +149,7 @@ class GetAdminRoutesMixin:
                     p_ops += f"""<form class="inline" method="post" action="/admin/delete_problem" onsubmit="return confirm('删除题目 #{p['id']}？该题所有提交也会被删除，不可恢复！')">
 <input type="hidden" name="pid" value="{p['id']}"><button class="btn red sm" type="submit">删除</button></form>"""
                 prob_rows += f"""<tr><td>{p['id']}</td><td><a href="/problem/{p['id']}">{esc(p['title'])}</a></td>
-<td class="meta">{esc(p['nickname'] or p['owner_uid'])}</td><td>{self.domain_badge(cur_dom)}</td>
+<td class="meta">{esc(p['nickname'] or p['owner_uid'])}</td><td>{self.domain_badge(cur_dom)}{lock_badge}</td>
 <td class="btnline">{p_ops}</td></tr>"""
             ct_rows = ""
             ct_list, ct_pager = self.paginate(
@@ -184,17 +195,23 @@ class GetAdminRoutesMixin:
                                f' <span class="meta">/ 100</span>')
                 lvl = core.user_level(dict(u))
                 lvl_html = f'<span class="level-{lvl}">{core.LEVEL_LABELS[lvl]}</span>'
+                # 管理链：只能操作比自己级别低的人（超管 UID 1 谁都不能动）
+                can_man = core.can_manage(user, u["uid"])
                 if u["is_banned"]:
                     st = lvl_html + ' <span class="banned">已封禁</span>' + ("（申请注销）" if u["self_banned"] else "（管理员封禁）")
-                    act = (f'<form class="inline" method="post" action="/admin/unban_user">'
-                           f'<input type="hidden" name="uid" value="{u["uid"]}">'
-                           f'<button class="btn sm" type="submit">解封</button></form>')
+                    act = ((f'<form class="inline" method="post" action="/admin/unban_user">'
+                            f'<input type="hidden" name="uid" value="{u["uid"]}">'
+                            f'<button class="btn sm" type="submit">解封</button></form>')
+                           if can_man else '<span class="meta">管理链限制：不可操作</span>')
                 elif lvl == "super":
                     st, act = lvl_html, '<span class="meta">不可封禁/禁言/处罚/改名/重置密码</span>'
+                elif not can_man:
+                    st = lvl_html + ' <span class="meta">级别不低于你</span>'
+                    act = '<span class="meta">管理链限制：不可操作</span>'
                 else:
                     st = lvl_html
                     act = ""
-                    if P["user"]:
+                    if P["user"] and can_man:
                         act = (f'<form class="inline" method="post" action="/admin/ban_user" '
                                f'onsubmit="return confirm(\'封禁 UID {u["uid"]}？该用户会被立即踢下线且无法登录。\')">'
                                f'<input type="hidden" name="uid" value="{u["uid"]}">'
@@ -216,7 +233,7 @@ class GetAdminRoutesMixin:
                     else:
                         act = '<span class="meta">无权限</span>'
                 # 处罚（作弊者棕名 + 扣信用分）/ 撤销处罚
-                if P["user"] and not (u["is_admin"] or u["uid"] == 1):
+                if P["user"] and can_man and not (u["is_admin"] or u["uid"] == 1):
                     if cheater:
                         act += (f'<form class="inline" method="post" action="/admin/unpunish_user" '
                                 f'onsubmit="return confirm(\'撤销对 UID {u["uid"]} 的处罚？棕名会移除，信用分恢复满分（历史处罚记录保留）。\')">'
@@ -234,12 +251,12 @@ class GetAdminRoutesMixin:
                                 f'onclick="var r=prompt(\'处罚原因（会记录并通知本人）：\',\'\'); if(r===null){{return false;}} '
                                 f'this.form.reason.value=r; return true;">处罚</button></form>')
                 # 勾选：超管行不可选；高级管理行只有超管能勾（防止普通管理员批量删掉高级管理）
-                can_sel = (lvl != "super") and (lvl != "senior" or is_super)
+                can_sel = can_man and (lvl != "super") and (lvl != "senior" or is_super)
                 chk = ('<td><input type="checkbox" form="bulkUsers" name="uids" value="%d"></td>' % u["uid"]
                        if can_sel else "<td></td>")
                 # 账号维护：改名 / 重置密码（拥有「用户」权限即可，但超级管理员 UID 1 不可动）
                 acct = ""
-                if P["user"] and u["uid"] != core.ADMIN_UID:
+                if P["user"] and can_man and u["uid"] != core.ADMIN_UID:
                     # 改名：点按钮弹窗输入新用户名（不占表格宽度），取消则不提交
                     acct += (f'<form class="inline" method="post" action="/admin/rename_user">'
                              f'<input type="hidden" name="uid" value="{u["uid"]}">'
@@ -431,6 +448,10 @@ function uidBulkAsk(f){
                 for u in q_list:
                     if u["uid"] == 1:
                         continue
+                    if not (is_super or core.can_manage(user, u["uid"])):
+                        prows += (f'<div class="post-item"><b>UID {u["uid"]} · {esc(u["username"])}</b>'
+                                  ' <span class="meta">级别不低于你，管理链限制：不可分配</span></div>')
+                        continue
                     perms = core.get_perms(u["uid"])
                     items = []
                     for k, lbl, _d in core.PERMISSIONS:
@@ -462,9 +483,12 @@ function uidBulkAsk(f){
                 _hint = ("勾选即授予对应管理权限；超级管理员 UID 1 恒有全部权限，不可修改。"
                          "勾选「高级管理」可把该用户升为高级管理（仅超级管理员可设置）："
                          "额外获得批量永久删号、查看 IP/封禁、提交相关权限附带重测、持「备份权限」时可导入备份。"
+                         "管理链规则：你只能分配级别<b>低于</b>你的人，同级与上级不可操作。"
                          if is_super else
                          "你可以给他人分配上面的常规管理权限；置灰的「备份权限」「分配权限」"
-                         "两项与「高级管理」开关只有超级管理员能设置。")
+                         "两项与「高级管理」开关只有超级管理员能设置。"
+                         "管理链规则：你只能分配级别<b>低于</b>你的人（管理项相同而对方是高级管理、"
+                         "或对方管理项比你多，都不可操作）。")
                 perm_card = f"""<div class="card"><h2>{_title}</h2>
 <p class="meta">{_hint}</p>
 {prows or '<p class="meta">暂无其他用户</p>'}{q_pager}</div>"""

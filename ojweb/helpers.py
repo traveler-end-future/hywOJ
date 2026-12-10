@@ -18,18 +18,23 @@ from .assets import *
 
 class HelperMixin:
     # ---------- 域（仅管理员可见）----------
-    def domain_select(self, cur="public"):
-        """域设置下拉。只在管理员界面调用，普通用户界面不出现任何域相关内容。"""
+    def domain_select(self, cur="public", admin=True, label="可见性"):
+        """域设置下拉。admin=False 时只给「仅链接公开 / 隐藏」两档（普通用户自建题）。"""
         cur = core.normalize_domain(cur)
+        doms = core.DOMAINS_ADMIN if admin else core.DOMAINS_SELF
         opts = "".join(
             f'<option value="{d}" {"selected" if d == cur else ""}>{core.DOMAIN_LABELS[d]}</option>'
-            for d in core.DOMAINS)
-        return f'<label>域</label><select name="domain">{opts}</select>'
+            for d in doms)
+        hint = ("" if admin else
+                '<p class="meta" style="margin:-4px 0 12px">「仅链接公开」= 任何人凭 URL 可以访问，'
+                '但<b>不会</b>出现在题库列表里；要让题目进主题库，请到题目页提交「申请进入主题库」工单，'
+                '或联系题目管理员。</p>')
+        return f'<label>{label}</label><select name="domain">{opts}</select>{hint}'
 
     def domain_badge(self, domain):
         """域标记，仅管理员界面调用。"""
         d = core.normalize_domain(domain)
-        cls = "hide" if d == "hidden" else ""
+        cls = "hide" if d == "hidden" else ("link" if d == "link" else "")
         return f'<span class="tag {cls}">{core.DOMAIN_LABELS[d]}</span>'
 
     # ---------- 比赛赛制 ----------

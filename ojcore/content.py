@@ -1073,7 +1073,7 @@ TICKET_TYPES = (
     ("article", "专栏 / 题解审核", False),
     ("solution", "申请/撤销题解", False),
     ("contest", "申请比赛", False),
-    ("publish", "申请题目公开", False),
+    ("publish", "申请进入主题库", False),
     ("perm", "权限变更", False),
     ("deactivate", "申请注销", False),
 )
@@ -1245,7 +1245,7 @@ def create_ticket(uid, username, kind, title, content, problem_id=0, contest_id=
     if kind == "publish":
         if pid <= 0:
             conn.close()
-            return None, "「申请题目公开」必须选择题目"
+            return None, "「申请进入主题库」必须选择题目"
         prow = conn.execute("SELECT owner_uid,domain FROM problems WHERE id=?", (pid,)).fetchone()
         if not prow:
             conn.close()
@@ -1392,10 +1392,14 @@ def approve_perm_ticket(tid, actor):
     is_super = int(actor.get("uid") or 0) == 1
     done_msgs, fails = [], []
     cur_perms = get_perms(t["uid"])
+    chain_ok = is_super or can_manage(actor, t["uid"])
     for target, action in items:
+        if not chain_ok:
+            fails.append("管理链限制：只能审批级别低于你的用户的权限变更")
+            break
         if target == "mute":
             if action == "revoke" or action == "unmute":
-                unmute_user(t["uid"])
+                unmute_user(t["uid"], by_uid=actor.get("uid") or 0)
                 done_msgs.append("已解除该用户的禁言")
             else:
                 try:
@@ -1419,7 +1423,10 @@ def approve_perm_ticket(tid, actor):
             continue
         give = (action == "grant")
         cur_perms[target] = give
-        set_perms(t["uid"], cur_perms, actor_uid=actor.get("uid") or 0)
+        _ok, _msg = set_perms(t["uid"], cur_perms, actor_uid=actor.get("uid") or 0) or (True, "")
+        if _ok is False:
+            fails.append(_msg)
+            continue
         done_msgs.append("已%s「%s」权限" % ("授予" if give else "解除", label))
         notify(t["uid"], "system", f"权限变更：{label} 已{'授予' if give else '解除'}",
                body=f"处理人：{actor['username']}", link=f"/ticket/{tid}",
@@ -1435,10 +1442,10 @@ def approve_perm_ticket(tid, actor):
 
 
 def approve_publish_ticket(tid, actor):
-    """通过「申请题目公开」工单：把题目设为公开。"""
+    """通过「申请进入主题库」工单：把题目从隐藏 / 仅链接提到主题库（domain=public）。"""
     t = get_ticket(tid)
     if not t or t["kind"] != "publish":
-        return False, "工单不存在或不是「申请题目公开」工单"
+        return False, "工单不存在或不是「申请进入主题库」工单"
     if (t["status"] or "") not in ("open", "processing"):
         return False, "该工单已经处理完毕，不能重复审批"
     pid = int(t["problem_id"] or 0)
@@ -1447,12 +1454,16 @@ def approve_publish_ticket(tid, actor):
     conn.close()
     if not prow:
         return False, "相关题目不存在"
+    from .problems import can_edit_problem     # 延迟导入，避免模块循环
+    ok_edit, why_edit = can_edit_problem(actor, pid)
+    if not ok_edit:
+        return False, why_edit
     set_problem_domain(pid, "public")
-    msg = "已通过申请，题目 #%d 已设为公开。" % pid
+    msg = "已通过申请，题目 #%d 已进入主题库。" % pid
     add_ticket_reply(tid, actor["uid"], actor["username"], msg, is_admin=True)
     set_ticket_status(tid, "done", actor=actor, note=msg)
-    notify(t["uid"], "system", "题目公开申请已通过",
-           body=f"题目 #{pid} 已设为公开。处理人：{actor['username']}",
+    notify(t["uid"], "system", "题目进入主题库申请已通过",
+           body=f"题目 #{pid} 已进入主题库。处理人：{actor['username']}",
            link=f"/problem/{pid}", actor_uid=actor["uid"], actor_name=actor["username"])
     return True, msg
 

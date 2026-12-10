@@ -156,6 +156,8 @@ class GetProblemRoutesMixin:
             q = self.params().get("q", "").strip()
             df = self.params().get("difficulty", "").strip()
             tag = self.params().get("tag", "").strip()
+            scope = (self.params().get("scope", "") or "").strip()
+            is_admin = core.has_perm(user, "problem")
             conds, vals = [], []
             if q:
                 conds.append("(p.title LIKE ? OR p.tags LIKE ? OR CAST(p.id AS TEXT) LIKE ?)")
@@ -165,11 +167,18 @@ class GetProblemRoutesMixin:
                 conds.append("p.difficulty=?"); vals.append(df)
             if tag:
                 conds.append("p.tags LIKE ?"); vals.append("%" + tag + "%")
+            # 主题库只收 public；「我的题目」看自己的全部；题管可以切到「全部」看隐藏/仅链接
+            if scope == "mine" and user:
+                conds.append("p.owner_uid=?"); vals.append(user["uid"])
+            elif scope == "all" and is_admin:
+                pass
+            else:
+                scope = ""
+                conds.append("p.domain='public'")
             where = (" WHERE " + " AND ".join(conds)) if conds else ""
             rows = [r for r in c.execute("SELECT p.*,u.nickname FROM problems p JOIN users u ON p.owner_uid=u.uid"
                                           + where + " ORDER BY p.id", vals).fetchall()
                     if core.can_see_row(user, r, "problem")]
-            is_admin = core.has_perm(user, "problem")
             # 当前用户的通过情况：AC 过的题打勾、提交过但没 AC 打叉、没提交过打横杠
             status_map = {}
             if user:
@@ -202,9 +211,11 @@ class GetProblemRoutesMixin:
                 f'<option value="{esc(t["name"])}" {"selected" if t["name"]==tag else ""}>{esc(t["name"])}</option>'
                 for t in core.list_tags())
             body = f"""<h1>题库</h1>
-<div class="tabs"><a class="tab sel" href="/problems">题目列表</a>
+<div class="tabs"><a class="tab {'sel' if not scope else ''}" href="/problems">主题库</a>
+{('<a class="tab ' + ('sel' if scope=='mine' else '') + '" href="/problems?scope=mine">我的题目</a>' if user else '')}
+{('<a class="tab ' + ('sel' if scope=='all' else '') + '" href="/problems?scope=all">全部（含隐藏 / 仅链接）</a>' if is_admin else '')}
 {('<a class="tab" href="/create_problem">+ 创建题目</a>' if user else '')}
-{('<a class="tab" href="/tags">标签管理</a>' if core.has_perm(user, "problem") else '')}</div>
+{('<a class="tab" href="/tags">标签管理</a>' if is_admin else '')}</div>
 <div class="card"><form method="get" action="/problems" class="row" style="align-items:end">
 <div style="flex:2"><label>搜索（编号 / 标题 / 标签）</label><input name="q" value="{esc(q)}" placeholder="如：斐波那契"></div>
 <div><label>难度</label><select name="difficulty">{diff_opts}</select></div>
@@ -334,7 +345,7 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
 <a class="tab" href="/ide/{pid}{('?contest='+str(contest_id)) if contest_id else ''}">半屏 IDE</a>
 {(f'<a class="tab" href="/problem/{pid}/solutions{sol_q}">查看题解</a>' if not sol_blocked else '<span class="tab" style="opacity:.45;cursor:not-allowed" title="比赛期间不可查看题解">查看题解（赛后开放）</span>')}
 <a class="tab" href="/problem/{pid}/submissions">本题记录</a>
-{('<a class="tab" href="/problem/'+str(pid)+'/edit">编辑</a>' if core.has_perm(user, 'problem') or (user and user['uid']==meta.get('owner_uid')) else '')}</div>"""
+{('<a class="tab" href="/problem/'+str(pid)+'/edit">编辑</a>' if (user and core.can_edit_problem(user, pid, meta.get('owner_uid'))[0]) else '')}</div>"""
             if tab == "submit":
                 langs = "".join(f'<option value="{k}">{v["name"]}</option>' for k, v in core.LANGS.items())
                 submit_body = f"""<div class="card" style="max-width:820px"><h2>提交代码 · {pid}. {esc(title)}</h2>
@@ -405,14 +416,26 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
 <a href="/tickets/new?kind=problem&problem_id={pid}">提交题目完善工单 →</a></div></div>
 </aside>"""
             sol_notice = (f'<div class="warnbox">{esc(sol_reason)}</div>' if sol_blocked else '')
+            lk = core.get_problem_lock(pid)
+            lock_box = ""
+            if lk["locked"] and core.has_perm(user, "problem"):
+                lock_box = (f'<div class="warnbox"><b>本题已锁定</b>（锁定人 UID {lk["by"]}）。'
+                            '按管理链规则，只有出题人、锁定人本人与更高层管理员可以修改题面 / 数据，'
+                            '低级别管理员无法改动或解锁。</div>')
             pub_box = ""
-            if user and int(user["uid"]) == int(owner_uid or 0) and dom != "public" \
-                    and not core.has_perm(user, "problem"):
-                pub_box = ('<div class="warnbox">这道题目前是<b>隐藏</b>状态：只有你与题目管理员能看到。'
-                           '确认题面与数据都没问题后，可以'
-                           f'<a href="/tickets/new?kind=publish&amp;problem_id={pid}">提交「申请题目公开」工单</a>，'
-                           '由题目管理员审核后公开。</div>')
-            body = tabs + sol_notice + pub_box + f"""<div class="card page-head"><div class="card-head" style="margin:0">
+            if user and int(user["uid"]) == int(owner_uid or 0) and not core.has_perm(user, "problem"):
+                if dom == "hidden":
+                    pub_box = ('<div class="warnbox">这道题目前是<b>隐藏</b>状态：只有你与题目管理员能看到。'
+                               f'你可以在<a href="/problem/{pid}/edit">编辑页</a>把可见性改成「仅链接公开」'
+                               '（任何人凭链接可访问，但不会出现在题库列表）；'
+                               f'想让题目进入主题库，请<a href="/tickets/new?kind=publish&amp;problem_id={pid}">'
+                               '提交「申请进入主题库」工单</a>，由题目管理员审核。</div>')
+                elif dom == "link":
+                    pub_box = ('<div class="warnbox">这道题是<b>仅链接公开</b>：任何人凭链接都能访问并提交，'
+                               '但不会出现在题库（主题库）列表里。'
+                               f'想让题目进入主题库，请<a href="/tickets/new?kind=publish&amp;problem_id={pid}">'
+                               '提交「申请进入主题库」工单</a>，由题目管理员审核。</div>')
+            body = tabs + sol_notice + lock_box + pub_box + f"""<div class="card page-head"><div class="card-head" style="margin:0">
 <h1 style="margin:0">{pid}. {esc(title)} {dom_badge}</h1>
 <button class="btn grey sm" type="button" onclick="ojCopyUrl('/problem/{pid}/src', this)">复制 Markdown</button></div>{stats}</div>
 <div class="detail-grid"><div class="detail-main">{main_cards}</div>{side}</div>"""
@@ -432,14 +455,35 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
                 conn.close()
                 return self.hidden_404(user, "题目")
             is_admin = core.has_perm(user, "problem")
-            dom_field = self.domain_select(dom) if is_admin else ""
-            dom_hint = ("" if is_admin else
-                        '<p class="meta" style="margin:-4px 0 12px">普通用户的题目默认是<b>隐藏</b>的；'
-                        '想公开请到题目页点「申请题目公开」，由题目管理员审核。</p>')
             owner = meta.get("owner_uid", 0)
-            if not user or (not core.has_perm(user, "problem") and user["uid"] != owner):
+            ok_edit, why_edit = core.can_edit_problem(user, pid, owner)
+            if not ok_edit:
                 conn.close()
-                return self.send(403, page("403", "<div class='card'>只有出题人或管理员可以编辑</div>", user))
+                return self.send(403, page("403", f"<div class='card'>{esc(why_edit)}</div>", user))
+            lk = core.get_problem_lock(pid)
+            if is_admin:
+                dom_field = self.domain_select(dom)
+            elif dom == "public":
+                dom_field = ('<p class="meta" style="margin:-4px 0 12px">这道题已由题目管理员收进<b>主题库</b>；'
+                             '如果需要调整可见性，请联系题目管理员。</p>')
+            else:
+                dom_field = self.domain_select(dom, admin=False)
+            lock_chk = ""
+            if is_admin:
+                lock_chk = (f'<label class="chk"><input type="checkbox" name="locked" value="1" '
+                            f'{"checked" if lk["locked"] else ""}> 锁定题目（锁定后级别不高于你的管理员'
+                            f'无法修改题面/数据，也无法解锁）</label>')
+            elif lk["locked"]:
+                lock_chk = ('<label class="chk"><input type="checkbox" name="unlock" value="1"> '
+                            '解除本题锁定（由题目管理员设置，你是出题人，可以解除）</label>')
+            owner_field = ""
+            lock_form_hidden = ""
+            if is_admin:
+                lock_form_hidden = '<input type="hidden" name="lock_form" value="1">'
+                oname = c.execute("SELECT username FROM users WHERE uid=?", (owner,)).fetchone()
+                owner_field = ('<label>出题人（用户名或 UID，可改；留空表示不改）</label>'
+                               f'<input name="owner" value="{esc(oname["username"] if oname else "")}" '
+                               'placeholder="如 3 或 zhangsan">')
             sample_case = next((x for x in cases if x[5]), ("", ""))
             allow_sol = core.problem_allow_solution(pid)
             diff_opts = "".join(f'<option value="{d}" {"selected" if d==meta.get("difficulty") else ""}>{d}</option>'
@@ -457,9 +501,9 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
 <a class="tab" href="/problem/{pid}/data">测试数据</a></div>{flash}
 <h1>编辑题目 #{pid}</h1>
 <div class="card"><form method="post" action="/problem/{pid}/edit">
+{lock_form_hidden}
 <label>标题</label><input name="title" value="{esc(meta.get('title',''))}" required>
-{dom_field}{dom_hint}
-<div class="row"><div><label>难度</label><select name="difficulty">{diff_opts}</select></div>
+{owner_field}{dom_field}{lock_chk}<div class="row"><div><label>难度</label><select name="difficulty">{diff_opts}</select></div>
 <div><label>时限(ms)</label><input name="time_limit" type="number" value="{cfg.get('time_limit',1000)}"></div>
 <div><label>空间(MiB)</label><input name="memory_limit" type="number" value="{cfg.get('memory_limit',256*core.MB)//(1024*1024)}"></div></div>
 <p class="meta" style="margin:-4px 0 12px">改这里的时限 / 空间会自动同步到所有「仍跟随题目设置」的测试点；

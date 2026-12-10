@@ -4,7 +4,7 @@
 由原 oj_core.py 按功能拆分；对外接口由 oj_core.py 统一再导出，行为不变。
 """
 from .common import *
-from .common import _decode_console, _norm_text
+from .common import _decode_console, _norm_text, _now_str
 
 # ---------- zip 测试点解析 ----------
 class _ZipTooLarge(Exception):
@@ -666,8 +666,71 @@ def get_cases_for_judge(pid, lazy=False):
     return [(c[0], c[1], c[2], c[3], c[4]) for c in cases if not c[5]]
 
 
-def update_problem(pid, meta=None, statement=None, config=None, cases=None):
-    """在线修改题目：只更新传入的部分，其余保留；同步数据库索引字段"""
+# ---------- 题目锁定 / 管理链下的编辑权限 ----------
+def get_problem_lock(pid):
+    """返回 {locked, by, at, owner_uid}；题目不存在时 locked=False。"""
+    conn = db()
+    row = conn.execute("SELECT locked,locked_by,locked_at,owner_uid FROM problems WHERE id=?",
+                       (int(pid),)).fetchone()
+    conn.close()
+    if not row:
+        return {"locked": False, "by": 0, "at": "", "owner_uid": 0}
+    return {"locked": bool(row["locked"]), "by": int(row["locked_by"] or 0),
+            "at": row["locked_at"] or "", "owner_uid": int(row["owner_uid"] or 0)}
+
+
+def set_problem_lock(pid, on, by_uid=0):
+    """加锁 / 解锁。返回 (ok, msg)。"""
+    conn = db()
+    row = conn.execute("SELECT id,locked FROM problems WHERE id=?", (int(pid),)).fetchone()
+    if not row:
+        conn.close()
+        return False, "题目不存在"
+    if on:
+        conn.execute("UPDATE problems SET locked=1,locked_by=?,locked_at=? WHERE id=?",
+                     (int(by_uid or 0), _now_str(), int(pid)))
+        msg = "已锁定该题：级别不高于你的管理员将无法再修改"
+    else:
+        conn.execute("UPDATE problems SET locked=0,locked_by=0,locked_at='' WHERE id=?",
+                     (int(pid),))
+        msg = "已解锁该题"
+    conn.commit()
+    conn.close()
+    return True, msg
+
+
+def can_edit_problem(user, pid, owner_uid=None):
+    """题目的「改动」权限（题面 / 数据 / 附件 / 公开状态 / 锁定）——返回 (ok, msg)。
+
+    规则（和管理链一致）：
+      - 出题人本人恒可改动、也可解锁；
+      - 未锁定时：超管与持「题目管理」权限者可改；
+      - 已锁定时：只有超管、加锁人本人、以及管理链上严格高于加锁人的管理员可改，
+        比加锁人低（含同级）的管理员一律不可改、不可解锁。
+    """
+    if not user:
+        return False, "请先登录"
+    try:
+        uid = int(user.get("uid") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    st = get_problem_lock(pid)
+    own = st["owner_uid"] if owner_uid is None else int(owner_uid or 0)
+    if uid and uid == own:
+        return True, ""
+    if not (uid == 1 or has_perm(user, "problem")):
+        return False, "只有出题人或题目管理员可以操作"
+    if not st["locked"] or uid == 1 or uid == st["by"] or can_manage(user, st["by"]):
+        return True, ""
+    return False, ("这道题已被题目管理员锁定（锁定人 UID %d，级别不低于你），"
+                   "只有出题人与更高层管理员可以修改或解锁" % st["by"])
+
+
+def update_problem(pid, meta=None, statement=None, config=None, cases=None, owner_uid=None):
+    """在线修改题目：只更新传入的部分，其余保留；同步数据库索引字段
+
+    owner_uid：改出题人（题管操作；调用方负责管理链校验）。
+    """
     d = problem_dir(pid)
     if not d.exists():
         return False
@@ -675,6 +738,8 @@ def update_problem(pid, meta=None, statement=None, config=None, cases=None):
     if not got:
         return False
     cur_meta, cur_st, cur_cfg = got
+    if owner_uid is not None:
+        cur_meta["owner_uid"] = int(owner_uid)
     prev_tl = int(cur_cfg.get("time_limit", 1000) or 1000)
     prev_ml = int(cur_cfg.get("memory_limit", 256 * MB) or 256 * MB)
     if meta:
@@ -727,6 +792,8 @@ def update_problem(pid, meta=None, statement=None, config=None, cases=None):
         (cur_meta.get("title", ""), cur_st.get("description", ""), cur_meta.get("difficulty", "简单"),
          cur_meta.get("tags", ""), cur_cfg.get("time_limit", 1000), cur_cfg.get("memory_limit", 256 * MB),
          cur_cfg.get("scoring", "average"), pid))
+    if owner_uid is not None:
+        conn.execute("UPDATE problems SET owner_uid=? WHERE id=?", (int(owner_uid), pid))
     conn.commit()
     conn.close()
     return True

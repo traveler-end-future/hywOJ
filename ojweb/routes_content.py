@@ -81,8 +81,8 @@ class GetContentRoutesMixin:
                 for r in c.execute("""SELECT p.id,p.title,p.domain,p.allow_solution,p.owner_uid FROM problems p
                                       ORDER BY p.id""").fetchall()
                 if core.can_see_row(user, r, "problem"))
-            # 只有管理员能设域；普通用户发的一律公开
-            dom_field = self.domain_select("public") if core.has_any_perm(user) else ""
+            # 作者自己就能选「隐藏 / 仅链接公开 / 公开」；公开也只是「可被推荐」，仍要审核才进列表
+            dom_field = self.domain_select("public")
             body = f"""<h1>写文章</h1>
 <div class="card"><form method="post" action="/articles/new">
 <label>标题</label><input name="title" required>
@@ -93,6 +93,7 @@ class GetContentRoutesMixin:
 <label>内容（支持 Markdown 与 LaTeX）</label><textarea name="content" rows="14" placeholder="支持 Markdown：标题、列表、链接、加粗、公式、代码块等" data-md-preview></textarea>
 <p class="meta" style="margin-top:6px">标题与内容均不能为空。代码块加语言标注即可获得 IDE 同款代码框（行号 / 语法高亮 / 复制）：<code>```python</code>、<code>```cpp</code>、<code>```cqq</code> 等；不带标注的代码块保持纯文本。
 <br><b>发布后默认不展示在专栏区</b>：你可以直接把链接分享给别人；想被推荐展示，点文章页的「申请审核」提交工单，审核通过后才会出现在专栏区（题解则出现在题目页）。
+可见性选「仅链接公开」时，任何人凭链接都能读，但<b>永远不会</b>出现在专栏列表，也不会被推荐到广场。
 未开放题解通道的题目不能提交题解。用 <code>@用户名</code> 可以通知其他用户。</p>
 <div style="margin-top:14px"><button class="btn" type="submit">发布</button> <a href="/articles" class="btn grey">取消</a></div></form></div>"""
             conn.close()
@@ -120,7 +121,7 @@ class GetContentRoutesMixin:
                 for r in c.execute("SELECT id,title,domain,owner_uid FROM problems ORDER BY id").fetchall()
                 if core.can_see_row(user, r, "problem"))
             cur_dom = (a["domain"] if "domain" in a.keys() else "public") or "public"
-            dom_field = self.domain_select(cur_dom) if core.has_any_perm(user) else ""
+            dom_field = self.domain_select(cur_dom)
             body = f"""<h1>编辑文章 #{aid}</h1>
 <div class="card"><form method="post" action="/article/{aid}/edit">
 <label>标题</label><input name="title" value="{esc(a['title'])}" required>
@@ -300,7 +301,7 @@ class GetContentRoutesMixin:
 <b>自己申请禁言</b>：选「禁言状态」+「申请获得」并填天数。可以一次勾选多项，管理员审批时逐项执行。</p></div>
 <div id="probRow" style="display:none">
 <label>相关题目</label><select name="problem_id" id="problem_id"><option value="0">不指定</option>{prob_opts}</select>
-<p class="meta">「题目完善」「申请题目公开」与「申请/撤销题解」需选择相关题目，其中<b>题目完善必须选择</b>。</p></div>
+<p class="meta">「题目完善」「申请进入主题库」与「申请/撤销题解」需选择相关题目，其中<b>题目完善必须选择</b>。</p></div>
 <div id="ctRow" style="display:none">
 <label>相关比赛</label><select name="contest_id" id="contest_id"><option value="0">不指定</option>{ct_opts}</select>
 <p class="meta">申请比赛公开时请指定对应比赛，管理员可在工单内一键设为公开。</p></div>
@@ -445,8 +446,8 @@ ticketKind(document.getElementById('kindSel').value);
                     admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/make_public" onsubmit="return confirm('将比赛 #{t['contest_id']} 设为公开？')">
 <input type="hidden" name="contest_id" value="{t['contest_id']}"><button class="btn blue sm" type="submit">通过：设为公开</button></form>"""
                 if t["kind"] == "publish" and t["problem_id"]:
-                    admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/approve_publish" onsubmit="return confirm('将题目 #{t['problem_id']} 设为公开？')">
-<button class="btn blue sm" type="submit">通过：题目设为公开</button></form>"""
+                    admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/approve_publish" onsubmit="return confirm('将题目 #{t['problem_id']} 放进主题库（题库列表）？')">
+<button class="btn blue sm" type="submit">通过：题目进入主题库</button></form>"""
                 if t["kind"] == "perm":
                     admin_box += f"""<form class="inline" method="post" action="/ticket/{tid}/approve_perm" onsubmit="return confirm('按申请内容执行权限变更？')">
 <button class="btn sm" type="submit">批准：执行权限变更</button></form>"""

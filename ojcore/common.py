@@ -171,6 +171,10 @@ def init_db():
         difficulty TEXT DEFAULT '简单',
         tags TEXT DEFAULT '',
         scoring TEXT DEFAULT 'average',
+        domain TEXT DEFAULT 'public',
+        locked INTEGER DEFAULT 0,
+        locked_by INTEGER DEFAULT 0,
+        locked_at TEXT DEFAULT '',
         created_at TEXT DEFAULT (datetime('now','localtime'))
     );
     CREATE TABLE IF NOT EXISTS testcases (
@@ -404,7 +408,10 @@ def init_db():
     # 迁移：给已存在的表补列
     pcols = [r[1] for r in c.execute("PRAGMA table_info(problems)").fetchall()]
     for col, ddl in [("data_range", "TEXT DEFAULT ''"), ("hint", "TEXT DEFAULT ''"),
-                     ("domain", "TEXT DEFAULT 'public'")]:
+                     ("domain", "TEXT DEFAULT 'public'"),
+                     ("locked", "INTEGER DEFAULT 0"),        # 题管锁定：低级别管理员不可改
+                     ("locked_by", "INTEGER DEFAULT 0"),
+                     ("locked_at", "TEXT DEFAULT ''")]:
         if col not in pcols:
             c.execute(f"ALTER TABLE problems ADD COLUMN {col} {ddl}")
     ccols = [r[1] for r in c.execute("PRAGMA table_info(contests)").fetchall()]
@@ -648,10 +655,16 @@ def create_all_user_dirs():
     conn.close()
 
 
-# ---------- 域（公开 / 隐藏）----------
+# ---------- 域（公开 / 仅链接 / 隐藏）----------
 # 域只存在索引表中，题面文件保持不动。取值用字符串，方便以后扩展更多域。
-DOMAINS = ("public", "hidden")
-DOMAIN_LABELS = {"public": "公开", "hidden": "隐藏"}
+#   public  公开：出现在题库（主题库）列表里，凭链接也能访问
+#   link    仅链接：任何人都能凭链接访问，但不进主题库列表（用户自建题的自助公开档）
+#   hidden  隐藏：只有作者本人与有对应管理权限的人能看到
+DOMAINS = ("public", "link", "hidden")
+DOMAIN_LABELS = {"public": "公开", "link": "仅链接公开", "hidden": "隐藏"}
+# 作者/题管能选的档位：普通用户只能自己放到「仅链接」，进主题库要题管操作或工单审批
+DOMAINS_SELF = ("link", "hidden")
+DOMAINS_ADMIN = ("public", "link", "hidden")
 
 
 def normalize_domain(v):
@@ -783,12 +796,13 @@ def set_contest_domain(cid, domain):
 def can_see(user, domain, owner_uid=None, perm=None):
     """域可见性。
 
-    公开域人人可见；隐藏域对以下人可见：
+    公开域 / 仅链接域 人人可见（凭 URL 可访问）；隐藏域对以下人可见：
       - 超级管理员 / 拥有对应管理权限的人（perm="problem"/"contest"）
       - 该项的作者本人（owner_uid 与用户一致）
     其余人（含匿名）一律看不到。
+    注意：「可见」不等于「出现在主题库列表」——列表只收 domain='public'。
     """
-    if normalize_domain(domain) == "public":
+    if normalize_domain(domain) in ("public", "link"):
         return True
     if not user:
         return False
@@ -1022,7 +1036,10 @@ def set_perms(uid, perm_dict, actor_uid=1):
     （备份 / 分配权限），其他有 grant 权限的人改动会被静默忽略（保留原值）。
     """
     if uid == 1:
-        return
+        return False, "超级管理员权限不可修改"
+    ok, gmsg = manage_guard(actor_uid, uid, "该用户")
+    if not ok:
+        return False, gmsg
     conn = db()
     cur = {}
 
@@ -1052,6 +1069,89 @@ def set_perms(uid, perm_dict, actor_uid=1):
                      (1 if perm_dict["is_senior"] else 0, uid))
     conn.commit()
     conn.close()
+
+
+# ---------- 管理链（只管比自己「低」的人）----------
+# 排序规则：(拥有的管理项数量, 是否高级管理)，超管（uid=1 / is_admin）恒在最高档。
+#   1) 「高」是超管 → 恒可管；
+#   2) 「高」的管理项比「低」多 → 可管；
+#   3) 两者管理项数量相同，但「高」是高级管理、「低」不是 → 可管；
+#   4) 其它情况（含同级普通管理之间、下级高级管理对上级普通管理）一律不可管。
+def perm_count(user):
+    """该用户实际拥有的管理权限项数量（八项，超管算满）。"""
+    if not user:
+        return 0
+    return sum(1 for p, _, _ in PERMISSIONS if has_perm(user, p))
+
+
+def manage_rank(user):
+    """管理链排位，愈大愈高。返回 (管理项数量, 是否高级管理)。"""
+    if not user:
+        return (-1, 0)
+    try:
+        uid = int(user.get("uid") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if uid == 1 or user.get("is_admin"):
+        return (99, 9)
+    return (perm_count(user), 1 if user.get("is_senior") else 0)
+
+
+def user_row(uid):
+    """按 UID 取整行用户（含 perm_* 列）。users 模块依赖本模块，所以这里直接查库。"""
+    try:
+        uid = int(uid or 0)
+    except (TypeError, ValueError):
+        return None
+    if uid <= 0:
+        return None
+    conn = db()
+    row = conn.execute("SELECT * FROM users WHERE uid=?", (uid,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def manage_rank_of(uid):
+    """按 UID 取排位（用户不存在时返回 None）。"""
+    u = user_row(uid)
+    return manage_rank(u) if u else None
+
+
+def can_manage(actor, target_uid):
+    """actor 能否管理 target_uid：必须严格高于对方（自己也不能「管理」自己）。"""
+    if not actor:
+        return False
+    try:
+        auid = int(actor.get("uid") or 0)
+        tuid = int(target_uid or 0)
+    except (TypeError, ValueError):
+        return False
+    if auid <= 0 or tuid <= 0 or auid == tuid:
+        return False
+    if tuid == 1:                      # 超管谁都不能动
+        return False
+    tr = manage_rank_of(tuid)
+    if tr is None:
+        return False
+    return manage_rank(actor) > tr
+
+
+def manage_guard(actor_uid, target_uid, what="该用户"):
+    """给核心层用的兜底闸门：返回 (ok, msg)。actor_uid 为空（系统调用）时放行。"""
+    try:
+        actor_uid = int(actor_uid or 0)
+    except (TypeError, ValueError):
+        actor_uid = 0
+    if not actor_uid:
+        return True, ""
+    if actor_uid == 1:
+        return True, ""
+    actor = user_row(actor_uid)
+    if not actor:
+        return False, "操作者账号不存在"
+    if can_manage(actor, target_uid):
+        return True, ""
+    return False, "管理链限制：你只能管理比自己级别低的人，无法操作%s（UID %s）" % (what, target_uid)
 
 
 # ---------- 通知 ----------
