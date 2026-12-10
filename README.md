@@ -192,12 +192,15 @@ python3 oj_sandbox.py     # 打印后端信息并跑一次自检
 - **用服务器上的快照导入**：`run/snapshots/` 里留下的快照（「保存快照」生成的）
   可以直接选一份就地导入，不必先下载再上传；作为来源的那份快照不会被删除，
   导入后仍可继续下载或再次导入；
-- **更新服务**：口令「更新服务」，在站点目录里执行 `git fetch` + `merge`，
-  把仓库上的新代码合并进服务器现有代码（能快进就快进，有分叉做三方合并，
-  冲突自动 `merge --abort` 回滚）。仓库地址可在面板里改，默认本仓库；
+- **更新服务**：口令「更新服务」，在站点目录里执行 `git fetch` + `reset --hard`，
+  把服务器代码**强制对齐**仓库最新提交（服务器上被手动改过的已跟踪文件会被覆盖，
+  不会再因为「本地有改动」就拒绝更新）。仓库地址可在面板里改，默认本仓库；
   只接受 `https://` / `ssh://` / `git@` / 绝对路径，**不接受**以 `-` 开头的取值。
-  本地有未提交改动时会拒绝更新（避免覆盖服务器上的手动修改），`data/`、`run/`
-  在 `.gitignore` 里，不参与合并。
+  `data/`、`run/` 在 `.gitignore` 里，不参与同步。
+  更新完成后**自动原地重载**（`os.execv` 让进程用新代码替换自己），几秒内生效，
+  **不需要 sudo、不需要 systemctl**；重载前会等正在跑的评测结束（最多 90 秒）。
+  想改成「只落盘、等手动重启」就设 `HYWOJ_UPDATE_AUTORELOAD=0`；
+  「重启服务」是独立功能，任何时候都能单独点，同样不需要 sudo。
 
 几条部署前提：
 
@@ -224,11 +227,14 @@ python3 oj_sandbox.py     # 打印后端信息并跑一次自检
   - `oj_sandbox.py`：bubblewrap 沙箱；编译工具链在 `toolchain/`（三种语言的来源与构建方式见
     [`toolchain/README.md`](toolchain/README.md)：++C 源码 + `build_cqq.sh`/`build_cqq.bat`、
     `ojruns.c`、Python 可选依赖清单）。
+    **注意**：`toolchain/++g`（Linux 可执行）与 `toolchain/ojruns` 不进仓库（在 `.gitignore` 里），
+    Linux 部署后要先 `cd toolchain && bash build_cqq.sh` 编出来，否则提交 ++C 会 CE
+    （报 `ojruns: execv ++g failed`）。
 - 提交 PR 前请：
   ```bash
   python3 -m py_compile oj_server.py oj_core.py oj_sandbox.py ojweb/*.py ojcore/*.py
   python3 oj_sandbox.py          # 确认沙箱自检通过
-  python3 tests/verify_fixes.py     # 隔离实例回归（65/65），不读写真实 data/
+  python3 tests/verify_fixes.py     # 隔离实例回归（72/72），不读写真实 data/
   python3 tests/verify_messages.py  # 私信/拉黑回归（21/21），端口 8125
   ```
 - 回归脚本会自动把当前源码复制到 `run/verify_env/`（`verify_messages.py` 用
