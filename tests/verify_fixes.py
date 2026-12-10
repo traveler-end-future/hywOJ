@@ -1617,9 +1617,15 @@ if _GIT_READY[0]:
     _rc, _new_head, _e = _gitrun(ENV, "rev-parse", "--short", "HEAD")
 _st_rs_bad, _, _ = admin.post("/admin/restart_service", {"confirm": "nope"})
 _st_rs, _bd_rs, _ = admin.post("/admin/restart_service", {"confirm": "重启服务"})
-time.sleep(3.5)
+# 重启会先等在跑的评测结束（最多 90 秒），所以这里轮询而不是固定 sleep
 _rs_file = os.path.join(ENV, "run", "restart_ok.txt")
-_restart_ok = os.path.isfile(_rs_file)
+_restart_ok = False
+_rs_deadline = time.time() + 70
+while time.time() < _rs_deadline:
+    if os.path.isfile(_rs_file) and os.path.getsize(_rs_file) > 0:
+        _restart_ok = True
+        break
+    time.sleep(1.0)
 record("V61", "service update pulls from repo, merges, and can restart the service",
        _up_ui_ok and _st_up_anon == 403 and _st_up_u1 == 403 and _bad_ok
        and (_up_state == "done" and _up_new_file and _new_head and _new_head != _old_head

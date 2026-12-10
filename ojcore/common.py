@@ -861,7 +861,7 @@ def _apply_portable_config():
     if env.get("HYWOJ_CQQ"):
         CQQ_COMPILER = env["HYWOJ_CQQ"]
 
-    tool = here / "toolchain"
+    tool = BASE / "toolchain"
     # 无论哪个平台：原默认解释器路径在别的机器上不存在时，回退到当前 Python
     if not env.get("HYWOJ_PYTHON") and not Path(PY_EXE).exists():
         PY_EXE = _sys.executable

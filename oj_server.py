@@ -61,6 +61,13 @@ def main():
     _stale = core.fail_stale_pending()
     if _stale:
         print("[judge] 已把 %d 条上次中断的「评测中」记录标记为已中止" % _stale, flush=True)
+    # 专栏/题解「审核中」但没有对应工单的文章：补一条，否则管理员在面板里根本看不到
+    try:
+        _bf = core.backfill_article_audit_tickets()
+        if _bf:
+            print("[article] 已补建 %d 条丢失的专栏审核工单" % _bf, flush=True)
+    except Exception as _e:
+        print("[article] 审核工单补建失败：%s" % _e, flush=True)
     threading.Thread(target=_rating_daemon, args=(60,), daemon=True).start()
     srv = BoundedHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"hywOJ v2 running on http://0.0.0.0:{PORT}（并发请求上限 {srv.max_conn}）", flush=True)

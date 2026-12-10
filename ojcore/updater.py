@@ -1,19 +1,22 @@
 # -*- coding: utf-8 -*-
-"""hywOJ 核心：从 GitHub 仓库拉取代码并与服务器现有代码合并（「更新服务」）。
+"""hywOJ 核心：从 GitHub 仓库拉取代码并同步到服务器（「更新服务」）。
 
 只在站点目录本身是 git 仓库时可用：
 
     git fetch --no-tags --prune <repo> <branch>      # 公开仓库走 HTTPS，不需要 SSH
-    git merge --ff-only FETCH_HEAD                   # 能快进就快进
-    git merge --no-edit FETCH_HEAD                   # 有分叉时做三方合并，冲突则回滚
+    git reset --hard FETCH_HEAD                      # 强制对齐远端（丢弃本地改动）
 
 几条硬规矩：
-* 只看**已跟踪文件的改动**（--untracked-files=no）——data/、run/ 等运行时目录
-  在 .gitignore 里，不会也不该挡住更新；
-* 合并失败一定 `git merge --abort`，绝不让仓库停在半合并状态；
-* 更新只改代码文件，重启服务后才生效（重启命令由 HYWOJ_RESTART_CMD 指定）。
+* **强制同步**：服务器上被手动改过的已跟踪文件一律丢弃，直接对齐远端提交，
+  不再因为「本地有改动」就拒绝更新（历史上有过 sudo 误改导致的脏工作区）；
+  未跟踪文件（data/、run/ 等运行时目录，都在 .gitignore 里）不会被碰；
+* 更新完成后**原地热重载**：用 os.execv 让进程把自己替换成新代码，新代码立刻生效，
+  **不需要 sudo、不需要 systemctl**。只有环境变量 HYWOJ_UPDATE_AUTORELOAD=0 时才退回
+  「只落盘、等你手动重启」的老行为（此时仍可用 HYWOJ_RESTART_CMD 指定重启命令）；
+* 热重载前会等正在跑的评测结束（最多 90 秒），避免打断选手提交；
+* 「重启服务」是一个独立功能，任何需要重新加载代码/配置的时候都能单独点。
 """
-import os, re, shutil, subprocess, time, threading
+import os, re, shutil, subprocess, sys, time, threading
 
 from .common import BASE
 
@@ -24,13 +27,19 @@ RESTART_CONFIRM_WORD = "重启服务"
 UPDATE_REPO = (os.environ.get("HYWOJ_UPDATE_REPO")
                or "https://github.com/traveler-end-future/hywOJ.git").strip()
 UPDATE_BRANCH = (os.environ.get("HYWOJ_UPDATE_BRANCH") or "main").strip()
-# 更新后重启服务用。留空时面板只提示「请手动重启」，不显示重启按钮。
+# 可选：外部重启命令（例如 systemctl restart hywoj）。留空时用 os.execv 原地热重载。
 RESTART_CMD = (os.environ.get("HYWOJ_RESTART_CMD") or "").strip()
+# 更新后是否自动生效（1 = 自动热重载；0 = 只落盘，等你手动点「重启服务」）
+AUTO_RELOAD = (os.environ.get("HYWOJ_UPDATE_AUTORELOAD") or "1").strip().lower() \
+    not in ("0", "false", "no", "off")
 GIT_TIMEOUT = int(os.environ.get("HYWOJ_UPDATE_TIMEOUT") or 300)
+# 热重载前最多等多久让在跑的评测结束（秒）
+RELOAD_WAIT_JUDGE = int(os.environ.get("HYWOJ_RELOAD_WAIT") or 90)
 
 _GIT = shutil.which("git")
 _RESTART_LOCK = threading.Lock()
 _LAST_RESTART = 0.0
+
 
 
 def git_path():
@@ -64,7 +73,9 @@ def repo_info():
     info = {"git": bool(_GIT), "git_path": git_path(), "repo": UPDATE_REPO,
             "branch_configured": UPDATE_BRANCH, "base": str(BASE),
             "is_repo": (BASE / ".git").exists(), "branch": "", "head": "",
-            "dirty": [], "error": "", "restart_cmd": RESTART_CMD}
+            "dirty": [], "error": "", "restart_cmd": RESTART_CMD,
+            "restart_mode": "command" if RESTART_CMD else "execv",
+            "auto_reload": AUTO_RELOAD}
     if not _GIT:
         info["error"] = "服务器上没有 git 命令"
         return info
@@ -140,14 +151,15 @@ def run_update(progress=None, repo=""):
     rc, dirty, err = _git("status", "--porcelain", "--untracked-files=no", timeout=60)
     dirty_lines = [ln for ln in (dirty or "").splitlines() if ln.strip()]
     if dirty_lines:
-        raise RuntimeError("本地有 %d 个已跟踪文件被改动过（未提交），为避免覆盖服务器上的手动修改，"
-                           "本次更新已取消。请先在服务器上 git status 查看并提交/还原：\n%s"
-                           % (len(dirty_lines), _tail("\n".join(dirty_lines[:20]), 600)))
+        # 历史包袱：服务器上的文件曾被 sudo 改过（属主/内容都变），
+        # 于是「本地有改动就拒绝更新」会让更新永远卡住。这里改为强制对齐远端。
+        step(10, "本地有 %d 个已跟踪文件被改动，更新时会强制覆盖（不保留）"
+             % len(dirty_lines))
     if not branch or branch == "HEAD":
-        raise RuntimeError("当前处于游离 HEAD（detached），无法合并。"
+        raise RuntimeError("当前处于游离 HEAD（detached），无法对齐远端。"
                            "请先在服务器上 git checkout main 再更新。")
     if branch != UPDATE_BRANCH:
-        step(10, "注意：当前分支 %s 与更新的分支 %s 不同，仍按当前分支合并" % (branch, UPDATE_BRANCH))
+        step(12, "注意：当前分支 %s 与更新的分支 %s 不同，仍按当前分支对齐" % (branch, UPDATE_BRANCH))
 
     step(18, "从 %s 拉取 %s…" % (repo, UPDATE_BRANCH))
     rc, _o, err = _git("fetch", "--no-tags", "--prune", repo, UPDATE_BRANCH)
@@ -162,24 +174,14 @@ def run_update(progress=None, repo=""):
     if remote == old:
         step(100, "已是最新，无需更新")
         return {"state": "uptodate", "old": old[:10], "new": remote[:10],
-                "files": 0, "stat": "", "log": log}
+                "files": 0, "stat": "", "log": log, "reloaded": False}
 
-    ff = _git("merge-base", "--is-ancestor", "HEAD", remote, timeout=60)[0] == 0
-    if ff:
-        step(55, "可以快进，直接快进到远端…")
-        rc, out, err = _git("merge", "--ff-only", remote)
-    else:
-        step(55, "本地与远端有分叉，做三方合并…")
-        rc, out, err = _git("merge", "--no-edit", remote)
+    # 强制同步：直接把工作区和 HEAD 都对齐到远端提交。
+    # --hard 只影响已跟踪文件；data/、run/ 这些运行时目录在 .gitignore 里，不受影响。
+    step(55, "强制同步到远端 %s（丢弃服务器上的本地改动）…" % remote[:10])
+    rc, out, err = _git("reset", "--hard", remote)
     if rc != 0:
-        # 冲突（或无共同祖先）：先收集冲突文件，再回滚
-        _rc, conflicts, _e = _git("diff", "--name-only", "--diff-filter=U", timeout=60)
-        _git("merge", "--abort", timeout=60)
-        detail = _tail(err or out)
-        if conflicts.strip():
-            detail = "冲突文件：\n%s\n\n%s" % (_tail(conflicts, 600), detail)
-        raise RuntimeError("合并失败，已回滚到更新前的状态（提交 %s）。请在服务器上手动处理：\n%s"
-                           % (old[:10], detail))
+        raise RuntimeError("强制同步失败（工作区未被改动）：\n%s" % _tail(err or out))
 
     rc, new, err = _git("rev-parse", "HEAD", timeout=30)
     new = (new or "").strip()
@@ -193,36 +195,93 @@ def run_update(progress=None, repo=""):
         n_del = int(m.group(3) or 0)
     step(80, "已更新到 %s（改动 %d 个文件，+%d/−%d 行）"
          % ((new or "")[:10] or "?", n_files, n_ins, n_del))
-    step(100, "代码已更新，重启服务后生效")
+
+    reloaded = False
+    if AUTO_RELOAD:
+        step(92, "正在原地重载新代码（不需要 sudo / systemctl）…")
+        reloaded = schedule_reload(delay=4.0, wait_judge=True)
+        step(100, "已提交重载，几秒后新代码生效；页面稍后刷新即可。"
+             if reloaded else "重载未能启动，请点「重启服务」或手动重启。")
+    else:
+        step(100, "代码已更新；自动重载已关闭，请点「重启服务」后生效。")
     return {"state": "updated", "old": old[:10], "new": (new or "")[:10],
             "files": n_files, "added": n_ins, "removed": n_del,
-            "stat": _tail(stat, 4000), "log": log}
+            "stat": _tail(stat, 4000), "log": log, "reloaded": reloaded}
 
 
 def restart_configured():
-    return bool(RESTART_CMD)
+    """面板是否显示「重启服务」按钮。现在恒为 True：没有外部命令就用 os.execv 热重载。"""
+    return True
 
 
-def restart_service():
-    """在后台延迟 1.5 秒执行重启命令（先让 HTTP 响应发完），返回提示文本。"""
-    global _LAST_RESTART
-    if not RESTART_CMD:
-        raise RuntimeError("没有配置重启命令。请在启动脚本里设置环境变量 "
-                           "HYWOJ_RESTART_CMD（例如 systemctl restart hywoj），"
-                           "或在服务器上手动重启服务。")
-    now = time.time()
-    with _RESTART_LOCK:
-        if now - _LAST_RESTART < 30:
-            return "重启命令刚刚已经发过，请等站点恢复后刷新本页。"
-        _LAST_RESTART = now
+def restart_mode():
+    """实际的重启方式：command（HYWOJ_RESTART_CMD）或 execv（原地热重载，无需 sudo）。"""
+    return "command" if RESTART_CMD else "execv"
 
-    def _go():
-        time.sleep(1.5)
+
+def _judge_idle():
+    """当前是否没有正在跑的评测/重测（用于挑一个不打断提交的时刻热重载）。"""
+    try:
+        from .judge import judge_busy
+        if judge_busy():
+            return False
+    except Exception:
+        pass
+    try:
+        from ojweb.jobs import job_snapshot
+        if job_snapshot().get("running"):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _execv_self():
+    """用同一份可执行文件替换当前进程 —— 新代码立即生效，不需要 sudo。"""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    argv = list(sys.argv)
+    if argv and not os.path.isabs(argv[0]):
+        argv[0] = os.path.abspath(argv[0])
+    os.execv(sys.executable, [sys.executable] + argv)
+
+
+def _do_reload(delay, wait_judge):
+    time.sleep(max(0.0, float(delay)))
+    if wait_judge:
+        deadline = time.time() + max(5, RELOAD_WAIT_JUDGE)
+        while time.time() < deadline and not _judge_idle():
+            time.sleep(1.5)
+    if restart_mode() == "command":
         try:
             subprocess.Popen(RESTART_CMD, shell=True, start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
+            return
+        except Exception as e:
+            print("[reload] 外部重启命令执行失败，改用原地重载：%s" % e, flush=True)
+    try:
+        _execv_self()
+    except Exception as e:
+        print("[reload] 原地重载失败（本次更新已落盘，请手动重启服务）：%s" % e, flush=True)
 
-    threading.Thread(target=_go, daemon=True).start()
-    return "已发出重启命令（%s），几秒后站点会自动恢复；本页稍后可手动刷新。" % RESTART_CMD
+
+def schedule_reload(delay=1.5, wait_judge=True):
+    """在后台延迟 delay 秒重载（先让 HTTP 响应发完）。返回是否已排上。"""
+    global _LAST_RESTART
+    now = time.time()
+    with _RESTART_LOCK:
+        if now - _LAST_RESTART < 15:
+            return True          # 刚刚已经排过，不重复排
+        _LAST_RESTART = now
+    threading.Thread(target=_do_reload, args=(delay, wait_judge),
+                     daemon=True, name="hot-reload").start()
+    return True
+
+
+def restart_service():
+    """「重启服务」按钮：默认原地热重载（无需 sudo），配置了 HYWOJ_RESTART_CMD 则用命令。"""
+    schedule_reload(delay=1.5, wait_judge=True)
+    if restart_mode() == "command":
+        return "已发出重启命令（%s），几秒后站点会自动恢复；本页稍后可手动刷新。" % RESTART_CMD
+    return ("已原地重载服务（不需要 sudo），几秒后新代码生效；"
+            "正在跑的评测会先跑完再切（最多等 %d 秒）。" % RELOAD_WAIT_JUDGE)

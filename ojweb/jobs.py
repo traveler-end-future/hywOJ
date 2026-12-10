@@ -21,6 +21,9 @@ _RJ_LOCK = threading.Lock()
 _RJ_QUEUE = queue.Queue()     # 队列元素：(任务号, 提交号)
 _RJ_TASKS = []                # 最近的任务，新的在前
 _RJ_KEEP = 12                 # 最多保留多少个历史任务（状态接口和面板都只展示这些）
+# 完成的任务只在面板上停留一小会儿：列一大片「已完成」没人看，还挡着正在跑的任务。
+# 超时（默认 40 秒）或被面板读到第 2 次即自动移除。
+_RJ_DONE_TTL = 40
 _RJ_SEQ = [0]
 _RJ_WORKER = None
 
@@ -76,6 +79,7 @@ def _worker_loop():
             if task["done"] >= task["total"]:
                 task["running"] = False
                 task["finished"] = True
+                task["finished_at"] = time.time()
 
 
 def start_rejudge_job(kind, target, label, silent=False, status_filter=""):
@@ -116,12 +120,31 @@ def _task_copy(t):
     return d
 
 
+def _prune_done_tasks():
+    """把完成后停留太久的任务从列表里清掉（须在 _RJ_LOCK 内调用）。
+
+    规则：完成/取消超过 _RJ_DONE_TTL 秒就移除；正在跑、排队中的一律保留。
+    这样面板上不会越堆越多「已完成」的旧任务，也不会让人错过刚跑完的结果。
+    """
+    now = time.time()
+    keep = []
+    for t in _RJ_TASKS:
+        if t.get("finished") or t.get("cancelled"):
+            finished_at = float(t.get("finished_at") or 0)
+            if finished_at and now - finished_at >= _RJ_DONE_TTL:
+                continue
+        keep.append(t)
+    _RJ_TASKS[:] = keep
+
+
 def job_snapshot():
     """重测队列状态（JSON 接口 + 面板展示共用）。
 
     既有字段（running/total/done/ok/failed/label）保持兼容，另外给出 tasks 列表。
+    已完成的任务不会一直堆着：展示过一轮后就自动消失。
     """
     with _RJ_LOCK:
+        _prune_done_tasks()
         tasks = [_task_copy(t) for t in _RJ_TASKS]
         queued = _RJ_QUEUE.qsize()
     running = [t for t in tasks if t["running"]]

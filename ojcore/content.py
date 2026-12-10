@@ -945,6 +945,41 @@ def article_open_audit_ticket(aid):
     return int(row["id"]) if row else 0
 
 
+def _article_audit_body(a):
+    """专栏审核工单的正文（申请与补建共用同一套文案）。"""
+    label = ARTICLE_CATEGORY_LABELS.get(a["category"], a["category"])
+    return (f"申请审核{label}《{a['title']}》。\n\n"
+            f"- 文章链接：/article/{a['id']}\n"
+            f"- 分类：{label}\n"
+            f"- 作者：{a['username']}\n\n"
+            f"审核通过后会进入"
+            f"{'题目页的题解区' if a['category'] == 'solution' else '专栏区'}推荐展示。")
+
+
+def backfill_article_audit_tickets():
+    """补建丢失的专栏审核工单：文章「审核中」但队列里没有待处理工单时补一条。
+
+    历史上真丢过（服务器上两篇文章是 pending，却一条工单都没有，管理员在面板里
+    根本看不到，作者只能干等）。启动时跑一次，幂等：已有 open/processing 工单就跳过。
+    """
+    conn = db()
+    rows = conn.execute("""SELECT a.id,a.uid,a.username,a.title,a.category
+        FROM articles a WHERE COALESCE(a.audit_status,'')='pending'
+        AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.kind='article' AND t.article_id=a.id
+                        AND t.status IN ('open','processing')) ORDER BY a.id""").fetchall()
+    conn.close()
+    n = 0
+    for a in rows:
+        tid, err = create_ticket(a["uid"], a["username"], "article",
+                                 "专栏审核 #%d《%s》" % (a["id"], a["title"]),
+                                 _article_audit_body(a), article_id=a["id"])
+        if tid:
+            n += 1
+        else:
+            print("[article] 补建审核工单失败 #%s：%s" % (a["id"], err), flush=True)
+    return n
+
+
 def request_article_audit(aid, user):
     """作者（或管理员）为专栏/题解申请审核：状态置为审核中，并生成一条工单。
 
@@ -965,13 +1000,7 @@ def request_article_audit(aid, user):
     conn.execute("UPDATE articles SET audit_status='pending' WHERE id=?", (aid,))
     conn.commit()
     conn.close()
-    label = ARTICLE_CATEGORY_LABELS.get(a["category"], a["category"])
-    body = (f"申请审核{label}《{a['title']}》。\n\n"
-            f"- 文章链接：/article/{aid}\n"
-            f"- 分类：{label}\n"
-            f"- 作者：{a['username']}\n\n"
-            f"审核通过后会进入"
-            f"{'题目页的题解区' if a['category'] == 'solution' else '专栏区'}推荐展示。")
+    body = _article_audit_body(a)
     tid, err = create_ticket(user["uid"], user["username"], "article",
                              f"专栏审核 #{aid}《{a['title']}》", body, article_id=aid)
     if not tid:

@@ -137,6 +137,12 @@ def slot_stats():
     return _SLOT_POOL.stats()
 
 
+def judge_busy():
+    """是否还有正在跑的评测容器（热重载前用来避让选手提交）。"""
+    return bool(_SLOT_POOL.normal_active or _SLOT_POOL.rejudge_active
+                or _SLOT_POOL.rejudge_waiting)
+
+
 def _sb_run(cmd, *, workdir, stdin_data=b"", timeout=10.0, mem_bytes=0,
             writable=False, cpu_seconds=15, job=None, phase="run", monitor=True):
     """统一执行入口：编译与运行都走沙箱。
