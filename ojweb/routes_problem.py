@@ -191,7 +191,7 @@ class GetProblemRoutesMixin:
                             else '<span class="pv pv-wa" title="未开放题解通道，不能提交题解">✗</span>')
                 trs += f"""<tr><td class="pv-cell">{mark}</td><td>{r['id']}</td>
 <td><a href="/problem/{r['id']}">{esc(r['title'])}</a></td>
-<td>{self.diff_badge(r['difficulty'])}</td><td>{self.tag_badges(r['tags'])}</td>
+<td>{self.diff_badge(r['difficulty'])}</td><td>{self.tag_badges(r['tags'], scroll=True)}</td>
 <td class="meta">{self.shown(r, 'nickname', 'owner_uid')}</td>{dom_col}
 <td class="pv-cell">{sol_mark}</td></tr>"""
             dom_th = "<th>域</th>" if is_admin else ""
@@ -616,7 +616,7 @@ document.querySelectorAll('input[name="color"]').forEach(function(r){
             tl = cfg.get("time_limit", 1000)
             ml = cfg.get("memory_limit", 256 * core.MB)
             info = (f'<p class="meta" style="margin:4px 0 12px">{self.diff_badge(meta.get("difficulty"))} '
-                    f'{self.tag_badges(meta.get("tags", ""), empty="")} '
+                    f'{self.tag_badges(meta.get("tags", ""), empty="", scroll=True, maxw="520px")} '
                     f'· 时间限制 {tl} ms · 内存限制 {ml // (1024 * 1024)} MiB</p>')
             opts = "".join(f'<option value="{k}">{v["name"]}</option>' for k, v in core.LANGS.items())
             body = f"""<div class="tabs"><a class="tab" href="/problem/{pid}{icq}">题目</a>

@@ -1629,6 +1629,59 @@ record("V61", "service update pulls from repo, merges, and can restart the servi
         "state": _up_state, "text": _up_text[:160], "new_file": _up_new_file,
         "ui": _up_ui_ok, "perm": (_st_up_anon, _st_up_u1), "restart": _st_rs})
 
+# ===================== V62 UID 区间三种操作：封禁 / 解封 / 彻底删除 =====================
+_c62a, _c62b = Client(), Client()
+_c62a.post("/register", {"username": "v62alpha", "password": "Passw0rd!x"})
+_c62b.post("/register", {"username": "v62beta", "password": "Passw0rd!x"})
+_r62 = dbq("SELECT uid FROM users WHERE username IN ('v62alpha','v62beta') ORDER BY uid")
+_u62a = _r62[0]["uid"] if len(_r62) == 2 else 0
+_u62b = _r62[1]["uid"] if len(_r62) == 2 else 0
+_spec62 = "%d-%d" % (_u62a, _u62b)
+_st_v62b, _, _ = admin.post("/admin/uid_bulk", {"op": "ban", "spec": _spec62, "reason": "V62"})
+_ban62 = dbq("SELECT is_banned FROM users WHERE uid BETWEEN ? AND ?", (_u62a, _u62b))
+_ban62_ok = len(_ban62) == 2 and all(r["is_banned"] == 1 for r in _ban62)
+_rule62 = dbq("SELECT COUNT(*) AS n FROM uid_bans WHERE start_uid<=? AND end_uid>=?",
+              (_u62b, _u62a))[0]["n"]
+_st_v62u, _, _ = admin.post("/admin/uid_bulk", {"op": "unban", "spec": _spec62})
+_un62 = dbq("SELECT is_banned FROM users WHERE uid BETWEEN ? AND ?", (_u62a, _u62b))
+_un62_ok = len(_un62) == 2 and all(r["is_banned"] == 0 for r in _un62)
+_rule62_after = dbq("SELECT COUNT(*) AS n FROM uid_bans WHERE start_uid<=? AND end_uid>=?",
+                    (_u62b, _u62a))[0]["n"]
+# 删除：没有口令必须拒绝；带「删除」才执行
+_st_v62d0, _b_v62d0, _ = admin.post("/admin/uid_bulk", {"op": "delete", "spec": _spec62})
+_n62_still = dbq("SELECT COUNT(*) AS n FROM users WHERE uid BETWEEN ? AND ?", (_u62a, _u62b))[0]["n"]
+_st_v62d, _b_v62d, _ = admin.post("/admin/uid_bulk",
+                                 {"op": "delete", "spec": _spec62, "confirm": "删除"})
+_n62_gone = dbq("SELECT COUNT(*) AS n FROM users WHERE uid BETWEEN ? AND ?", (_u62a, _u62b))[0]["n"]
+# 区间含 UID 1 时必须跳过超管
+admin.post("/admin/uid_bulk", {"op": "ban", "spec": "1-2"})
+_super62 = dbq("SELECT is_banned FROM users WHERE uid=1")[0]["is_banned"]
+admin.post("/admin/uid_bulk", {"op": "unban", "spec": "1-2"})
+record("V62", "UID range supports ban / unban / purge (confirm word + UID 1 guard)",
+       _ban62_ok and _rule62 >= 1 and _un62_ok and _rule62_after == 0
+       and _n62_still == 2 and _n62_gone == 0 and not _super62,
+       {"spec": _spec62, "ban_http": _st_v62b, "banned": _ban62_ok, "rule": _rule62,
+        "unban_http": _st_v62u, "unbanned": _un62_ok, "rule_after": _rule62_after,
+        "no_confirm_left": _n62_still, "deleted_left": _n62_gone,
+        "super_banned": _super62, "msg": _b_v62d[:120]})
+
+# ===================== V63 题单创建者上色 + 标签横向滚动 =====================
+_u2_name = dbq("SELECT username FROM users WHERE uid=?", (uid2,))[0]["username"]
+dbx("INSERT INTO problem_lists (owner_uid,owner_name,title,description,domain) VALUES (?,?,?,?,?)",
+    (uid2, _u2_name, "V63-list", "d", "public"))
+_lid63 = dbq("SELECT id FROM problem_lists WHERE title='V63-list' ORDER BY id DESC LIMIT 1")[0]["id"]
+dbx("INSERT INTO problem_list_items (list_id,problem_id,sort_order) VALUES (?,?,?)",
+    (_lid63, P, 0))
+dbx("UPDATE problems SET tags=? WHERE id=?", ("动态规划 图论", P))
+_st_l63, _b_l63, _ = admin.get("/list/%d" % _lid63)
+_st_p63, _b_p63, _ = admin.get("/problems")
+_color63 = 'class="uname level-' in _b_l63
+_scroll63 = 'class="tag-scroll"' in _b_p63
+record("V63", "list owner name coloured by level/rating; problem tags scroll instead of wrap",
+       _st_l63 == 200 and _st_p63 == 200 and _color63 and _scroll63,
+       {"list_http": _st_l63, "color": _color63, "scroll": _scroll63,
+        "owner_hint": "uname level-" in _b_l63})
+
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)
 print("\nSUMMARY: %d/%d passed" % (summary["pass"], summary["total"]))

@@ -192,8 +192,45 @@ class HelperMixin:
         tip = f' <span class="meta">{title}</span>' if show_title else ""
         return (f'<span class="rating-badge" style="background:{color}">{r}</span>{tip}')
 
-    def tag_badges(self, value, empty="无"):
-        """把标签串渲染成彩色 badge，颜色取自预设标签库（实例内缓存）。"""
+    def name_span(self, name, rating=None, uid=None, is_admin=0, is_senior=0):
+        """用户名上色（洛谷风格）：超管紫、高级管理蓝、管理员浅蓝，其余按 Rating 取色。"""
+        uid = int(uid or 0)
+        if uid == 1:
+            color, cls = "#7c3aed", "super"
+        elif is_senior:
+            color, cls = "#1d6fc4", "senior"
+        elif is_admin:
+            color, cls = "#2f6db5", "admin"
+        else:
+            color, cls = core.rating_color(rating), "user"
+        text = esc(name)
+        if uid:
+            return (f'<a href="/user/{uid}" class="uname level-{cls}" '
+                    f'style="color:{color}">{text}</a>')
+        return f'<span class="uname level-{cls}" style="color:{color}">{text}</span>'
+
+    def owner_span(self, row):
+        """题单等反规范化记录里的作者：按 owner_* 列上色（缺列时退回纯文本）。"""
+        try:
+            rating = row["owner_rating"]
+        except (IndexError, KeyError):
+            rating = 1500
+        try:
+            adm = row["owner_is_admin"]
+        except (IndexError, KeyError):
+            adm = 0
+        try:
+            sen = row["owner_is_senior"]
+        except (IndexError, KeyError):
+            sen = 0
+        return self.name_span(row["owner_name"], rating, row["owner_uid"], adm, sen)
+
+    def tag_badges(self, value, empty="无", scroll=False, maxw="420px"):
+        """把标签串渲染成彩色 badge，颜色取自预设标签库（实例内缓存）。
+
+        scroll=True 时外层套一个横向滚动容器：标签既不换行也不被压断，
+        窄列下改为列内横向滚动（洛谷的「压缩到一定程度就不压缩」做法）。
+        """
         names = core.split_tags(value)
         if not names:
             return f'<span class="meta">{empty}</span>'
@@ -201,8 +238,11 @@ class HelperMixin:
         if colors is None:
             colors = {t["name"]: t["color"] for t in core.list_tags()}
             self._tag_colors = colors
-        return "".join(f'<span class="tag-chip" style="background:{colors.get(n, "#78909c")}">{esc(n)}</span>'
-                       for n in names)
+        inner = "".join(f'<span class="tag-chip" style="background:{colors.get(n, "#78909c")}">{esc(n)}</span>'
+                        for n in names)
+        if scroll:
+            return f'<span class="tag-scroll" style="max-width:min(100%,{maxw})">{inner}</span>'
+        return inner
 
     def tag_checkboxes(self, selected=""):
         """题目表单里的预设标签多选区，按颜色分组。"""

@@ -557,7 +557,12 @@ a.pg:hover{border-color:#2f6db5;color:#2f6db5}
 /* 预设标签选择 */
 .tagopt{display:inline-flex;align-items:center;gap:5px;margin:3px 14px 3px 0;font-weight:400;color:#1e293b}
 .tagopt input{width:auto;margin:0}
-.tag-chip{display:inline-block;color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;margin:2px 4px 2px 0}
+.tag-chip{display:inline-block;color:#fff;padding:3px 10px;border-radius:12px;font-size:12px;margin:2px 4px 2px 0;white-space:nowrap;vertical-align:middle}
+.tag-scroll{display:inline-flex;flex-wrap:nowrap;gap:4px;overflow-x:auto;overflow-y:hidden;vertical-align:middle;padding-bottom:3px;scrollbar-width:thin}
+.tag-scroll .tag-chip{margin:0}
+.tag-scroll::-webkit-scrollbar{height:5px}
+.tag-scroll::-webkit-scrollbar-track{background:transparent}
+.tag-scroll::-webkit-scrollbar-thumb{background:rgba(120,140,160,.45);border-radius:3px}
 /* 标签颜色选择与分组 */
 .color-picker{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .color-opt{display:inline-block;margin:0;cursor:pointer}

@@ -559,7 +559,7 @@ ticketKind(document.getElementById('kindSel').value);
                 dom = (f' <span class="tag hide">隐藏</span>'
                        if l["domain"] == "hidden" and core.has_perm(user, "problem") else "")
                 cards += f"""<div class="list-card"><h2><a href="/list/{l['id']}">{esc(l['title'])}</a>{dom}</h2>
-<p class="meta">{esc(l['owner_name'])} · {total} 道题 · 更新于 {esc(l['updated_at'])}</p>
+<p class="meta">{self.owner_span(l)} · {total} 道题 · 更新于 {esc(l['updated_at'])}</p>
 <div class="desc">{esc(core.text_excerpt(l['description'], 20))}</div>{prog}</div>"""
             mine = (f'<a class="tab" href="/lists?scope={user["uid"]}">我的题单</a>' if user else "")
             if user:
@@ -766,7 +766,7 @@ ticketKind(document.getElementById('kindSel').value);
 <a class="tab {'sel' if tab == 'desc' else ''}" href="/list/{lid}?tab=desc">题单简介</a>
 <a class="tab {'sel' if tab == 'problems' else ''}" href="/list/{lid}?tab=problems">题目列表</a></div>"""
             head = f"""<div class="card page-head"><div><h1>{esc(l['title'])} {dom_badge}</h1>
-<p class="meta">{total} 道题 · 创建者 {esc(l['owner_name'])} · 更新于 {esc(l['updated_at'])}</p></div>
+<p class="meta">{total} 道题 · 创建者 {self.owner_span(l)} · 更新于 {esc(l['updated_at'])}</p></div>
 <div class="head-stats"><div><b>{done if user else total}</b>{'已通过' if user else '题目'}</div>
 <div><b>{pct if user else 0}%</b>完成度</div></div></div>"""
 
@@ -774,7 +774,7 @@ ticketKind(document.getElementById('kindSel').value);
                 desc = core.md_render(l["description"] or "") or '<p class="meta">还没有写说明。</p>'
                 main = (f'<div class="card"><h2>题单说明</h2><div class="desc md-body">{desc}</div></div>')
                 side = f"""<aside class="detail-side"><div class="card"><h3>题单信息</h3><dl class="info-list">
-<dt>创建者</dt><dd><a href="/user/{l['owner_uid']}">{esc(l['owner_name'])}</a></dd>
+<dt>创建者</dt><dd>{self.owner_span(l)}</dd>
 <dt>题目数</dt><dd>{total}</dd><dt>更新时间</dt><dd class="meta">{esc(l['updated_at'])}</dd></dl>
 {prog}<div class="side-links" style="margin-top:10px">{start_btn}
 <a href="/list/{lid}?tab=problems">查看题目列表 →</a></div>{tools}</div></aside>"""

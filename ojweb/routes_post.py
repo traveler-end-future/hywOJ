@@ -1196,6 +1196,7 @@ class PostRoutesMixin:
                        "/admin/rename_user", "/admin/reset_password",
                        "/admin/ip_ban", "/admin/ip_unban",
                        "/admin/shift_ids", "/admin/uid_ban", "/admin/uid_unban",
+                       "/admin/uid_bulk",
                        "/admin/quote_add", "/admin/quote_del", "/admin/set_senior")
         if path in ADMIN_POSTS:
             if self.need_login(user):
@@ -1218,6 +1219,7 @@ class PostRoutesMixin:
                      "/admin/delete_ticket": "ticket",
                      "/admin/shift_ids": "SUPER", "/admin/set_senior": "SUPER",
                      "/admin/uid_ban": "user", "/admin/uid_unban": "user",
+                     "/admin/uid_bulk": "user",
                      "/admin/quote_add": "SITE", "/admin/quote_del": "SITE"}
             need = _NEED.get(path)
             if need == "SUPER":
@@ -1468,6 +1470,17 @@ class PostRoutesMixin:
 
             if path == "/admin/uid_unban":
                 ok, msg = core.unban_uid_range(p.get("id", 0))
+                return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
+
+            if path == "/admin/uid_bulk":
+                op = (p.get("op", "ban") or "ban").strip()
+                # 彻底删除比封禁危险，门槛同批量删号：超管，或「高级管理 + 用户管理」
+                if op == "delete" and not (user["uid"] == 1
+                                           or (core.is_senior(user) and core.has_perm(user, "user"))):
+                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1>"
+                                               "<p>按 UID 区间彻底删除需要「高级管理 + 用户管理」权限。</p></div>", user))
+                ok, msg = core.uid_bulk(op, p.get("spec", ""), p.get("reason", ""),
+                                        by_uid=user["uid"], confirm=p.get("confirm", ""))
                 return self.send(303, "", headers=[("Location", MSGBACK + urllib.parse.quote(msg))])
 
             if path == "/admin/shift_ids":

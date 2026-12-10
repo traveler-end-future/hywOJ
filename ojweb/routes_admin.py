@@ -310,6 +310,19 @@ class GetAdminRoutesMixin:
 {lrows or '<tr><td colspan="6">暂无题单</td></tr>'}</table>{l_pager}</div>"""
             _can_del = bool(is_super or (core.is_senior(user) and P["user"]))
             _del_hint = "「彻底删除」不可恢复。" if _can_del else "该操作不可恢复。"
+            _uids_js = """<script>
+function uidBulkAsk(f){
+  var op = f.elements.op.value, spec = f.elements.spec.value;
+  if (op === 'delete'){
+    var t = prompt('彻底删除 UID ' + spec + ' 内的所有账号（连同其提交、讨论、专栏、工单、题单），不可恢复。\\n请输入「删除」确认：');
+    if (t !== '删除') { return false; }
+    f.elements.confirm.value = '删除';
+    return true;
+  }
+  return confirm((op === 'ban' ? '封禁' : '解封') + ' UID ' + spec + '？'
+    + (op === 'ban' ? '该区间之后的新注册也会被拒绝。' : '区间封禁规则会一并移除。'));
+}
+</script>"""
             user_card = (f"""<div class="card"><h2>用户管理</h2>
 <p class="meta">每行可直接「改名」（用户目录会一起改名，历史提交/专栏/讨论署名同步更新）或「重置密码」
 （生成随机串并在下一页显示一次，该用户会被强制下线，适合用户忘记密码时使用）。</p>
@@ -320,16 +333,23 @@ class GetAdminRoutesMixin:
 {'<option value="delete">彻底删除（含全部内容）</option>' if _can_del else ''}</select></div>
 <div style="flex:0 0 auto"><button class="btn red" type="submit">执行</button></div>
 </form>
-{f'''<form method="post" action="/admin/uid_ban" class="row" style="align-items:end;margin-bottom:6px"
-  onsubmit="return confirm('按 UID / UID 区间封禁？该区间内已存在的账号会被立即封禁，之后落在该区间的新注册也会被拒绝。')">
-<div><label>按 UID 封禁（单个或区间）</label><input name="spec" placeholder="12 或 20-40" required></div>
+{f'''<form method="post" action="/admin/uid_bulk" class="row" style="align-items:end;margin-bottom:6px"
+  onsubmit="return uidBulkAsk(this)">
+<div><label>批量操作</label><select name="op">
+<option value="ban">封禁</option><option value="unban">解封</option>
+{('<option value="delete">彻底删除</option>' if _can_del else '')}</select></div>
+<div><label>UID / 区间</label><input name="spec" placeholder="12 或 20-40" required></div>
 <div><label>原因</label><input name="reason" placeholder="可选，例如：脚本批量注册"></div>
-<div style="flex:0 0 auto"><button class="btn red" type="submit">封禁该 UID 段</button></div></form>
-<p class="meta" style="margin:0 0 10px">区间封禁用来挡脚本：脚本注册到的 UID 落在区间里时会直接被判为封禁账号。
-已存在的区间记录可在「安全」选项卡解除。</p>''' if P["user"] else ''}
+<div><label>确认口令</label><input name="confirm" placeholder="删除时填「删除」" style="max-width:150px"></div>
+<div style="flex:0 0 auto"><button class="btn red" type="submit">执行</button></div></form>
+<p class="meta" style="margin:0 0 10px">按 UID 或 UID 区间批量处理：
+<b>封禁</b>＝区间内账号立即封禁，并登记规则让之后落在该区间的新注册直接被拒（挡脚本）；
+<b>解封</b>＝解封区间内账号，同时移除对应的区间规则；
+{'<b>彻底删除</b>＝连同提交、讨论、专栏、工单、题单一并删除，不可恢复，一次上限 %d 个。' % core.UID_BULK_MAX_DELETE if _can_del else ''}
+任何操作都会跳过超级管理员 UID 1。</p>''' if P["user"] else ''}
 <table><tr><th></th><th>UID</th><th>用户名</th><th>昵称</th><th>权限</th><th>信用分</th>
 {('<th>最后登录 IP</th>' if can_see_ip else '')}<th>注册时间</th><th>操作</th></tr>
-{user_rows}</table>{user_pager}</div>""" if P["user"] else "")
+{user_rows}</table>{user_pager}{_uids_js}</div>""" if P["user"] else "")
             discuss_card = ""
             if P["discuss"]:
                 drows = ""

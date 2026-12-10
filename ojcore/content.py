@@ -1513,15 +1513,24 @@ def delete_list(lid):
 
 def get_list(lid):
     conn = db()
-    row = conn.execute("SELECT * FROM problem_lists WHERE id=?", (lid,)).fetchone()
+    row = conn.execute("""SELECT l.*,
+            COALESCE(u.rating,1500) AS owner_rating,
+            COALESCE(u.is_admin,0) AS owner_is_admin,
+            COALESCE(u.is_senior,0) AS owner_is_senior
+        FROM problem_lists l LEFT JOIN users u ON u.uid=l.owner_uid
+        WHERE l.id=?""", (lid,)).fetchone()
     conn.close()
     return row
 
 
 def list_lists(owner_uid=None, viewer=None):
     conn = db()
-    sql = """SELECT l.*,(SELECT COUNT(*) FROM problem_list_items i WHERE i.list_id=l.id) AS n_items
-        FROM problem_lists l"""
+    sql = """SELECT l.*,
+            COALESCE(u.rating,1500) AS owner_rating,
+            COALESCE(u.is_admin,0) AS owner_is_admin,
+            COALESCE(u.is_senior,0) AS owner_is_senior,
+            (SELECT COUNT(*) FROM problem_list_items i WHERE i.list_id=l.id) AS n_items
+        FROM problem_lists l LEFT JOIN users u ON u.uid=l.owner_uid"""
     args = []
     if owner_uid:
         sql += " WHERE l.owner_uid=?"

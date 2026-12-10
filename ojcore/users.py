@@ -412,6 +412,90 @@ def uid_range_blocked(uid):
 
 
 # ---------- 批量封禁 / 彻底删除用户 ----------
+UID_BULK_MAX_DELETE = 200
+
+
+def uid_bulk(action, spec, reason="", by_uid=0, confirm=""):
+    """对 UID 或 UID 区间执行 封禁 / 解封 / 彻底删除 三种操作。
+
+    action: "ban"（默认）| "unban" | "delete"
+    - ban    ：区间内已存在的账号立即封禁，并登记区间规则（之后落在区间的新注册被拒）
+    - unban  ：解封区间内被封的账号，并移除与区间重叠的封禁规则
+    - delete ：彻底删除区间内的账号（提交/讨论/专栏/工单/题单一并删除），
+               必须 confirm="删除"；一次最多 UID_BULK_MAX_DELETE 个
+    任何情况下 UID 1（超管）都不会被动到。
+    """
+    action = (action or "ban").strip().lower()
+    if action in ("封禁", "解封", "删除"):
+        action = {"封禁": "ban", "解封": "unban", "删除": "delete"}[action]
+    if action not in ("ban", "unban", "delete"):
+        return False, "未知的操作类型"
+    rng = parse_uid_spec(spec)
+    if not rng:
+        return False, "UID 格式不对，示例：12 或 20-40"
+    a, b = rng
+
+    skipped_admin = False
+    if a <= ADMIN_UID <= b:
+        if a == b:
+            return False, "超级管理员 UID 1 不能被操作"
+        skipped_admin = True
+        a = max(a, ADMIN_UID + 1)
+    tail = "（已跳过超管 UID 1）" if skipped_admin else ""
+
+    if action == "ban":
+        ok, msg = ban_uid_range(a, b, reason, by_uid=by_uid)
+        return ok, (msg + tail if ok else msg)
+
+    if action == "unban":
+        conn = db()
+        rows = [r["uid"] for r in conn.execute(
+            "SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND is_banned=1", (a, b)).fetchall()]
+        bans = [r["id"] for r in conn.execute(
+            "SELECT id FROM uid_bans WHERE start_uid<=? AND end_uid>=?", (b, a)).fetchall()]
+        conn.close()
+        n = 0
+        for uid in rows:
+            good, _m = unban_user(uid)
+            if good:
+                n += 1
+        for bid in bans:
+            unban_uid_range(bid)
+        msg = "已解封 UID %d~%d 内的 %d 个账号" % (a, b, n)
+        if bans:
+            msg += "，并移除 %d 条区间封禁规则（新注册不再被拒）" % len(bans)
+        return True, msg + tail
+
+    # delete
+    if (confirm or "").strip() != "删除":
+        return False, "彻底删除需要输入确认口令「删除」"
+    conn = db()
+    uids = [r["uid"] for r in conn.execute(
+        "SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND uid<>? ORDER BY uid",
+        (a, b, ADMIN_UID)).fetchall()]
+    n_ban = conn.execute("SELECT COUNT(*) AS n FROM uid_bans WHERE start_uid<=? AND end_uid>=?",
+                         (b, a)).fetchone()["n"]
+    conn.close()
+    if not uids:
+        return False, "UID %d~%d 内没有可删除的账号" % (a, b)
+    if len(uids) > UID_BULK_MAX_DELETE:
+        return False, ("UID %d~%d 内有 %d 个账号，一次最多删除 %d 个，请缩小范围"
+                       % (a, b, len(uids), UID_BULK_MAX_DELETE))
+    done, fail = 0, []
+    for uid in uids:
+        good, m = purge_user(uid)
+        if good:
+            done += 1
+        else:
+            fail.append(m)
+    msg = "已彻底删除 UID %d~%d 内的 %d 个账号" % (a, b, done)
+    if fail:
+        msg += "，%d 个失败：%s" % (len(fail), "；".join(fail[:3]))
+    if n_ban:
+        msg += "（该区间仍有 %d 条封禁规则，新注册继续被拒；需要放开请用「解封」）" % n_ban
+    return True, msg + tail
+
+
 def bulk_ban(uids, by_uid=None):
     ok, fail = 0, []
     for uid in uids:
