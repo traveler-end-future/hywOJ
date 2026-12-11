@@ -57,7 +57,7 @@ def main():
         print("[sandbox] 警告：未启用沙箱，提交代码将直接运行（apt install -y bubblewrap 后重启）",
               flush=True)
     # 服务（重新）启动时先补结算一次，覆盖停机期间结束的计分比赛
-    _auto_rating_tick()
+    _auto_rating_tick(force=True)
     _stale = core.fail_stale_pending()
     if _stale:
         print("[judge] 已把 %d 条上次中断的「评测中」记录标记为已中止" % _stale, flush=True)
@@ -70,7 +70,10 @@ def main():
         print("[article] 审核工单补建失败：%s" % _e, flush=True)
     threading.Thread(target=_rating_daemon, args=(60,), daemon=True).start()
     srv = BoundedHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"hywOJ v2 running on http://0.0.0.0:{PORT}（并发请求上限 {srv.max_conn}）", flush=True)
+    print(f"hywOJ v2 running on http://0.0.0.0:{PORT}"
+          f"（并发请求上限 {srv.max_conn}，请求头超时 {_HEADER_TIMEOUT:.0f}s，"
+          f"请求 watchdog {'关闭' if srv._hard_timeout <= 0 else '%.0fs' % srv._hard_timeout}）",
+          flush=True)
     srv.serve_forever()
 
 

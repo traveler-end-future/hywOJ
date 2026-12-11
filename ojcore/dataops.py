@@ -54,7 +54,7 @@ REFS = {
                  ("submissions", "problem_id"), ("articles", "problem_id"),
                  ("discussions", "problem_id"), ("problem_list_items", "problem_id"),
                  ("hacks", "problem_id"), ("tickets", "problem_id")],
-    "tickets": [("ticket_replies", "ticket_id")],
+    "tickets": [("ticket_replies", "ticket_id"), ("tickets", "parent_id")],
     "lists": [("problem_list_items", "list_id")],
 }
 

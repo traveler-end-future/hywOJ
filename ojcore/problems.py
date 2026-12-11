@@ -447,6 +447,21 @@ def _save_case_cfg(p, cfg):
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def case_count(pid, include_samples=False):
+    """题目当前的测试点数量（默认只数正式测试点，样例不计入）。"""
+    _p, cfg = _load_case_cfg(pid)
+    rows = cfg or []
+    if include_samples:
+        return len(rows)
+    return sum(1 for t in rows if not t.get("is_sample"))
+
+
+def case_total_time(pid):
+    """题目「正式测试点」的时限总和（毫秒）。无测试点时为 0。"""
+    _p, cfg = _load_case_cfg(pid)
+    return sum(int(t.get("time_limit") or 0) for t in (cfg or []) if not t.get("is_sample"))
+
+
 def read_case_text(pid, seq, ext, max_bytes=None):
     """读一个测试文件，返回 (文本, 字节数)。
 

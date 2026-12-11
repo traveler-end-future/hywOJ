@@ -4,7 +4,7 @@
 由原 oj_core.py 按功能拆分；对外接口由 oj_core.py 统一再导出，行为不变。
 """
 from .common import *
-from .common import _now_str, _uval, _norm_text
+from .common import _now_str, _uval, _norm_text, _MENTION_RE
 from .users import mute_user, unmute_user
 
 # ---------- Markdown 渲染（洛谷风格）----------
@@ -60,12 +60,13 @@ def _img_html(alt, url):
             % (src, alt))
 
 
-def _inline_md(s):
+def _inline_md(s, mention=None):
     """行内格式：先整体 HTML 转义（公式也不例外），再做 Markdown 替换。
 
     实现上用「占位符」把行内代码与公式先藏起来，再处理加粗/斜体/链接，最后还原：
       * 公式里的 `<` `&` 不会变成标签（防 XSS）；
       * `**$x^2$**`、`**$$\\frac{a}{b}$$**`、`` `$x$` `` 这些嵌套都不会被拆坏。
+    传入 mention(name) 时，正文里的 @用户名 会替换成该回调返回的 HTML（颜色 + 主页链接）。
     """
     p = _esc(s)
     slots = []
@@ -89,7 +90,15 @@ def _inline_md(s):
     p = re.sub(r"!\[([^\]\n]*)\]\(([^)\s]+)\)",
                lambda m: _stash(_img_html(m.group(1), m.group(2))), p)
     p = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)",
-               lambda m: _link_html(m.group(1), m.group(2)), p)
+               lambda m: _stash(_link_html(m.group(1), m.group(2))), p)
+    # 3.5) @用户名：链接与图片已占位，因此不会误伤链接地址/图片说明里的 @
+    if mention:
+        def _mention_sub(m):
+            html = mention(m.group(1))
+            if not html:
+                return m.group(0)
+            return _stash("@" + html)
+        p = _MENTION_RE.sub(_mention_sub, p)
     # 4) 还原占位符
     for _ in range(3):        # 允许公式里再套行内代码之类的一层套一层
         p = re.sub(r"\x00(\d+)\x00", lambda m: slots[int(m.group(1))], p)
@@ -366,7 +375,40 @@ def text_excerpt(text, limit=20):
     return s[:limit] + ("…" if len(s) > limit else "")
 
 
-def md_render(text):
+def _list_html(items):
+    """把 [(level, html)] 渲染成合法嵌套的 `<ul>`。
+
+    箭头/星号列表按行首缩进分级（每 2 个空格一级，最多 3 级）；每个 `<li>`
+    都正确闭合，子列表放在上一个 `<li>` 内部，避免出现 `<ul>` 直接套 `<ul>`
+    这种浏览器会自己乱猜的结构。
+    """
+    if not items:
+        return ""
+
+    def build(idx, level):
+        html = "<ul>"
+        while idx < len(items):
+            lv, txt = items[idx]
+            lv = min(int(lv), level + 1)      # 一次最多深入一级
+            if lv > level:
+                sub, idx = build(idx, level + 1)
+                html += sub
+                continue
+            if lv < level:
+                break
+            html += "<li>" + txt
+            idx += 1
+            if idx < len(items) and min(int(items[idx][0]), level + 1) > level:
+                sub, idx = build(idx, level + 1)
+                html += sub
+            html += "</li>"
+        html += "</ul>"
+        return html, idx
+
+    return build(0, 0)[0]
+
+
+def md_render(text, mention=None):
     """洛谷风格 Markdown 渲染
     支持：#标题、$$跨行块公式、::::info[标题]{open}折叠框、::cute-table、
     表格、列表、代码块、分隔线、行内公式
@@ -381,7 +423,7 @@ def md_render(text):
 
     def flush_para(para):
         if para:
-            out.append("<p>" + "<br>".join(_inline_md(x.strip()) for x in para if x.strip()) + "</p>")
+            out.append("<p>" + "<br>".join(_inline_md(x.strip(), mention) for x in para if x.strip()) + "</p>")
 
     while i < n:
         line = lines[i]
@@ -404,16 +446,33 @@ def md_render(text):
             continue
 
         # info 折叠框 ::::info[标题]{open} ... ::::
-        m = re.match(r"^:{4}info\[([^\]]*)\]\{open\}\s*$", stripped)
+        # 支持嵌套（深度计数）与不写 {open}（默认折叠）两种写法；
+        # 收尾允许 3~4 个以上冒号，避免「多写/少写一个冒号」就整页转圈。
+        m = re.match(r"^:{4,}info\[([^\]]*)\](?:\{([A-Za-z,]*)\})?\s*$", stripped, re.I)
         if m:
             title = m.group(1)
+            opened = "open" in (m.group(2) or "").lower()
             buf = []
+            depth = 1
             i += 1
-            while i < n and not lines[i].strip().startswith("::::"):
+            while i < n:
+                cur = lines[i].strip()
+                if re.match(r"^:{4,}info\[[^\]]*\](?:\{[A-Za-z,]*\})?\s*$", cur, re.I):
+                    depth += 1
+                elif re.fullmatch(r":{3,}\s*", cur):
+                    depth -= 1
+                    if depth == 0:
+                        break
                 buf.append(lines[i])
                 i += 1
-            out.append('<details open class="lg-info"><summary>' + _inline_md(title) + '</summary>'
-                       + md_render("\n".join(buf)) + '</details>')
+            out.append('<details%s class="lg-info"><summary>' % (" open" if opened else "")
+                       + _inline_md(title, mention) + '</summary>'
+                       + md_render("\n".join(buf), mention=mention) + '</details>')
+            i += 1
+            continue
+
+        # 落单的 ::::（折叠框收尾没配对）：直接吃掉，不要当作正文显示
+        if re.fullmatch(r":{3,}\s*", stripped):
             i += 1
             continue
 
@@ -463,7 +522,7 @@ def md_render(text):
                 buf = lines[start:k]
                 i = k
             cls = "cute-table" + (" cute-" + variant if variant else "")
-            out.append(f'<div class="{cls}">{md_render(chr(10).join(buf))}</div>')
+            out.append(f'<div class="{cls}">{md_render(chr(10).join(buf), mention=mention)}</div>')
             continue
 
         # 分隔线 ----------- 或 ---
@@ -476,17 +535,20 @@ def md_render(text):
         m = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if m:
             lv = len(m.group(1))
-            out.append(f"<h{lv}>{_inline_md(m.group(2))}</h{lv}>")
+            out.append(f"<h{lv}>{_inline_md(m.group(2), mention)}</h{lv}>")
             i += 1
             continue
 
-        # 列表（连续 - 或 * 行合并成一个 ul；中间只隔空行的也合并）
+        # 列表（连续 - 或 * 行合并成一个 ul；中间只隔空行的也合并；按缩进支持嵌套）
         if re.match(r"^[-*]\s+", stripped):
             items = []
             while i < n:
-                cur = lines[i].strip()
+                raw = lines[i]
+                cur = raw.strip()
                 if re.match(r"^[-*]\s+", cur):
-                    items.append("<li>" + _inline_md(re.sub(r"^[-*]\s+", "", cur)) + "</li>")
+                    indent = len(raw) - len(raw.lstrip(" \t"))
+                    items.append((min(3, indent // 2),
+                                  _inline_md(re.sub(r"^[-*]\s+", "", cur), mention)))
                     i += 1
                 elif cur == "":
                     # 向前看：空行后如果还是列表项，跳过空行继续合并
@@ -499,7 +561,7 @@ def md_render(text):
                         break
                 else:
                     break
-            out.append("<ul>" + "".join(items) + "</ul>")
+            out.append(_list_html(items))
             continue
 
         # 表格（连续 | 行；允许行间夹空行，避免每行被拆成独立的小表格）
@@ -527,7 +589,7 @@ def md_render(text):
             for k, r in enumerate(body_rows):
                 cells = [c.strip() for c in r.strip("|").split("|")]
                 tag = "th" if k == 0 else "td"
-                trows.append("<tr>" + "".join(f"<{tag}>{_inline_md(c)}</{tag}>" for c in cells) + "</tr>")
+                trows.append("<tr>" + "".join(f"<{tag}>{_inline_md(c, mention)}</{tag}>" for c in cells) + "</tr>")
             out.append('<table class="md-table">' + "".join(trows) + "</table>")
             continue
 
@@ -538,7 +600,14 @@ def md_render(text):
 
         # 普通文本：连续非空行合并为一段
         para = []
+        start_i = i
         while i < n and lines[i].strip() and not self_is_block(lines[i].strip()):
+            para.append(lines[i])
+            i += 1
+        if i == start_i:
+            # 兜底：这一行被 self_is_block() 认成块级标记，却没有对应的块解析器
+            # （例如多写了一个 ::::、写了不认识的 :::xxx 容器）。当普通文本吃掉它，
+            # 保证 i 一定前进——否则 md_render 会原地打转，整页「一直渲染」。
             para.append(lines[i])
             i += 1
         flush_para(para)
@@ -555,9 +624,19 @@ def self_is_block(s):
 
 
 # ---------- 讨论区 ----------
+# 讨论版块：站务版仅管理员可发帖；帖子默认不置顶，需管理员手动置顶。
+DISCUSSION_BOARDS = (
+    ("academic", "学术版"),
+    ("problem", "题目版"),
+    ("notice", "站务版"),
+)
+DISCUSSION_BOARD_LABELS = dict(DISCUSSION_BOARDS)
+
+
 def create_post(uid, username, board, problem_id, title, content, is_admin=False):
-    # 公告版块已下线：只保留学术版与题目版（历史 notice 帖子在迁移时并入学术版）
-    board = board if board in ("academic", "problem") else "academic"
+    board = board if board in DISCUSSION_BOARD_LABELS else "academic"
+    if board == "notice" and not is_admin:
+        return None, "只有管理员可以在站务版发帖"
     pid = int(problem_id or 0) if board == "problem" else 0
     if board == "problem" and pid <= 0:
         return None, "题目版必须选择题目编号"
@@ -582,7 +661,7 @@ def create_post(uid, username, board, problem_id, title, content, is_admin=False
 def list_posts(board=None, problem_id=None, limit=100):
     conn = db()
     conds, vals = [], []
-    if board in ("academic", "problem", "notice"):
+    if board in DISCUSSION_BOARD_LABELS:
         conds.append("board=?"); vals.append(board)
     if problem_id:
         conds.append("problem_id=?"); vals.append(int(problem_id))
@@ -613,6 +692,128 @@ def get_post(pid):
     row = conn.execute("SELECT * FROM discussions WHERE id=?", (pid,)).fetchone()
     conn.close()
     return row
+
+
+def can_pin_post(actor, post):
+    """置顶权限：讨论管理可置顶任意帖子；站务版任意管理员也可手动置顶。"""
+    if not actor or not post:
+        return False
+    if has_perm(actor, "discuss"):
+        return True
+    return post["board"] == "notice" and user_level(actor) != "user"
+
+
+def can_delete_post(actor, post):
+    """删除权限。
+
+    * 发帖者本人恒可删除自己的帖子（任何版块，含站务版）；
+    * 普通版块：讨论管理、提交（重测）管理都可以删；
+    * 站务版：不允许同级管理员互删，只有管理级别严格高于发帖者的管理员能删。
+    """
+    if not actor or not post:
+        return False
+    auid = int(actor.get("uid") or 0)
+    if auid == 1 or auid == int(post["uid"] or 0):
+        return True
+    if post["board"] != "notice":
+        # 「提交管理」（perm_submit，现与重测管理同一列）同样可以管理讨论
+        return has_perm(actor, "discuss") or has_perm(actor, "submit")
+    return can_manage(actor, post["uid"])
+
+
+def can_change_post_board(actor, post):
+    """修改版块（学术/题目/站务）的权限，与置顶一致：讨论管理，或站务版上的任意管理员。"""
+    if not actor or not post:
+        return False
+    if has_perm(actor, "discuss"):
+        return True
+    return post["board"] == "notice" and user_level(actor) != "user"
+
+
+def set_post_board(pid, board, problem_id=0, actor=None):
+    """把讨论改到另一个版块（学术 / 题目 / 站务），并通知作者。
+
+    题目版必须绑定一个存在的题目；改到学术/站务时把 problem_id 清 0。
+    置顶状态保持不变，避免一次改版块把不相关的置顶信息也重置掉。
+    """
+    pid = int(pid or 0)
+    board = (board or "").strip()
+    if board not in DISCUSSION_BOARD_LABELS:
+        return False, "未知的版块"
+    post = get_post(pid)
+    if not post:
+        return False, "讨论不存在"
+    if actor is not None and not can_change_post_board(actor, post):
+        return False, "无权限修改该讨论的版块"
+    new_pid = 0
+    if board == "problem":
+        try:
+            new_pid = int(problem_id or 0)
+        except (TypeError, ValueError):
+            new_pid = 0
+        if new_pid <= 0:
+            return False, "改为题目版时必须填写题目编号"
+        conn = db()
+        exists = conn.execute("SELECT 1 FROM problems WHERE id=?", (new_pid,)).fetchone()
+        conn.close()
+        if not exists:
+            return False, "题目 #%d 不存在" % new_pid
+    if post["board"] == board and int(post["problem_id"] or 0) == new_pid:
+        return True, ""
+    conn = db()
+    conn.execute("UPDATE discussions SET board=?, problem_id=? WHERE id=?", (board, new_pid, pid))
+    conn.commit()
+    conn.close()
+    label_old = DISCUSSION_BOARD_LABELS.get(post["board"], "学术版")
+    label_new = DISCUSSION_BOARD_LABELS.get(board, "学术版")
+    notify(post["uid"], "discussion",
+           f"讨论《{post['title']}》的版块已由「{label_old}」改为「{label_new}」",
+           body=(f"处理人：{actor['username']}" if actor else ""), link=f"/discuss/{pid}")
+    return True, ""
+
+
+# ---------- 讨论回复（评论）删除 ----------
+def get_reply(rid):
+    conn = db()
+    row = conn.execute("SELECT * FROM discussion_replies WHERE id=?", (int(rid or 0),)).fetchone()
+    conn.close()
+    return row
+
+
+def can_delete_reply(actor, reply, post=None):
+    """删评论：评论作者本人恒可删自己的评论；讨论管理员 / 提交管理可删任意评论。
+
+    限制：管理级别的管理员不能删比自己级别高的用户的评论（管理链规则），
+    超级管理员不受限。
+    """
+    if not actor or not reply:
+        return False
+    auid = int(actor.get("uid") or 0)
+    if auid == 1 or auid == int(reply["uid"] or 0):
+        return True
+    if not (has_perm(actor, "discuss") or has_perm(actor, "submit")):
+        return False
+    return can_manage(actor, reply["uid"])
+
+
+def delete_reply(rid, actor_uid=0, actor_name=""):
+    """删除一条讨论回复（不删主帖）。"""
+    rid = int(rid or 0)
+    reply = get_reply(rid)
+    if not reply:
+        return False, "评论不存在", 0
+    post_id = int(reply["post_id"] or 0)
+    if actor_uid:
+        actor = user_row(int(actor_uid))
+        if not can_delete_reply(actor, reply):
+            return False, "无权限删除该评论", post_id
+    conn = db()
+    conn.execute("DELETE FROM discussion_replies WHERE id=?", (rid,))
+    conn.commit()
+    conn.close()
+    notify(reply["uid"], "discussion", "你的讨论回复已被删除",
+           body=(f"处理人：{actor_name}" if actor_name else ""), link=f"/discuss/{post_id}")
+    return True, "", post_id
 
 
 def list_notices(limit=5):
@@ -713,22 +914,30 @@ def add_reply(pid, uid, username, content):
 
 
 def delete_post(pid, actor_uid=None, actor_name=""):
-    """删除讨论：先给帖主与参与回复的人发通知，再删除数据。"""
+    """删除讨论：先校验权限，再给帖主与参与回复的人发通知，最后删除数据。"""
     post = get_post(pid)
-    if post:
-        conn = db()
-        uids = {post["uid"]}
-        for r in conn.execute("SELECT DISTINCT uid FROM discussion_replies WHERE post_id=?", (pid,)).fetchall():
-            uids.add(r["uid"])
-        conn.close()
-        for u in uids:
-            notify(u, "discussion", f"讨论《{post['title']}》已被删除",
-                   body=(f"处理人：{actor_name}" if actor_name else ""), link="/discuss")
+    if not post:
+        return False, "讨论不存在"
+    if actor_uid:
+        actor = user_row(int(actor_uid))
+        if not can_delete_post(actor, post):
+            if post["board"] == "notice":
+                return False, "站务版帖子仅允许发帖者本人或管理级别高于发帖者的管理员删除"
+            return False, "无权限删除该讨论"
+    conn = db()
+    uids = {post["uid"]}
+    for r in conn.execute("SELECT DISTINCT uid FROM discussion_replies WHERE post_id=?", (pid,)).fetchall():
+        uids.add(r["uid"])
+    conn.close()
+    for u in uids:
+        notify(u, "discussion", f"讨论《{post['title']}》已被删除",
+               body=(f"处理人：{actor_name}" if actor_name else ""), link="/discuss")
     conn = db()
     conn.execute("DELETE FROM discussion_replies WHERE post_id=?", (pid,))
     conn.execute("DELETE FROM discussions WHERE id=?", (pid,))
     conn.commit()
     conn.close()
+    return True, ""
 
 
 # ---------- 专栏文章 ----------
@@ -1055,6 +1264,8 @@ def delete_ticket(tid, actor_name=""):
         conn.close()
         return False, "工单不存在"
     conn.execute("DELETE FROM ticket_replies WHERE ticket_id=?", (tid,))
+    # 被删除的母工单下的子工单提升为顶级工单，避免留下悬空的 parent_id
+    conn.execute("UPDATE tickets SET parent_id=0 WHERE parent_id=?", (tid,))
     conn.execute("DELETE FROM tickets WHERE id=?", (tid,))
     conn.commit()
     conn.close()
@@ -1073,8 +1284,10 @@ def bulk_delete(kind, ids, actor_uid=0, actor_name=""):
         except (TypeError, ValueError):
             continue
         if kind == "discussion":
-            delete_post(i, actor_uid=actor_uid, actor_name=actor_name)
-            ok += 1
+            good, msg = delete_post(i, actor_uid=actor_uid, actor_name=actor_name)
+            ok += 1 if good else 0
+            if not good:
+                fail.append(msg)
         elif kind == "article":
             good, msg = delete_article(i), ""
             ok += 1 if good else 0
@@ -1346,6 +1559,116 @@ def get_ticket(tid):
     return row
 
 
+def _ticket_root_id(conn, tid):
+    """沿 parent_id 找到工单所在树的根工单号（防环）。"""
+    cur = int(tid or 0)
+    seen = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        row = conn.execute("SELECT parent_id FROM tickets WHERE id=?", (cur,)).fetchone()
+        if not row:
+            break
+        nxt = int(row["parent_id"] or 0)
+        if not nxt:
+            break
+        cur = nxt
+    return cur
+
+
+def _ticket_family_ids(conn, tid):
+    """工单所在整棵树的 id：根工单 + 所有层级的子工单。"""
+    root = _ticket_root_id(conn, tid)
+    if not root:
+        return []
+    out, seen, stack = [], set(), [root]
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        out.append(cur)
+        stack.extend(int(r["id"]) for r in
+                     conn.execute("SELECT id FROM tickets WHERE parent_id=?", (cur,)).fetchall())
+    return out
+
+
+def ticket_family_ids(tid):
+    conn = db()
+    try:
+        return _ticket_family_ids(conn, tid)
+    finally:
+        conn.close()
+
+
+def ticket_parent(t):
+    """工单的母工单；没有母工单返回 None。"""
+    try:
+        pid = int(t["parent_id"] or 0)
+    except (KeyError, IndexError, TypeError):
+        pid = 0
+    return get_ticket(pid) if pid > 0 else None
+
+
+def ticket_children(tid):
+    conn = db()
+    rows = conn.execute("SELECT * FROM tickets WHERE parent_id=? ORDER BY id",
+                        (int(tid or 0),)).fetchall()
+    conn.close()
+    return rows
+
+
+def link_child_ticket(parent_tid, child_tid, actor=None):
+    """把 child_tid 关联为 parent_tid 的子工单，并同步整棵工单树的状态。"""
+    parent_tid, child_tid = int(parent_tid or 0), int(child_tid or 0)
+    if parent_tid <= 0 or child_tid <= 0:
+        return False, "请填写有效的工单号"
+    if parent_tid == child_tid:
+        return False, "不能把工单关联到自己"
+    conn = db()
+    p = conn.execute("SELECT * FROM tickets WHERE id=?", (parent_tid,)).fetchone()
+    c = conn.execute("SELECT * FROM tickets WHERE id=?", (child_tid,)).fetchone()
+    if not p or not c:
+        conn.close()
+        return False, "工单不存在"
+    if int(c["parent_id"] or 0):
+        conn.close()
+        return False, "该工单已经有母工单，不能重复关联"
+    if _ticket_root_id(conn, parent_tid) == child_tid:
+        conn.close()
+        return False, "不能把母工单关联到它自己的子工单下"
+    conn.execute("UPDATE tickets SET parent_id=?, updated_at=datetime('now','localtime') WHERE id=?",
+                 (parent_tid, child_tid))
+    # 关联后整棵树统一使用母工单当前的状态
+    status = p["status"] or "open"
+    family = _ticket_family_ids(conn, parent_tid)
+    conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"
+                 % ",".join("?" * len(family)), [status] + family)
+    conn.commit()
+    conn.close()
+    who = actor["username"] if actor else "管理员"
+    actor_uid = int(actor["uid"]) if actor else 0
+    for row, other in ((p, child_tid), (c, parent_tid)):
+        notify(row["uid"], "ticket", f"工单 #{row['id']} 已与工单 #{other} 关联",
+               body=f"{who} 将两个工单关联为母/子工单，状态与关单留言会保持同步。",
+               link=f"/ticket/{row['id']}", actor_uid=actor_uid, actor_name=who)
+    return True, ""
+
+
+def unlink_child_ticket(parent_tid, child_tid, actor=None):
+    """解除子工单关联（只断开关系，不删除任何工单）。"""
+    parent_tid, child_tid = int(parent_tid or 0), int(child_tid or 0)
+    conn = db()
+    c = conn.execute("SELECT id,parent_id FROM tickets WHERE id=?", (child_tid,)).fetchone()
+    if not c or int(c["parent_id"] or 0) != parent_tid:
+        conn.close()
+        return False, "该工单不是当前工单的子工单"
+    conn.execute("UPDATE tickets SET parent_id=0, updated_at=datetime('now','localtime') WHERE id=?",
+                 (child_tid,))
+    conn.commit()
+    conn.close()
+    return True, ""
+
+
 def list_ticket_replies(tid):
     conn = db()
     rows = conn.execute("SELECT * FROM ticket_replies WHERE ticket_id=? ORDER BY id", (tid,)).fetchall()
@@ -1363,12 +1686,14 @@ def add_ticket_reply(tid, uid, username, content, is_admin=False):
     conn.execute("""INSERT INTO ticket_replies (ticket_id,uid,username,is_admin,content)
         VALUES (?,?,?,?,?)""", (tid, uid, username, 1 if is_admin else 0, content))
     t = conn.execute("SELECT status,uid,title FROM tickets WHERE id=?", (tid,)).fetchone()
-    # 管理员回复待处理工单 → 自动转为「处理中」；已结束的工单不自动重开
+    # 管理员回复待处理工单 → 自动转为「处理中」；已结束的工单不自动重开。
+    # 母/子工单属于同一棵树，状态一起同步。
     new_status = t["status"] if t else "open"
     if t and is_admin and t["status"] == "open":
         new_status = "processing"
-    conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id=?",
-                 (new_status, tid))
+    sync_ids = _ticket_family_ids(conn, tid) if (t and is_admin and t["status"] == "open") else [tid]
+    conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"
+                 % ",".join("?" * len(sync_ids)), [new_status] + sync_ids)
     conn.commit()
     conn.close()
     if t:
@@ -1381,23 +1706,49 @@ def add_ticket_reply(tid, uid, username, content, is_admin=False):
 
 
 def set_ticket_status(tid, status, actor=None, note=""):
-    """设定工单状态，并通知发起人。"""
+    """设定工单状态；母/子工单整棵树同步状态，关单留言同步写到每个工单。"""
     if status not in TICKET_STATUS_LABELS:
         status = "open"
+    note = (note or "").strip()
+    if len(note) > MAX_BODY_LEN:
+        note = note[:MAX_BODY_LEN]
     conn = db()
-    t = conn.execute("SELECT uid,title,status FROM tickets WHERE id=?", (tid,)).fetchone()
+    t = conn.execute("SELECT id,uid,title,status FROM tickets WHERE id=?", (tid,)).fetchone()
     if not t:
         conn.close()
         return False, "工单不存在"
-    conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id=?",
-                 (status, tid))
+    family = _ticket_family_ids(conn, tid)
+    rows = conn.execute("SELECT id,uid,title,status FROM tickets WHERE id IN (%s) ORDER BY id"
+                        % ",".join("?" * len(family)), family).fetchall()
+    conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"
+                 % ",".join("?" * len(family)), [status] + family)
+    closing = status in TICKET_CLOSED_STATUSES
+    who = actor["username"] if actor else "管理员"
+    actor_uid = int(actor["uid"]) if actor else 0
+    if note and closing:
+        # 关单留言同步写入整棵树：母工单与所有子工单都能看到同一条处理信息
+        for r in rows:
+            latest = conn.execute(
+                "SELECT content FROM ticket_replies WHERE ticket_id=? ORDER BY id DESC LIMIT 1",
+                (r["id"],)).fetchone()
+            if latest and latest["content"] == note:
+                continue
+            conn.execute("""INSERT INTO ticket_replies (ticket_id,uid,username,is_admin,content)
+                VALUES (?,?,?,?,?)""",
+                (r["id"], actor_uid, who, 1 if actor else 0, note))
     conn.commit()
     conn.close()
-    if t["status"] != status:
-        who = actor["username"] if actor else "管理员"
-        notify(t["uid"], "ticket", f"工单 #{tid} 状态变更为「{ticket_status_label(status)}」",
-               body=(note or f"处理人：{who}"), link=f"/ticket/{tid}",
-               actor_uid=(actor["uid"] if actor else 0), actor_name=who)
+    # 通知每个受影响工单的作者（同一用户只提醒一次，避免重复刷屏）
+    targets = {}
+    for r in rows:
+        if (r["status"] or "open") != status or (note and closing):
+            uid = int(r["uid"] or 0)
+            if uid and uid not in targets:
+                targets[uid] = int(r["id"])
+    for uid, rep_tid in targets.items():
+        notify(uid, "ticket", f"工单 #{rep_tid} 状态变更为「{ticket_status_label(status)}」",
+               body=(note or f"处理人：{who}"), link=f"/ticket/{rep_tid}",
+               actor_uid=actor_uid, actor_name=who)
     return True, ""
 
 

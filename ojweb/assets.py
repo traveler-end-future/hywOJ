@@ -143,6 +143,7 @@ MD_PREVIEW_JS = r"""<script>
       credentials: 'same-origin',
       headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
       body: 'text=' + encodeURIComponent(val)
+              + (el.hasAttribute('data-md-mentions') ? '&mentions=1' : '')
     }).then(function(r){
       return r.text().then(function(t){
         var j = null;
@@ -383,6 +384,7 @@ label{display:block;margin:10px 0 5px;font-weight:600;color:#475569;font-size:14
 .tag{display:inline-block;background:rgba(77,210,122,.14);color:#1f7a45;padding:2px 9px;border-radius:12px;font-size:12px;margin-right:5px}
 .tag.mid{background:rgba(255,180,84,.16);color:#c2760b} .tag.hard{background:rgba(208,48,80,.10);color:#b3253f}
 .tag.hide{background:rgba(47,109,181,.10);color:#475569}
+.tag.notice{background:rgba(124,58,237,.14);color:#7c3aed}
 .tag.link{background:rgba(255,180,84,.16);color:#c2760b}
 .st{font-weight:700;padding:2px 8px;border-radius:4px;font-size:13px}
 .st.AC{color:#1f7a45} .st.WA{color:#b3253f} .st.TLE{color:#c2760b}
@@ -440,6 +442,8 @@ pre{background:#f6f8fa;color:#24292f;padding:13px;border-radius:6px;overflow-x:a
 /* 行内代码：需要明显底板，和正文区分开 */
 code{background:#eef2f7;color:#b3253f;border:1px solid #e2e8f0;border-radius:4px;padding:1px 5px;font-size:.92em;font-family:'JetBrains Mono',ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
 /* 代码块里的 <code> 不再套一层底板 */
+/* 代码框里的 Tab 按 4 个字符显示（浏览器默认是 8，代码会顶得特别远） */
+pre{tab-size:4;-moz-tab-size:4}
 pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit;font-family:inherit;white-space:pre}
 /* 题目/专栏里的表格：宽了就横向滚动，不撑破正文 */
 .md-table{border-collapse:collapse;margin:12px 0;font-size:13.5px;display:block;max-width:100%;overflow-x:auto}
@@ -454,6 +458,20 @@ pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit;font
 .cute-table .md-table tr:first-child th{border-top:0}
 .cute-table .md-table tr:last-child td{border-bottom:0}
 .desc{margin:8px 0}
+/* 文章列表：超长内容在截断处渐隐，并浮出「查看完整文章」按钮 */
+.article-excerpt{position:relative;max-height:158px;overflow:hidden;padding-bottom:36px}
+.article-excerpt::after{content:'';position:absolute;left:0;right:0;bottom:0;height:72px;
+  background:linear-gradient(180deg,rgba(255,255,255,0),#fff 74%);pointer-events:none}
+.article-more{position:absolute;left:50%;bottom:8px;z-index:2;transform:translateX(-50%);
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+  background:var(--ui-primary);color:#fff;border-radius:999px;padding:6px 17px;
+  font-size:13px;font-weight:600;line-height:1.35;text-decoration:none;
+  box-shadow:0 6px 18px rgba(47,109,181,.28);
+  transition:background .15s ease,box-shadow .15s ease,transform .15s ease}
+.article-more:hover{background:var(--ui-primary-hover);color:#fff;text-decoration:none;
+  box-shadow:0 9px 24px rgba(47,109,181,.36);transform:translateX(-50%) translateY(-1px)}
+.article-more-arrow{display:inline-block;font-size:14px;transition:transform .15s ease}
+.article-more:hover .article-more-arrow{transform:translateY(2px)}
 /* Markdown 实时预览：输入框下方的操作条 + 渲染面板（面板内用 .desc md-body，样式与正文一致） */
 .md-pv{margin:6px 0 2px}
 .md-pv-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -582,6 +600,11 @@ a.pg:hover{border-color:#2f6db5;color:#2f6db5}
 .tag-group-row:last-child{border-bottom:none}
 .tag-group-row .color-dot{flex:0 0 auto;width:16px;height:16px}
 .tag-group-items{display:flex;flex-wrap:wrap;gap:2px}
+/* 标签搜索框 + 被筛掉的标签块 */
+.tag-filter-bar{display:flex;align-items:center;gap:10px;margin:2px 0 8px}
+.tag-filter{max-width:280px;margin:0}
+.tag-filter-empty{color:#64748b;font-size:13px}
+.tagopt.tagopt-off,.tag-group-row.tagopt-off{display:none}
 /* 详情页左右分栏 */
 .detail-grid{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:16px;align-items:start}
 .detail-side .card{padding:18px}
@@ -626,6 +649,11 @@ a.pg:hover{border-color:#2f6db5;color:#2f6db5}
 /* 比赛赛制 */
 .rulebox{background:#f3f8ff;border-left:3px solid #2f6db5;border-radius:4px;padding:10px 14px;margin:0 0 16px;font-size:13px;color:#1e293b;line-height:1.7}
 .rulebox b{color:#10233f}
+/* 母/子工单：子工单链接列表与解除按钮 */
+.ticket-kids{margin:6px 0 0;padding-left:22px;list-style:disc}
+.ticket-kids li{margin:3px 0;line-height:1.7}
+.ticket-kids form.inline{display:inline}
+.ticket-kids .btn.sm{padding:2px 9px;font-size:12px;margin-left:4px}
 .rule-badge{display:inline-block;background:#eef4ff;color:#1d6fc4;border:1px solid #cfe2fb;padding:2px 9px;border-radius:12px;font-size:12px;margin-right:6px;white-space:nowrap}
 /* 行内徽标：只能用在 <span> 上，别把块级的 .err / .flash 套进正文（padding 会把行高撑破） */
 .rule-badge.danger{background:#fdecee;color:#b3253f;border-color:rgba(208,48,80,.30)}
@@ -1216,9 +1244,10 @@ def _right_rail(user):
                  '<a href="/settings">设置</a></div>' % user["uid"])
         user_card = '<div class="rcard"><h4>我的</h4>' + head + links + '</div>'
     else:
+        reg_link = '<a href="/register">注册</a>' if core.registration_open() else ''
         user_card = ('<div class="rcard"><h4>还没有登录</h4>'
                      '<p class="meta">登录后可以提交代码、写题解、参加比赛。</p>'
-                     '<div class="links"><a href="/login">登录</a><a href="/register">注册</a></div></div>')
+                     '<div class="links"><a href="/login">登录</a>' + reg_link + '</div></div>')
     stat_card = ('<div class="rcard"><h4>站点数据</h4>'
                  '<div class="kvs"><span>题目</span><b>%d</b></div>'
                  '<div class="kvs"><span>用户</span><b>%d</b></div>'
@@ -1245,7 +1274,7 @@ def page(title, body, user=None, active="", extra_head="", extra_script="", rail
                         core.unread_message_count(user["uid"])))
         account.append(("/user/%s" % user["uid"], "个人主页", "me", "user", 0))
         account.append(("/settings", "设置", "settings", "gear", 0))
-    if core.has_any_perm(user):
+    if core.has_any_perm(user) or core.is_senior(user):
         account.append(("/manage", "管理面板", "manage", "shield", 0))
     if account:
         groups.append(("账户", account))
@@ -1277,8 +1306,9 @@ def page(title, body, user=None, active="", extra_head="", extra_script="", rail
                      '<a href="/logout">登出</a></div>'
                      % (user["uid"], _icon("bell", 17), badge, user["uid"], uname))
     else:
+        reg_link = '<a href="/register">注册</a>' if core.registration_open() else ''
         user_html = ('<div class="user-area"><a href="/login">登录</a>'
-                     '<a href="/register">注册</a></div>')
+                     + reg_link + '</div>')
     rail_html = _right_rail(user) if rail else ""
     shell_cls = "shell"
     return """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">

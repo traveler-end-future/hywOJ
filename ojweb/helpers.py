@@ -15,6 +15,32 @@ from .state import *
 from .assets import *
 
 
+# 题目表单的标签搜索框：按关键字过滤标签块（只影响显示，不动勾选状态）。
+_TAG_FILTER_JS = r"""<script>
+if (!window.ojTagFilter) {
+  window.ojTagFilter = function (el) {
+    var root = el.closest('[data-tag-picker]');
+    if (!root) return;
+    var q = (el.value || '').trim().toLowerCase();
+    var opts = root.querySelectorAll('.tagopt');
+    for (var i = 0; i < opts.length; i++) {
+      var txt = (opts[i].textContent || '').toLowerCase();
+      var hit = !q || txt.indexOf(q) >= 0;
+      opts[i].classList.toggle('tagopt-off', !hit);
+    }
+    var rows = root.querySelectorAll('.tag-group-row');
+    var anyRow = false;
+    for (var j = 0; j < rows.length; j++) {
+      var alive = rows[j].querySelectorAll('.tagopt:not(.tagopt-off)').length;
+      rows[j].classList.toggle('tagopt-off', !alive);
+      if (alive) anyRow = true;
+    }
+    var box = root.querySelector('.tag-filter-empty');
+    if (box) box.hidden = anyRow;
+  };
+}
+</script>"""
+
 
 class HelperMixin:
     # ---------- 域（仅管理员可见）----------
@@ -186,6 +212,47 @@ class HelperMixin:
         d = core.normalize_difficulty(name)
         return f'<span class="tag diff diff-{core.diff_index(d)}">{esc(d)}</span>'
 
+    def article_excerpt(self, a, limit=400):
+        """文章列表预览：超长文章在截断处浮出「↓ 查看完整文章」按钮。"""
+        content = a["content"] or ""
+        preview = core.md_render(content[:limit])
+        if len(content) <= limit:
+            return f'<div class="desc">{preview}</div>'
+        return (f'<div class="desc article-excerpt"><div class="article-excerpt-body">{preview}</div>'
+                f'<a class="article-more" href="/article/{int(a["id"])}">'
+                f'<span class="article-more-arrow" aria-hidden="true">↓</span>'
+                f'<span>查看完整文章</span></a></div>')
+
+    def board_tag(self, p):
+        """讨论版块标签：题目版链到题目，学术版/站务版用普通标签。"""
+        if p["board"] == "problem":
+            return f'<a href="/problem/{p["problem_id"]}" class="tag">题目 #{p["problem_id"]}</a>'
+        label = core.DISCUSSION_BOARD_LABELS.get(p["board"], "学术版")
+        cls = "tag notice" if p["board"] == "notice" else "tag"
+        return f'<span class="{cls}">{esc(label)}</span>'
+
+    def md_mentions(self, text):
+        """渲染 Markdown，并把正文里的 @用户名 变成带等级颜色与主页链接的用户名。"""
+        text = text or ""
+        names = core.extract_mentions(text)
+        if not names:
+            return core.md_render(text)
+        conn = core.db()
+        rows = conn.execute(
+            "SELECT uid,username,rating,is_admin,is_senior FROM users WHERE username IN (%s)"
+            % ",".join("?" * len(names)), names).fetchall()
+        conn.close()
+        info = {r["username"]: r for r in rows}
+
+        def render_mention(name):
+            r = info.get(name)
+            if not r:
+                return None
+            return self.name_span(r["username"], r["rating"], r["uid"],
+                                   r["is_admin"], r["is_senior"])
+
+        return core.md_render(text, mention=render_mention)
+
     def rating_badge(self, rating, show_title=True):
         """Rating 徽章（未参加过计分比赛时显示「未定级」）。"""
         try:
@@ -250,7 +317,7 @@ class HelperMixin:
         return inner
 
     def tag_checkboxes(self, selected=""):
-        """题目表单里的预设标签多选区，按颜色分组。"""
+        """题目表单里的预设标签多选区，按颜色分组（带关键字搜索框）。"""
         chosen = set(core.split_tags(selected))
         tags = core.list_tags()
         if not tags:
@@ -267,7 +334,13 @@ class HelperMixin:
                 for t in items)
             parts.append(f'<div class="tag-group-row"><span class="color-dot" style="background:{color}"></span>'
                          f'<div class="tag-group-items">{boxes}</div></div>')
-        return "".join(parts)
+        return ('<div class="tag-picker" data-tag-picker>'
+                '<div class="tag-filter-bar">'
+                '<input type="text" class="tag-filter" placeholder="搜索标签，例如「二分」「DP」"'
+                ' autocomplete="off" spellcheck="false" oninput="ojTagFilter(this)">'
+                '<span class="tag-filter-empty" hidden>没有匹配的标签</span></div>'
+                '<div class="tag-groups">' + "".join(parts) + '</div></div>'
+                + _TAG_FILTER_JS)
 
     # ---------- 分页 ----------
     def paginate(self, rows, key="page", per_page=PAGE_SIZE, base=None):

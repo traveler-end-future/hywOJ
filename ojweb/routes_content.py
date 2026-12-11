@@ -48,7 +48,7 @@ class GetContentRoutesMixin:
                     abadge += self.domain_badge(dom)
                 items += f"""<div class="card"><h2><a href="/article/{a['id']}">{esc(a['title'])}</a></h2>
 <p class="meta">{esc(label)}{prob}{abadge} · <a href="/user/{a['uid']}">{self.shown(a)}</a> · {esc(a['created_at'])}</p>
-<div class="desc">{core.md_render(a['content'][:400])}</div></div>"""
+{self.article_excerpt(a)}</div>"""
             cat_opts = '<option value="">全部分类</option>' + "".join(
                 f'<option value="{k}" {"selected" if k==cat else ""}>{esc(v)}</option>'
                 for k, v in core.ARTICLE_CATEGORIES)
@@ -75,12 +75,17 @@ class GetContentRoutesMixin:
             cat_opts = "".join(
                 f'<option value="{k}" {"selected" if (k == "solution" and pre_pid.isdigit()) else ""}>{esc(v)}</option>'
                 for k, v in core.ARTICLE_CATEGORIES)
+            prob_rows = [r for r in c.execute(
+                """SELECT p.id,p.title,p.domain,p.allow_solution,p.owner_uid FROM problems p
+                   ORDER BY p.id""").fetchall() if core.can_see_row(user, r, "problem")]
             prob_opts = "".join(
                 f'<option value="{r["id"]}" {"selected" if pre_pid.isdigit() and int(pre_pid)==r["id"] else ""}>'
                 f'{r["id"]}. {esc(r["title"])}</option>'
-                for r in c.execute("""SELECT p.id,p.title,p.domain,p.allow_solution,p.owner_uid FROM problems p
-                                      ORDER BY p.id""").fetchall()
-                if core.can_see_row(user, r, "problem"))
+                for r in prob_rows)
+            # 题解选题目：直接输入题号（datalist 提供搜索提示），不用在几百项下拉里翻
+            prob_dl = "".join(
+                f'<option value="{r["id"]}">{r["id"]}. {esc(r["title"])}</option>'
+                for r in prob_rows)
             # 作者自己就能选「隐藏 / 仅链接公开 / 公开」；公开也只是「可被推荐」，仍要审核才进列表
             dom_field = self.domain_select("public")
             body = f"""<h1>写文章</h1>
@@ -88,7 +93,9 @@ class GetContentRoutesMixin:
 <label>标题</label><input name="title" required>
 <label>分类</label><select name="category" id="catSel" onchange="document.getElementById('pidRow').style.display=this.value==='solution'?'':'none'">{cat_opts}</select>
 <div id="pidRow" style="display:{('block' if pre_pid.isdigit() else 'none')}"><label>题目编号（题解必填）</label>
-<select name="problem_id" id="problem_id"><option value="0">请选择题目</option>{prob_opts}</select></div>
+<input name="problem_id" id="problem_id" list="pidList" inputmode="numeric"
+  placeholder="直接输入题号，如 1234（也可从提示里选）"
+  value="{pre_pid if pre_pid.isdigit() else ''}"><datalist id="pidList">{prob_dl}</datalist></div>
 {dom_field}
 <label>内容（支持 Markdown 与 LaTeX）</label><textarea name="content" rows="14" placeholder="支持 Markdown：标题、列表、链接、加粗、公式、代码块等" data-md-preview></textarea>
 <p class="meta" style="margin-top:6px">标题与内容均不能为空。代码块加语言标注即可获得 IDE 同款代码框（行号 / 语法高亮 / 复制）：<code>```python</code>、<code>```cpp</code>、<code>```cqq</code> 等；不带标注的代码块保持纯文本。
@@ -309,7 +316,7 @@ class GetContentRoutesMixin:
 <label>完善事项</label><select name="improve_item" id="improve_item">{improve_opts}</select>
 <p class="meta">适用于题面修缮、要求配置 / 加强数据、要求配置 / 加强交互逻辑或 SPJ，以及其它题目相关事项；具体说明请写在下方内容里。</p></div>
 <label>标题</label><input name="title" required>
-<label>内容（支持 Markdown 与 LaTeX）</label><textarea name="content" id="content" rows="12" placeholder="请描述清楚你的问题或申请内容" data-md-preview></textarea>
+<label>内容（支持 Markdown 与 LaTeX）</label><textarea name="content" id="content" rows="12" placeholder="请描述清楚你的问题或申请内容" data-md-mentions data-md-preview></textarea>
 <p class="meta" style="margin-top:6px">标题与内容均不能为空。用 <b>@用户名</b> 可以让对方收到通知。</p>
 <div style="margin-top:14px"><button class="btn" type="submit">提交</button> <a href="/tickets" class="btn grey">取消</a></div></form></div>
 <script>
@@ -382,11 +389,11 @@ ticketKind(document.getElementById('kindSel').value);
             replies_html = ""
             for r in core.list_ticket_replies(tid):
                 replies_html += f"""<div class="post-item"><p class="meta">{self.shown(r)} · {esc(r['created_at'])}</p>
-<div class="post-body">{core.md_render(r['content'])}</div></div>"""
+<div class="post-body">{self.md_mentions(r['content'])}</div></div>"""
             reply_box = ""
             if user:
                 reply_box = f"""<div class="card"><h3>回复工单</h3><form method="post" action="/ticket/{tid}/reply">
-<textarea name="content" rows="6" placeholder="支持 Markdown，可用 @用户名 通知对方" required data-md-preview></textarea>
+<textarea name="content" rows="6" placeholder="支持 Markdown，可用 @用户名 通知对方" required data-md-mentions data-md-preview></textarea>
 <div style="margin-top:10px"><button class="btn" type="submit">回复</button></div></form></div>"""
             perm_info = ""
             if t["kind"] == "perm":
@@ -468,13 +475,48 @@ ticketKind(document.getElementById('kindSel').value);
 <input type="hidden" name="tid" value="{tid}"><input type="hidden" name="back" value="/manage">
 <button class="btn red sm" type="submit">删除工单</button></form>"""
                 admin_box += "</div></div>"
+            # 母/子工单关联：母工单列出全部子工单，子工单显示母工单入口
+            family_info = ""
+            parent_t = core.ticket_parent(t)
+            if parent_t and core.can_see_ticket(parent_t, user["uid"] if user else None, is_admin):
+                pst = parent_t["status"] or "open"
+                family_info += (f'<div class="rulebox"><b>母工单：</b>'
+                                f'<a href="/ticket/{parent_t["id"]}">#{parent_t["id"]} '
+                                f'{esc(parent_t["title"])}</a>'
+                                f' <span class="tstat {core.ticket_status_badge(pst)}">'
+                                f'{esc(core.ticket_status_label(pst))}</span></div>')
+            kids = [k for k in core.ticket_children(tid)
+                    if core.can_see_ticket(k, user["uid"] if user else None, is_admin)]
+            can_link = bool(user and (is_admin or int(user["uid"]) == int(t["uid"])))
+            if kids:
+                lis = ""
+                for k in kids:
+                    kst = k["status"] or "open"
+                    unlink = ""
+                    if can_link:
+                        unlink = (f' <form class="inline" method="post" '
+                                  f'action="/ticket/{tid}/unlink_child" '
+                                  f"onsubmit=\"return confirm('解除子工单 #{k['id']} 的关联？')\">"
+                                  f'<input type="hidden" name="child_id" value="{k["id"]}">'
+                                  f'<button class="btn grey sm" type="submit">解除</button></form>')
+                    lis += (f'<li><a href="/ticket/{k["id"]}">#{k["id"]} {esc(k["title"])}</a>'
+                            f' <span class="tstat {core.ticket_status_badge(kst)}">'
+                            f'{esc(core.ticket_status_label(kst))}</span>{unlink}</li>')
+                family_info += (f'<div class="rulebox"><b>子工单（{len(kids)}）：</b>'
+                                f'<ul class="ticket-kids">{lis}</ul></div>')
+            if can_link:
+                family_info += f'''<div class="rulebox"><b>关联子工单</b>
+<form method="post" action="/ticket/{tid}/link_child" class="row" style="align-items:end;margin-top:6px">
+<div><label>子工单号</label><input name="child_id" type="number" min="1" placeholder="输入要关联的工单号" required></div>
+<div style="flex:0 0 auto"><button class="btn sm" type="submit">关联</button></div></form>
+<p class="meta">关联后母工单会列出全部子工单；整棵工单树的状态与关单留言会同步，双方作者都会收到提醒。</p></div>'''
             body = f"""<div class="tabs"><a class="tab sel" href="/ticket/{tid}">工单 #{tid}</a>
 <a class="tab" href="/tickets">返回列表</a></div>
 <div class="card"><h1>{esc(t['title'])}</h1>
 <p class="meta"><span class="tag">{esc(label)}</span> <span class="tag {'hide' if vis=='隐藏' else ''}">{vis}</span>
  <span class="tstat {core.ticket_status_badge(st)}">{esc(core.ticket_status_label(st))}</span>
  · <a href="/user/{t['uid']}">{self.shown(t)}</a> · {esc(t['created_at'])}</p>
-{perm_info}{rel_info}<div class="post-body">{core.md_render(t['content'])}</div></div>
+{perm_info}{rel_info}<div class="post-body">{self.md_mentions(t['content'])}</div>{family_info}</div>
 {admin_box}<div class="card"><h2>回复</h2>{replies_html or '<p class="meta">暂无回复</p>'}</div>{reply_box}"""
             conn.close()
             return self.send(200, page(t["title"], body, user, "tickets"))

@@ -103,8 +103,10 @@ WorkingDirectory=$ROOT
 ExecStart=$(command -v python3) $ROOT/oj_server.py
 Restart=always
 RestartSec=3
+TimeoutStopSec=15
 User=$(id -un)
 Environment=NO_COLOR=1
+Environment=PYTHONUNBUFFERED=1
 # 「管理面板 → 数据导入 / 更新 → 重启服务」按钮靠这个变量执行重启命令。
 # 服务用户是 root 时可直接用 systemctl；非 root 需要 sudo 或 polkit 授权，
 # 否则按钮点了也会失败（面板会显示报错）。不配也能更新，只是要手动重启。

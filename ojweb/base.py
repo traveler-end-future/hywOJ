@@ -5,7 +5,7 @@
 """
 
 import os, sys, json, html, urllib.parse, re, time, threading, secrets, shutil
-import zlib, hashlib
+import zlib, hashlib, faulthandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import datetime
@@ -16,6 +16,30 @@ from .state import *
 from .assets import *
 from .jobs import _auto_rating_tick
 from .dataimport import import_job_snapshot
+
+
+def _env_float(name, default, minimum=1.0):
+    """读取浮点环境变量；写错/留空时退回默认值，绝不让配置错误拖垮启动。"""
+    try:
+        v = float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        v = float(default)
+    return max(float(minimum), v)
+
+
+# 连接分阶段超时。socketserver 的 timeout 是「每次 socket 读/写」的等待上限，
+# 不是整个请求的预算；这里再细分：
+#   * 请求行 + 请求头：15 秒。只发半个请求、不发 body 的慢速连接会在这里被踢掉，
+#     不会长时间占着工作线程（Slowloris）。
+#   * 请求 body：120 秒（与旧的 timeout 保持一致）。4MB 分片在很慢的网络上也能传完。
+#   * 响应写：30 秒。客户端不读响应（断网/卡死）时，不能把线程一直挂在 write 上。
+_HEADER_TIMEOUT = _env_float("HYWOJ_HEADER_TIMEOUT", 15)
+_BODY_TIMEOUT = _env_float("HYWOJ_BODY_TIMEOUT", 120)
+_WRITE_TIMEOUT = _env_float("HYWOJ_WRITE_TIMEOUT", 30)
+# 单个普通请求最长允许跑多久。超过后 watchdog 会打印所有线程栈并让进程退出，
+# 由 systemd 的 Restart=always 拉起——这是防止「一个死锁请求拖住整站」的最后一道保险。
+# 上传/下载/大 body 等长任务不计入；设为 0 可关闭。
+_REQUEST_HARD_TIMEOUT = _env_float("HYWOJ_REQUEST_HARD_TIMEOUT", 300, minimum=0)
 
 
 # ---------- 响应压缩 ----------
@@ -68,26 +92,141 @@ class BoundedHTTPServer(ThreadingHTTPServer):
     这里用信号量给并发设个硬顶，超出的连接直接关掉——它只是被断开重试，不影响
     正常用户；服务端不会再被「连接洪水」撑爆。
     可用 HYWOJ_MAX_CONN 调整（默认 64）。
+
+    另外还有两件事同样重要：
+
+    1. 每个连接只是「一个线程」，不代表一个异常请求能卡住整个服务；真正的
+       单点阻塞通常来自请求路径里的全局锁（例如 Rating 自动结算）。那种锁现在
+       全部改成非阻塞/后台执行，请求线程不会再排队等它。
+    2. 万一未来又出现死锁/无限循环，这里的 watchdog 会在普通请求超过
+       HYWOJ_REQUEST_HARD_TIMEOUT（默认 300 秒）时打印全部线程栈并退出进程，
+       由 systemd 在 3 秒后拉起。上传、下载等长任务自动豁免。
     """
     daemon_threads = True
     allow_reuse_address = True
-    request_queue_size = 128
+    request_queue_size = 256
+    # 守护线程不需要 server_close() 逐个 join；停机时不能被卡住的请求拖住。
+    block_on_close = False
 
     def __init__(self, *args, **kwargs):
         self.max_conn = max(4, int(os.environ.get("HYWOJ_MAX_CONN", "64") or 64))
+        # 单个 IP 的并发连接上限：只在总连接数接近打满时才生效（3/4 水位）。
+        # 这样正常用户/本机监控可以随便用；而某个 IP 想用几十个慢连接占满全部
+        # 工作线程时，最多只能占到 3/4，始终给其他人留出余量。0 = 关闭。
+        self.max_per_ip = max(0, int(os.environ.get("HYWOJ_MAX_CONN_PER_IP", "0") or 0))
+        if self.max_per_ip == 0 and os.environ.get("HYWOJ_MAX_CONN_PER_IP") is None:
+            self.max_per_ip = max(8, self.max_conn // 2)
         self._conn_slots = threading.BoundedSemaphore(self.max_conn)
+        self._ip_lock = threading.Lock()
+        self._ip_conns = {}               # ip -> 当前连接数
+        self._active_lock = threading.Lock()
+        self._active = {}                 # id(handler) -> (started, handler)
+        self._hard_timeout = _REQUEST_HARD_TIMEOUT
         super().__init__(*args, **kwargs)
+        if self._hard_timeout > 0:
+            threading.Thread(target=self._watchdog_loop, daemon=True,
+                             name="request-watchdog").start()
 
-    def process_request(self, request, client_address):
-        if not self._conn_slots.acquire(blocking=False):
+    # ----- 活动请求登记（watchdog 用） -----
+    def begin_request(self, handler):
+        if self._hard_timeout <= 0:
+            return
+        with self._active_lock:
+            self._active[id(handler)] = (time.monotonic(), handler)
+
+    def end_request(self, handler):
+        if self._hard_timeout <= 0:
+            return
+        with self._active_lock:
+            self._active.pop(id(handler), None)
+
+    @staticmethod
+    def _request_is_long_lived(h):
+        """上传/下载/大 body 允许跑很久，不能触发硬超时重启。"""
+        if getattr(h, "_streaming", False):
+            return True
+        try:
+            if int(h.headers.get("Content-Length", 0) or 0) > 8 * 1024 * 1024:
+                return True
+        except (TypeError, ValueError, AttributeError):
+            pass
+        path = str(getattr(h, "path", "") or "")
+        return path.startswith(("/upload/", "/admin/snapshot_download"))
+
+    def _watchdog_loop(self):
+        # 默认 5 秒巡检一次；把硬超时调得很小时（测试/特殊部署）也跟着缩短，
+        # 避免「设了 2 秒却要等 5 秒才检查」。
+        interval = 5.0 if self._hard_timeout >= 10 else max(0.5, self._hard_timeout / 2.0)
+        while True:
+            time.sleep(interval)
+            now = time.monotonic()
+            stuck = []
+            with self._active_lock:
+                for _key, (started, h) in list(self._active.items()):
+                    age = now - started
+                    if age >= self._hard_timeout and not self._request_is_long_lived(h):
+                        stuck.append((age, h))
+            if not stuck:
+                continue
+            for age, h in stuck:
+                print("[watchdog] 请求卡住 %.0f 秒：%s %s（客户端 %s），"
+                      "打印线程栈后重启进程" %
+                      (age, getattr(h, "command", "?"), str(getattr(h, "path", "?"))[:200],
+                       getattr(h, "client_address", ("?",))[0]), flush=True)
+            try:
+                faulthandler.dump_traceback(file=sys.stderr)
+            except Exception:
+                pass
+            sys.stderr.flush()
+            # 直接退出，让 systemd Restart=always 拉起一个干净进程。
+            # 这是最后保险：能走到这里说明请求线程已经无法靠 socket 超时自救。
+            os._exit(70)
+
+    @staticmethod
+    def _reject_connection(request):
+        """连接/线程已满：回一个极小的 503 再断开，别让客户端只看到 reset。"""
+        try:
+            request.settimeout(1.0)
+            request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                            b"Retry-After: 1\r\nContent-Length: 0\r\n"
+                            b"Connection: close\r\n\r\n")
+        except OSError:
+            pass
+        finally:
             try:
                 request.close()
             except OSError:
                 pass
+
+    def _release_ip(self, ip):
+        if self.max_per_ip <= 0:
             return
+        with self._ip_lock:
+            n = self._ip_conns.get(ip, 0)
+            if n <= 1:
+                self._ip_conns.pop(ip, None)
+            else:
+                self._ip_conns[ip] = n - 1
+
+    def process_request(self, request, client_address):
+        if not self._conn_slots.acquire(blocking=False):
+            self._reject_connection(request)
+            return
+        ip = (client_address or ("",))[0]
+        if self.max_per_ip > 0:
+            with self._ip_lock:
+                total = sum(self._ip_conns.values())
+                # 只有整体水位很高时才按 IP 限流；正常访问不受影响。
+                if (total >= self.max_conn * 3 // 4
+                        and self._ip_conns.get(ip, 0) >= self.max_per_ip):
+                    self._conn_slots.release()
+                    self._reject_connection(request)
+                    return
+                self._ip_conns[ip] = self._ip_conns.get(ip, 0) + 1
         try:
             super().process_request(request, client_address)
         except Exception:
+            self._release_ip(ip)
             self._conn_slots.release()
             raise
 
@@ -95,13 +234,70 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            self._release_ip((client_address or ("",))[0])
             self._conn_slots.release()
 
 
 class HandlerBase(BaseHTTPRequestHandler):
     # 单次 socket 读写的等待超时。慢速连接（只发头不发 body）会一直占着工作线程，
     # 所以不能太长：分片上传单片 4MB，120 秒足够慢网传完；长任务走后台队列。
+    # 具体阶段（请求头 / body / 响应写）分别由 _HEADER_TIMEOUT / _BODY_TIMEOUT /
+    # _WRITE_TIMEOUT 控制，这里是兜底值，也保持与旧版本/环境变量兼容。
     timeout = 120
+
+    # ---------- 连接生命周期：分阶段超时 + 异常隔离 ----------
+    def setup(self):
+        super().setup()
+        self._streaming = False
+        try:
+            self.connection.settimeout(_HEADER_TIMEOUT)
+        except OSError:
+            self.close_connection = True
+        # 交给服务端的 watchdog 登记：即便请求卡在 DB/锁里，socket 超时也救不回来。
+        srv = getattr(self, "server", None)
+        if srv is not None and hasattr(srv, "begin_request"):
+            srv.begin_request(self)
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            srv = getattr(self, "server", None)
+            if srv is not None and hasattr(srv, "end_request"):
+                srv.end_request(self)
+
+    def parse_request(self):
+        ok = super().parse_request()
+        # 请求头已经读完，后续读 body / 写响应使用更宽松的超时。
+        try:
+            self.connection.settimeout(_BODY_TIMEOUT)
+        except OSError:
+            pass
+        return ok
+
+    def handle_one_request(self):
+        # HTTP/1.0 下每个连接通常只处理一个请求；这里仍然每次重置超时，
+        # 这样即使以后打开 keep-alive，也不会沿用上一次的写超时。
+        try:
+            self.connection.settimeout(_HEADER_TIMEOUT)
+        except OSError:
+            self.close_connection = True
+            return
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            # 客户端断开/读超时：只结束本连接，不打印大段 traceback。
+            self.close_connection = True
+        except Exception:
+            # 解析/发送错误页阶段也可能抛异常；绝不让它冒到线程顶层后留下半开连接。
+            import traceback
+            traceback.print_exc()
+            self.close_connection = True
+            if not getattr(self, "_resp_sent", False):
+                try:
+                    self.send_error(500, "Internal Server Error")
+                except Exception:
+                    pass
 
     def log_message(self, fmt, *args):
         pass
@@ -118,15 +314,24 @@ class HandlerBase(BaseHTTPRequestHandler):
             if z is not None:
                 data = z
                 hdrs = [("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")] + hdrs
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        for k, v in hdrs:
-            self.send_header(k, v)
-        self.end_headers()
-        # HEAD 探测只回响应头，不写正文（避免 BaseHTTPRequestHandler 默认 501）
-        if not getattr(self, "_head_only", False):
-            self.wfile.write(data)
+        try:
+            self.connection.settimeout(_WRITE_TIMEOUT)
+        except OSError:
+            pass
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            for k, v in hdrs:
+                self.send_header(k, v)
+            self.end_headers()
+            # HEAD 探测只回响应头，不写正文（避免 BaseHTTPRequestHandler 默认 501）
+            if not getattr(self, "_head_only", False):
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            # 对端不读/断网/超时：结束连接即可。不能让异常再冒到 do_GET 的
+            # 兜底逻辑里，否则会尝试第二次 send()，白白再挂一个写超时。
+            self.close_connection = True
 
     def send_file(self, path, filename, ctype="application/zip", inline=False):
         """把磁盘文件以附件形式流式发给浏览器（不把整个包读进内存）。
@@ -141,6 +346,11 @@ class HandlerBase(BaseHTTPRequestHandler):
         except OSError:
             return None
         self._resp_sent = True
+        self._streaming = True          # watchdog 豁免：几百 MB 的快照可能传很久
+        try:
+            self.connection.settimeout(_WRITE_TIMEOUT)
+        except OSError:
+            pass
         disp_type = "inline" if inline else "attachment"
         ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", filename) or "download"
         quoted = urllib.parse.quote(filename, safe="")
@@ -338,14 +548,36 @@ class HandlerBase(BaseHTTPRequestHandler):
         """是否来自公网穿透入口（nginx 注入专用头，外部无法伪造：8000 不对外）"""
         return PUBLIC_MODE and self.headers.get("X-Hywoj-Public") == "1"
 
-    def _limit_error(self, user, tl_ms, mem_bytes):
-        """普通用户编辑题目/测试点时的时限与空间上限（管理员不受限）。"""
+    def _limit_error(self, user, tl_ms, mem_bytes, cases=0, total_ms=None):
+        """普通用户编辑题目/测试点时的时限与空间上限（管理员不受限）。
+
+        普通用户的限制是**整题总时限** ≤ 60s，不是单点 ≤ 60s —— 否则一道
+        60 个点、每点 10s 的题也能保存，实际要跑 10 分钟。
+
+        * `cases`：本题测试点数量。改题目级时限时，所有测试点会一起变，用
+          `cases × tl_ms` 估算总时限；
+        * `total_ms`：改单个测试点时，精确算出「其它点之和 + 新的这一点」。
+        """
         if core.has_perm(user, "problem"):
             return ""
         if int(tl_ms) > 60000:
             return "单测试点时限不得超过 60s"
         if int(mem_bytes) > core.GB:
             return "空间限制不得超过 1GiB"
+        try:
+            n = int(cases or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if total_ms is None:
+            total_ms = n * int(tl_ms) if n else 0
+        try:
+            total_ms = int(total_ms or 0)
+        except (TypeError, ValueError):
+            total_ms = 0
+        if total_ms > 60000:
+            hint = ("请把单点时限降到 %d ms 以内" % (60000 // n)) if n else "请减少测试点或降低单点时限"
+            return ("本题测试点总时限合计 %d s，超过普通用户 60s 的上限；%s"
+                    % ((total_ms + 999) // 1000, hint))
         return ""
 
     def _cookie_header(self, token, clear=False):
@@ -378,7 +610,7 @@ class HandlerBase(BaseHTTPRequestHandler):
 
         规则（用户要求）：
           * 未登录：只能看首页与登录页（不能注册、不能浏览其它页面、不能提交）。
-          * 已登录：管理员（UID 1 或拥有任一管理权限）直接放行；普通用户仍然只能看首页。
+          * 已登录：管理员（UID 1、高级管理或拥有任一管理权限）直接放行；普通用户仍然只能看首页。
         静态资源一律放行，否则首页样式都会挂。
         """
         ip = self.client_ip()
@@ -387,7 +619,8 @@ class HandlerBase(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             return False
         user = self.current_user()
-        if user and (int(user.get("uid") or 0) == 1 or core.has_any_perm(user)):
+        if user and (int(user.get("uid") or 0) == 1 or core.has_any_perm(user)
+                     or core.is_senior(user)):
             return False
         allowed_get = {"", "/", "/login", "/logout"}
         allowed_post = {"/login", "/logout"}
@@ -404,9 +637,20 @@ class HandlerBase(BaseHTTPRequestHandler):
             '<p><a class="btn" href="/">返回首页</a> '
             '<a class="btn grey" href="/login">登录</a></p></div>', None))
 
+    def _health(self):
+        """健康检查：不碰数据库、不触发 Rating 结算，只证明进程还能接请求。
+
+        给 systemd timer / 外部监控用；也可以用 curl -fsS http://127.0.0.1:8000/healthz
+        判断站点是否已经恢复。响应刻意保持极小，避免健康检查本身成为负担。
+        """
+        return self.send(200, "ok\n", "text/plain; charset=utf-8",
+                         headers=[("Cache-Control", "no-store")])
+
     def do_GET(self):
         import traceback
         path = urllib.parse.urlparse(self.path).path
+        if path in ("/healthz", "/health"):
+            return self._health()
         if core.IMPORT_FLAG.is_set():
             # 数据导入进行中：数据库/目录可能正被整体换掉，只放行进度查询与静态资源
             if path == "/admin/import_status":

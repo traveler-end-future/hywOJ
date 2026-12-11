@@ -103,7 +103,7 @@ class GetAdminRoutesMixin:
             if self.need_login(user):
                 conn.close()
                 return
-            if not core.has_any_perm(user):
+            if not (core.has_any_perm(user) or core.is_senior(user)):
                 conn.close()
                 return self.send(403, page("403", "<div class='card'><h1>无权限</h1><p>仅管理员或获得管理权限的用户可访问</p></div>", user))
             msg = self.params().get("msg", "")
@@ -373,25 +373,65 @@ function uidBulkAsk(f){
                 d_list, d_pager = self.paginate(
                     c.execute("SELECT d.*,u.username FROM discussions d LEFT JOIN users u ON d.uid=u.uid "
                               "ORDER BY d.id DESC").fetchall(), key="dpage")
+                _back_disc = '<input type="hidden" name="back" value="/manage?tab=discuss">'
                 for d in d_list:
-                    label = ("题目 #%d" % d["problem_id"]) if d["board"] == "problem" else "学术"
+                    label = core.DISCUSSION_BOARD_LABELS.get(d["board"], "学术版")
                     is_pin = bool("pinned" in d.keys() and d["pinned"])
                     pin_badge = '<span class="pin-badge">置顶</span>' if is_pin else ""
+                    # 版块下拉：选中即提交（改到题目版时会先问题号），操作后留在本面板
+                    if core.can_change_post_board(user, d):
+                        opts = "".join(
+                            '<option value="%s"%s>%s</option>'
+                            % (v, " selected" if v == d["board"] else "", esc(n))
+                            for v, n in core.DISCUSSION_BOARDS)
+                        board_cell = (
+                            f'<form class="inline" method="post" action="/discuss/{d["id"]}/board" '
+                            f'data-old="{esc(d["board"])}" data-pid="{int(d["problem_id"] or 0)}">'
+                            + _back_disc
+                            + f'<select name="board" onchange="ojBoardChange(this)"'
+                            f' title="修改版块" style="max-width:132px;padding:3px 6px;font-size:13px">{opts}</select>'
+                            f'<input type="hidden" name="problem_id" value="{int(d["problem_id"] or 0)}">'
+                            '</form>')
+                    else:
+                        board_cell = f'{esc(label)}'
+                    del_btn = ""
+                    if core.can_delete_post(user, d):
+                        del_btn = (f'<form class="inline" method="post" action="/discuss/{d["id"]}/delete" '
+                                   f'onsubmit="return confirm(\'删除该讨论？\')">'
+                                   + _back_disc +
+                                   f'<button class="btn red sm" type="submit">删除</button></form>')
+                    pin_btn = ""
+                    if core.can_pin_post(user, d):
+                        pin_btn = (f'<form class="inline" method="post" action="/discuss/{d["id"]}/pin">'
+                                   + _back_disc +
+                                   f'<input type="hidden" name="on" value="{0 if is_pin else 1}">'
+                                   f'<button class="btn blue sm" type="submit">'
+                                   f'{"撤销置顶" if is_pin else "置顶"}</button></form>')
                     drows += f"""<tr><td><input type="checkbox" form="bulkDisc" name="ids" value="{d['id']}"></td>
-<td>{d['id']}</td><td>{label}</td><td>{pin_badge}<a href="/discuss/{d['id']}">{esc(d['title'])}</a></td>
+<td>{d['id']}</td><td>{board_cell}</td><td>{pin_badge}<a href="/discuss/{d['id']}">{esc(d['title'])}</a></td>
 <td class="meta">{esc(d['username'] or d['uid'])}</td><td>
-<form class="inline" method="post" action="/discuss/{d['id']}/pin">
-<input type="hidden" name="on" value="{0 if is_pin else 1}">
-<button class="btn blue sm" type="submit">{"撤销置顶" if is_pin else "置顶"}</button></form>
-<form class="inline" method="post" action="/discuss/{d['id']}/delete" onsubmit="return confirm('删除该讨论？')">
-<button class="btn red sm" type="submit">删除</button></form></td></tr>"""
+{pin_btn}{del_btn}</td></tr>"""
                 discuss_card = f"""<div class="card"><h2>讨论管理</h2>
 <form id="bulkDisc" method="post" action="/admin/bulk_delete" class="row" style="align-items:end;margin-bottom:10px"
   onsubmit="return confirm('删除勾选的讨论（含全部回复）？不可恢复。')">
-<input type="hidden" name="kind" value="discussion"><input type="hidden" name="back" value="/manage">
+<input type="hidden" name="kind" value="discussion"><input type="hidden" name="back" value="/manage?tab=discuss">
 <div style="flex:0 0 auto"><button class="btn red" type="submit">批量删除勾选的讨论</button></div></form>
+<p class="meta">「版块」一列可以直接改：学术版 / 题目版（会询问题号）/ 站务版（仅管理员可发帖，默认不置顶）。</p>
 <table><tr><th></th><th>ID</th><th>版块</th><th>标题</th><th>作者</th><th>操作</th></tr>
-{drows or '<tr><td colspan="6">暂无讨论</td></tr>'}</table>{d_pager}</div>"""
+{drows or '<tr><td colspan="6">暂无讨论</td></tr>'}</table>{d_pager}</div>
+<script>
+function ojBoardChange(sel){{
+  var f = sel.form;
+  if (sel.value === 'problem') {{
+    var v = window.prompt('改为题目版：请输入要绑定的题目编号', f.getAttribute('data-pid') || '');
+    if (!v || !/^\\d+$/.test(v)) {{ sel.value = f.getAttribute('data-old') || 'academic'; return; }}
+    f.elements['problem_id'].value = v;
+  }} else {{
+    f.elements['problem_id'].value = '0';
+  }}
+  f.submit();
+}}
+</script>"""
 
             ticket_card = ""
             if P["ticket"]:
@@ -695,6 +735,24 @@ function uidBulkAsk(f){
 <table><tr><th>ID</th><th>内容</th><th>署名</th><th>添加时间</th><th>操作</th></tr>
 {qrows or '<tr><td colspan="5">还没有名言，先添加一条吧。</td></tr>'}</table></div>"""
 
+            # ---------- 站点设置：全站注册开关（超管 / 高级管理）----------
+            settings_card = ""
+            if is_super or core.is_senior(user):
+                _reg_open = core.registration_open()
+                _state = ('<span class="tag">开放注册</span>' if _reg_open
+                          else '<span class="tag hide">已关闭注册</span>')
+                _action = "关闭注册" if _reg_open else "开放注册"
+                _confirm = "确认关闭全站注册？关闭后新用户将无法注册。" if _reg_open else "确认重新开放全站注册？"
+                _btn_cls = "btn red" if _reg_open else "btn"
+                settings_card = f"""<div class="card"><h2>注册开关</h2>
+<p class="meta">关闭后，全站将拒绝新账号注册（注册页、登录页与导航栏的注册入口也会隐藏）；
+已有账号的登录、浏览、提交与评测都不受影响。只有超级管理员和高级管理可以修改。</p>
+<div class="jobbox">当前状态：{_state}</div>
+<form method="post" action="/admin/toggle_register" style="margin-top:12px"
+      onsubmit="return confirm('{_confirm}')">
+<input type="hidden" name="on" value="{0 if _reg_open else 1}">
+<button class="{_btn_cls}" type="submit">{_action}</button></form></div>"""
+
             # ---------- 选项卡（按功能分组，和题目页一样）----------
             tab_sel = (self.params().get("tab") or "").strip()
             st_site = site_stats()
@@ -733,6 +791,8 @@ function uidBulkAsk(f){
                 panels.append(("judge", "评测", judge_html))
             if perm_card:
                 panels.append(("perms", "权限", perm_card))
+            if settings_card:
+                panels.append(("sitecfg", "站点设置", settings_card))
             if quotes_card:
                 panels.append(("site", "站点文案", quotes_card))
             if ip_card:

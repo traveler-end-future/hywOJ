@@ -14,10 +14,29 @@ import oj_core as core
 from .state import *
 from .assets import *
 from .jobs import *
+from .jobs import _auto_rating_tick
 from .state import _UPLOADS, _UPLOAD_LOCK, _RUN_LOCK, _RUN_LAST
 from .dataimport import IMPORT_CONFIRM_WORD, _IMPORT_JOBS, _IMPORT_JOBS_LOCK, _run_import_job
 from .update import UPDATE_CONFIRM_WORD, RESTART_CONFIRM_WORD, start_update_job
 from .snapshot import start_snapshot_job, snapshot_busy, resolve_snapshot_file
+
+
+def _discuss_goback(p, default):
+    """讨论操作后的回跳地址。
+
+    管理面板里的置顶/删帖/改版块表单会带 `back`：从管理面板发起的操作必须留在
+    管理面板，不要被弹到讨论区。只认本站路径（/manage、/discuss），避免被当成
+    任意外跳。
+    """
+    back = ((p or {}).get("back") or "").strip()
+    if not back or not back.startswith("/") or back.startswith("//") or "\\" in back:
+        return default
+    first = urllib.parse.urlparse(back).path or "/"
+    if first == "/manage" or first.startswith("/manage/"):
+        return back
+    if first == "/discuss" or first.startswith("/discuss/"):
+        return back
+    return default
 
 
 
@@ -184,7 +203,7 @@ class PostRoutesMixin:
             if cut:
                 text = text[:limit]
             try:
-                rendered = core.md_render(text)
+                rendered = self.md_mentions(text) if p.get("mentions") == "1" else core.md_render(text)
             except Exception as e:
                 return self._json({"ok": False, "msg": "渲染失败：%s" % e}, 200)
             return self._json({"ok": True, "html": rendered, "cut": cut, "limit": limit}, 200)
@@ -532,6 +551,59 @@ class PostRoutesMixin:
                                            f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
             return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
 
+        m = re.fullmatch(r"/ticket/(\d+)/link_child", path)
+        if m:
+            tid = int(m.group(1))
+            t = core.get_ticket(tid)
+            is_mgr = core.can_manage_tickets(user)
+            if not t or not core.can_see_ticket(t, user["uid"] if user else None, is_mgr):
+                return self.send(404, page("404", "<div class='card'>工单不存在</div>", user))
+            if self.need_login(user):
+                return
+            if not (is_mgr or int(user["uid"]) == int(t["uid"])):
+                return self.send(403, page("403", "<div class='card'>无权限关联子工单</div>", user))
+            p = self.params()
+            try:
+                child_id = int(p.get("child_id", "0") or 0)
+            except (TypeError, ValueError):
+                child_id = 0
+            ct = core.get_ticket(child_id) if child_id > 0 else None
+            if not ct or not core.can_see_ticket(ct, user["uid"], is_mgr):
+                return self.send(200, page("关联失败",
+                    "<div class='err'>子工单不存在或无权访问</div>"
+                    f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
+            # 普通用户只能把自己的工单互相关联，避免把别人的工单挂到自己名下
+            if not is_mgr and int(ct["uid"]) != int(user["uid"]):
+                return self.send(403, page("403",
+                    "<div class='card'>普通用户只能关联自己提交的工单</div>", user))
+            ok, err = core.link_child_ticket(tid, child_id, actor=user)
+            if not ok:
+                return self.send(200, page("关联失败", f"<div class='err'>{esc(err)}</div>"
+                                           f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
+            return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
+
+        m = re.fullmatch(r"/ticket/(\d+)/unlink_child", path)
+        if m:
+            tid = int(m.group(1))
+            t = core.get_ticket(tid)
+            is_mgr = core.can_manage_tickets(user)
+            if not t or not core.can_see_ticket(t, user["uid"] if user else None, is_mgr):
+                return self.send(404, page("404", "<div class='card'>工单不存在</div>", user))
+            if self.need_login(user):
+                return
+            if not (is_mgr or int(user["uid"]) == int(t["uid"])):
+                return self.send(403, page("403", "<div class='card'>无权限解除关联</div>", user))
+            p = self.params()
+            try:
+                child_id = int(p.get("child_id", "0") or 0)
+            except (TypeError, ValueError):
+                child_id = 0
+            ok, err = core.unlink_child_ticket(tid, child_id, actor=user)
+            if not ok:
+                return self.send(200, page("解除失败", f"<div class='err'>{esc(err)}</div>"
+                                           f"<div class='card'><a href='/ticket/{tid}'>返回</a></div>", user))
+            return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
+
         m = re.fullmatch(r"/ticket/(\d+)/status", path)
         if m:
             if not core.can_manage_tickets(user):
@@ -628,6 +700,12 @@ class PostRoutesMixin:
                                            f"无法发布讨论。</div><div class='card'>"
                                            f"<a href='/tickets/new?kind=perm'>提交权限变更工单申请解除 →</a></div>", user))
             p = self.params()
+            is_admin = core.user_level(user) != "user"
+            if p.get("board", "") == "notice" and not is_admin:
+                return self.send(403, page("403",
+                    "<div class='card'><h1>无权限</h1>"
+                    "<p>站务版仅允许管理员发帖。</p><a class='btn grey' href='/discuss'>返回讨论区</a></div>",
+                    user))
             if p.get("board", "") == "problem":
                 try:
                     pid_check = int(p.get("problem_id", "0") or 0)
@@ -638,7 +716,7 @@ class PostRoutesMixin:
                         "<div class='card'><h1>题目不存在或不可见</h1></div>", user))
             new_id, err = core.create_post(user["uid"], user["username"], p.get("board", ""),
                                            p.get("problem_id", "0"), p.get("title", ""), p.get("content", ""),
-                                           is_admin=core.has_perm(user, "discuss"))
+                                           is_admin=is_admin)
             if not new_id:
                 return self.send(200, page("发表失败", f"<div class='err'>{esc(err)}</div>"
                                            "<div class='card'><a href='/discuss/new'>返回</a></div>", user))
@@ -668,21 +746,67 @@ class PostRoutesMixin:
 
         m = re.fullmatch(r"/discuss/(\d+)/pin", path)
         if m:
-            if not core.has_perm(user, "discuss"):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
             pid = int(m.group(1))
-            on = self.params().get("on", "1") == "1"
+            post = core.get_post(pid)
+            if not post:
+                return self.send(404, page("404", "<div class='card'>讨论不存在</div>", user))
+            if not core.can_pin_post(user, post):
+                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
+            p = self.params()
+            on = p.get("on", "1") == "1"
             ok, msg = core.set_post_pinned(pid, on, actor_name=user["username"])
             if not ok:
                 return self.send(404, page("404", f"<div class='card'>{esc(msg)}</div>", user))
-            return self.send(303, "", headers=[("Location", f"/discuss/{pid}")])
+            # 从管理面板点「置顶」时回到管理面板，不要跳去讨论区
+            return self.send(303, "", headers=[("Location",
+                               _discuss_goback(p, f"/discuss/{pid}"))])
 
         m = re.fullmatch(r"/discuss/(\d+)/delete", path)
         if m:
-            if not core.has_perm(user, "discuss"):
-                return self.send(403, page("403", "<div class='card'>无权限</div>", user))
-            core.delete_post(int(m.group(1)), actor_uid=user["uid"], actor_name=user["username"])
-            return self.send(303, "", headers=[("Location", "/discuss")])
+            pid = int(m.group(1))
+            p = self.params()
+            ok, msg = core.delete_post(pid, actor_uid=user["uid"], actor_name=user["username"])
+            if not ok:
+                return self.send(403, page("403",
+                    f"<div class='card'><h1>无权限</h1><p>{esc(msg)}</p>"
+                    f"<a class='btn grey' href='/discuss/{pid}'>返回帖子</a></div>", user))
+            return self.send(303, "", headers=[("Location", _discuss_goback(p, "/discuss"))])
+
+        m = re.fullmatch(r"/discuss/(\d+)/board", path)
+        if m:
+            pid = int(m.group(1))
+            post = core.get_post(pid)
+            if not post:
+                return self.send(404, page("404", "<div class='card'>讨论不存在</div>", user))
+            if not core.can_change_post_board(user, post):
+                return self.send(403, page("403",
+                    "<div class='card'><h1>无权限</h1><p>只有讨论管理或管理员可以修改版块。</p></div>",
+                    user))
+            p = self.params()
+            ok, msg = core.set_post_board(pid, p.get("board", ""), p.get("problem_id", "0"),
+                                          actor=user)
+            if not ok:
+                return self.send(200, page("修改失败", f"<div class='err'>{esc(msg)}</div>"
+                                           f"<div class='card'><a href='/discuss/{pid}'>返回帖子</a></div>",
+                                           user))
+            return self.send(303, "", headers=[("Location",
+                               _discuss_goback(p, f"/discuss/{pid}"))])
+
+        m = re.fullmatch(r"/discuss/(\d+)/reply/(\d+)/delete", path)
+        if m:
+            pid, rid = int(m.group(1)), int(m.group(2))
+            p = self.params()
+            reply = core.get_reply(rid)
+            if not reply or int(reply["post_id"] or 0) != pid:
+                return self.send(404, page("404", "<div class='card'>评论不存在</div>", user))
+            ok, msg, back_pid = core.delete_reply(rid, actor_uid=user["uid"],
+                                                  actor_name=user["username"])
+            if not ok:
+                return self.send(403, page("403",
+                    f"<div class='card'><h1>无权限</h1><p>{esc(msg)}</p>"
+                    f"<a class='btn grey' href='/discuss/{pid}'>返回帖子</a></div>", user))
+            return self.send(303, "", headers=[("Location",
+                               _discuss_goback(p, f"/discuss/{pid}"))])
 
         if path == "/notifications/read_all":
             if user:
@@ -700,6 +824,12 @@ class PostRoutesMixin:
                                                ("Set-Cookie", self._cookie_header(token))])
 
         if path == "/register":
+            if not core.registration_open():
+                return self.send(403, page("注册已关闭",
+                    "<div class='card'><h1>注册已关闭</h1>"
+                    "<p>本站当前已关闭新用户注册，已有账号仍可正常登录与使用。</p>"
+                    "<p><a class='btn' href='/login'>登录</a> "
+                    "<a class='btn grey' href='/'>返回首页</a></p></div>", None))
             p = self.params()
             uid, err = core.register_user(p.get("username", "").strip(), p.get("password", ""), p.get("nickname", "").strip())
             if not uid:
@@ -788,6 +918,20 @@ class PostRoutesMixin:
                 return self.hidden_404(user, "比赛")
             lang = p.get("language", p.get("lang", "cpp14"))
             code = p.get("code", "")
+            # 源码长度上下限：太短是误提交，太长会拖慢编译与评测队列
+            _code_len = len(code.strip())
+            if _code_len < core.SUBMIT_MIN_CHARS:
+                return self.send(400, page("代码过短",
+                    f"<div class='err'>代码太短（至少 {core.SUBMIT_MIN_CHARS} 个字符），"
+                    "请确认粘贴完整后再提交。</div>"
+                    f"<div class='card'><a class='btn grey sm' href='/problem/{pid}'>返回题目</a></div>",
+                    user, "problems"))
+            if len(code) > core.SUBMIT_MAX_CHARS:
+                return self.send(400, page("代码过长",
+                    f"<div class='err'>代码长度 {len(code)} 字符，超过上限 "
+                    f"{core.SUBMIT_MAX_CHARS // 1024} KB。</div>"
+                    f"<div class='card'><a class='btn grey sm' href='/problem/{pid}'>返回题目</a></div>",
+                    user, "problems"))
             conn = core.db()
             c = conn.cursor()
             got = core.read_problem_text(pid)     # 只读配置；测试数据评测时逐个读盘
@@ -870,7 +1014,9 @@ class PostRoutesMixin:
                   "background": p.get("background", "")}
             cfg = {"time_limit": int(p.get("time_limit", 1000) or 1000),
                    "memory_limit": int(float(p.get("memory_limit", 256) or 256) * core.MB)}
-            limit_err = self._limit_error(user, cfg["time_limit"], cfg["memory_limit"])
+            # 题目级时限会同步到每个测试点，所以按「测试点总数 × 新时限」判整题总时限
+            limit_err = self._limit_error(user, cfg["time_limit"], cfg["memory_limit"],
+                                          cases=core.case_count(pid))
             if limit_err:
                 return self.send(400, page("错误", f"<div class='err'>{esc(limit_err)}</div>", user))
             # 多组样例：整份替换（空行忽略），正式测试点一个不动（只按文件名平移序号）
@@ -951,7 +1097,10 @@ class PostRoutesMixin:
                 tl = p.get("time_limit") or old.get("time_limit", 1000)
                 ml = p.get("memory_limit")
                 ml = int(float(ml) * core.MB) if ml else old.get("memory_limit", 256 * core.MB)
-                limit_err = self._limit_error(user, int(tl), int(ml))
+                # 只改这一个点时，总时限 = 其它正式测试点之和 + 新的这一点
+                _others = core.case_total_time(pid) - int(old.get("time_limit") or 0)
+                limit_err = self._limit_error(user, int(tl), int(ml),
+                                              total_ms=_others + int(tl))
                 if limit_err:
                     return self.send(400, page("错误", f"<div class='err'>{esc(limit_err)}</div>", user))
                 sc = p.get("score")
@@ -977,6 +1126,14 @@ class PostRoutesMixin:
             p = self.params()
             cfg = got[2]
             _, tcfg = core._load_case_cfg(pid)
+            # 新增一个正式测试点后，整题总时限 = 现有之和 + 这一点的时限
+            _tl_add = int(cfg.get("time_limit", 1000) or 1000)
+            limit_err = self._limit_error(user, _tl_add, int(cfg.get("memory_limit", 256 * core.MB)),
+                                          total_ms=core.case_total_time(pid) + _tl_add)
+            if limit_err:
+                return self.send(400, page("错误", f"<div class='err'>{esc(limit_err)}</div>"
+                                           f"<div class='card'><a href='/problem/{pid}/data'>返回测试数据</a></div>",
+                                           user))
             core.insert_case(pid, len(tcfg or []), p.get("input", ""), p.get("output", ""),
                              is_sample=0,
                              time_limit=cfg.get("time_limit", 1000),
@@ -1248,7 +1405,7 @@ class PostRoutesMixin:
                        "/admin/shift_ids", "/admin/uid_ban", "/admin/uid_unban",
                        "/admin/uid_bulk",
                        "/admin/quote_add", "/admin/quote_del", "/admin/set_senior",
-                       "/admin/lock_problem")
+                       "/admin/toggle_register", "/admin/lock_problem")
         if path in ADMIN_POSTS:
             if self.need_login(user):
                 return
@@ -1269,6 +1426,7 @@ class PostRoutesMixin:
                      "/admin/rename_user": "user", "/admin/reset_password": "user",
                      "/admin/delete_ticket": "ticket",
                      "/admin/shift_ids": "SUPER", "/admin/set_senior": "SUPER",
+                     "/admin/toggle_register": "REG",
                      "/admin/uid_ban": "user", "/admin/uid_unban": "user",
                      "/admin/uid_bulk": "user",
                      "/admin/quote_add": "SITE", "/admin/quote_del": "SITE",
@@ -1286,6 +1444,11 @@ class PostRoutesMixin:
                 # 站点文案（名人名言）：超管或讨论管理
                 if not (user["uid"] == 1 or core.has_perm(user, "discuss")):
                     return self.send(403, page("403", "<div class='card'><h1>无权限</h1></div>", user))
+            elif need == "REG":
+                # 全站注册开关：仅超级管理员或高级管理
+                if not (user["uid"] == 1 or core.is_senior(user)):
+                    return self.send(403, page("403", "<div class='card'><h1>无权限</h1>"
+                                               "<p>只有超级管理员或高级管理可以修改注册开关。</p></div>", user))
             elif need == "GRANT":
                 # 「分配权限」本身可以下放给他人，但被授权者只能分配常规管理权限；
                 # backup / grant 两项的授予与撤销仍然只有超级管理员能做（核心层再兜一次）。
@@ -1584,6 +1747,12 @@ class PostRoutesMixin:
                 return self.send(303, "", headers=[("Location", MSGBACK +
                                                    urllib.parse.quote("已设为高级管理" if on else "已取消高级管理"))])
 
+            if path == "/admin/toggle_register":
+                on = str(p.get("on", "0")) == "1"
+                core.set_registration_open(on)
+                return self.send(303, "", headers=[("Location", MSGBACK +
+                                                   urllib.parse.quote("已开放全站注册" if on else "已关闭全站注册"))])
+
             if path == "/admin/mute_user":
                 try:
                     days = int(p.get("days", "0") or 0)
@@ -1849,10 +2018,9 @@ class PostRoutesMixin:
             cid = int(m.group(1))
             if self.need_login(user):
                 return
-            # 兼容旧链接：不再需要人工审批，仅触发一次系统自动结算（幂等）
-            done = core.auto_settle_ratings()
-            msg = ("已自动完成本场 Rating 结算" if cid in done
-                   else "Rating 由系统在比赛结束后自动结算，无需手动操作")
+            # 兼容旧链接：不再需要人工审批，仅唤醒后台结算线程（幂等、不阻塞请求）
+            _auto_rating_tick()
+            msg = "已提交后台结算，稍后刷新榜单即可；比赛结束后系统也会自动结算"
             return self.send(303, "", headers=[("Location", f"/contest/{cid}?tab=rank&msg=" +
                                                urllib.parse.quote(msg))])
 

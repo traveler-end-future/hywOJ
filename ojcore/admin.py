@@ -36,9 +36,6 @@ def _rn_apply(conn, table, col, mp):
 
 def _rn_children(conn, table, col, mp):
     """外键列：先清掉指向已删除记录的孤儿值，再两段式（整体偏移 → 落到新值）。
-
-    不清孤儿会有隐患：旧 id 9 指向已删除的题目，压紧后新 id 9 属于另一道题，
-    这条孤儿记录就会「指错人」。
     """
     if not _rn_has(conn, table):
         return

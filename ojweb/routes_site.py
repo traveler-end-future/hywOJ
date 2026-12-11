@@ -33,8 +33,7 @@ class GetSiteRoutesMixin:
             posts = self.visible_posts(user, core.list_posts(limit=10), c)
             items = ""
             for p in posts:
-                tag = (f'<a href="/problem/{p["problem_id"]}" class="tag">题目 #{p["problem_id"]}</a>'
-                       if p["board"] == "problem" else '<span class="tag">学术</span>')
+                tag = self.board_tag(p)
                 pin = '<span class="pin-badge">置顶</span>' if ("pinned" in p.keys() and p["pinned"]) else ""
                 items += f"""<div class="post-item">{pin}{tag}
 <a class="post-title" href="/discuss/{p['id']}">{esc(p['title'])}</a>
@@ -62,20 +61,19 @@ class GetSiteRoutesMixin:
             pid_filter = q.get("problem_id", "").strip()
             if not pid_filter.isdigit():      # 非法题号直接忽略筛选，不抛异常
                 pid_filter = ""
-            posts = core.list_posts(board if board in ("academic", "problem") else None,
+            posts = core.list_posts(board if board in core.DISCUSSION_BOARD_LABELS else None,
                                     pid_filter or None, limit=1000000)
             posts = self.visible_posts(user, posts, c)
             posts, pager = self.paginate(posts)
             items = ""
             for p in posts:
-                tag = (f'<a href="/problem/{p["problem_id"]}" class="tag">题目 #{p["problem_id"]}</a>'
-                       if p["board"] == "problem" else '<span class="tag">学术</span>')
+                tag = self.board_tag(p)
                 pin = '<span class="pin-badge">置顶</span>' if ("pinned" in p.keys() and p["pinned"]) else ""
                 items += f"""<div class="post-item">{pin}{tag}
 <a class="post-title" href="/discuss/{p['id']}">{esc(p['title'])}</a>
 <div class="meta">{self.shown(p)} · {esc(p['created_at'])} · 回复 {p['replies']}</div></div>"""
             bsel = "".join(f'<option value="{v}" {"selected" if v==board else ""}>{n}</option>'
-                           for v, n in (("", "全部"), ("academic", "学术版"), ("problem", "题目版")))
+                           for v, n in (("", "全部"),) + core.DISCUSSION_BOARDS)
             new_tab = ('<a class="tab" href="/discuss/new">+ 发表讨论</a>' if user else "")
             body = f"""<div class="tabs"><a class="tab sel" href="/discuss">讨论区</a>{new_tab}</div>
 <div class="card"><form method="get" action="/discuss" class="row" style="align-items:end">
@@ -93,7 +91,8 @@ class GetSiteRoutesMixin:
             rows = c.execute("SELECT id,title,domain,owner_uid FROM problems ORDER BY id").fetchall()
             opts = "".join(f'<option value="{r["id"]}">{r["id"]}. {esc(r["title"])}</option>'
                            for r in rows if core.can_see_row(user, r, "problem"))
-            notice_opt = ""
+            notice_opt = ('<option value="notice">站务版（仅管理员，需手动置顶）</option>'
+                          if core.user_level(user) != "user" else "")
             if core.is_muted(user):
                 body = (f'<h1>发表讨论</h1><div class="mutebox"><b>你当前处于禁言状态（{esc(core.mute_left_text(user))}）</b>'
                         f'<br>禁言期间无法发布讨论与回复。如需解除，请提交「权限变更」工单说明情况。</div>'
@@ -107,7 +106,7 @@ class GetSiteRoutesMixin:
 {notice_opt}<option value="academic">学术版（其他问题）</option><option value="problem">题目版（绑定题号）</option></select>
 <div id="pidRow" style="display:none"><label>题目编号</label><select name="problem_id">{opts}</select></div>
 <label>标题</label><input name="title" required>
-<label>内容（支持 Markdown）</label><textarea name="content" rows="10" placeholder="支持 Markdown；用 @用户名 可以让对方收到通知" required data-md-preview></textarea>
+<label>内容（支持 Markdown）</label><textarea name="content" rows="10" placeholder="支持 Markdown；用 @用户名 可以让对方收到通知" required data-md-mentions data-md-preview></textarea>
 <div style="margin-top:14px"><button class="btn" type="submit">发布</button>
 <a href="/discuss" class="btn grey">取消</a></div></form></div>"""
             conn.close()
@@ -123,23 +122,32 @@ class GetSiteRoutesMixin:
             if post["board"] == "problem" and not self.visible(user, "problem", post["problem_id"]):
                 conn.close()
                 return self.hidden_404(user, "讨论")
-            tag = (f'<a href="/problem/{post["problem_id"]}" class="tag">题目 #{post["problem_id"]}</a>'
-                   if post["board"] == "problem" else '<span class="tag">学术</span>')
+            tag = self.board_tag(post)
             is_pin = bool("pinned" in post.keys() and post["pinned"])
             pin_badge = '<span class="pin-badge">置顶</span>' if is_pin else ""
             replies = core.list_replies(pid)
-            rhtml = "".join(f"""<div class="post-item"><b>{self.shown(r)}</b>
-<span class="meta">{esc(r['created_at'])}</span><div class="post-body">{core.md_render(r['content'])}</div></div>"""
-                            for r in replies)
+            rhtml = ""
+            for r in replies:
+                # 评论删除：作者本人恒可删自己的评论，讨论/提交管理可删他人评论
+                rdel = ""
+                if user and core.can_delete_reply(user, r):
+                    rdel = (f'<form class="inline" method="post" '
+                            f'action="/discuss/{pid}/reply/{r["id"]}/delete" '
+                            f"onsubmit=\"return confirm('删除这条评论？')\">"
+                            f'<button class="btn red sm" type="submit">删除</button></form>')
+                rhtml += (f'<div class="post-item"><b>{self.shown(r)}</b> '
+                          f'<span class="meta">{esc(r["created_at"])}</span> {rdel}'
+                          f'<div class="post-body">{self.md_mentions(r["content"])}</div></div>')
             admin_del = ""
-            if core.has_perm(user, "discuss"):
-                admin_del = (f'<form class="inline" method="post" action="/discuss/{pid}/pin">'
-                             f'<input type="hidden" name="on" value="{0 if is_pin else 1}">'
-                             f'<button class="btn blue sm" type="submit">'
-                             f'{"撤销置顶" if is_pin else "置顶"}</button></form>'
-                             f'<form class="inline" method="post" action="/discuss/{pid}/delete" '
-                             f'onsubmit="return confirm(\'删除该讨论？\')">'
-                             f'<button class="btn red sm" type="submit">删除</button></form>')
+            if core.can_pin_post(user, post):
+                admin_del += (f'<form class="inline" method="post" action="/discuss/{pid}/pin">'
+                              f'<input type="hidden" name="on" value="{0 if is_pin else 1}">'
+                              f'<button class="btn blue sm" type="submit">'
+                              f'{"撤销置顶" if is_pin else "置顶"}</button></form>')
+            if core.can_delete_post(user, post):
+                admin_del += (f'<form class="inline" method="post" action="/discuss/{pid}/delete" '
+                              f'onsubmit="return confirm(\'删除该讨论？\')">'
+                              f'<button class="btn red sm" type="submit">删除</button></form>')
             reply_form = ""
             if user:
                 if core.is_muted(user):
@@ -147,12 +155,12 @@ class GetSiteRoutesMixin:
                                   f'<a href="/tickets/new?kind=perm">提交权限变更工单申请解除 →</a></div>')
                 else:
                     reply_form = (f"""<div class="card"><h3>回复</h3><form method="post" action="/discuss/{pid}/reply">
-<textarea name="content" rows="4" placeholder="支持 Markdown，可用 @用户名 通知对方" required data-md-preview></textarea>
+<textarea name="content" rows="4" placeholder="支持 Markdown，可用 @用户名 通知对方" required data-md-mentions data-md-preview></textarea>
 <div style="margin-top:10px"><button class="btn" type="submit">回复</button></div></form></div>""")
             body = f"""<div class="tabs"><a class="tab" href="/discuss">← 返回讨论区</a></div>
 <div class="card">{pin_badge}{tag}<h1>{esc(post['title'])}</h1>
 <p class="meta">{self.shown(post)} · {esc(post['created_at'])}</p>
-<div class="post-body">{core.md_render(post['content'])}</div><div style="margin-top:12px">{admin_del}</div></div>
+<div class="post-body">{self.md_mentions(post['content'])}</div><div style="margin-top:12px">{admin_del}</div></div>
 {reply_form}
 <div class="card"><h2>回复（{len(replies)}）</h2>{rhtml or '<p class="meta">暂无回复</p>'}</div>"""
             conn.close()
@@ -162,13 +170,15 @@ class GetSiteRoutesMixin:
             if user:
                 conn.close()
                 return self.send(303, "", headers=[("Location", "/")])
-            body = """<div class="card" style="max-width:440px;margin:40px auto"><h1>登录</h1>
+            reg_btn = ('<a href="/register" class="btn grey">注册</a>'
+                       if core.registration_open() else "")
+            body = f"""<div class="card" style="max-width:440px;margin:40px auto"><h1>登录</h1>
 <form method="post" action="/login"><label>用户名或 UID</label>
 <input name="username" required autofocus placeholder="用户名，或 UID（如 3 / UID 3）">
 <p class="meta" style="margin:-4px 0 10px">支持用户名与 UID 两种写法，忘记用户名时可直接用 UID 登录。</p>
 <label>密码</label><input name="password" type="password" required>
 <div style="margin-top:16px"><button class="btn" type="submit">登录</button>
-<a href="/register" class="btn grey">注册</a></div></form></div>"""
+{reg_btn}</div></form></div>"""
             conn.close()
             return self.send(200, page("登录", body, user, ""))
 
@@ -176,6 +186,15 @@ class GetSiteRoutesMixin:
             if user:
                 conn.close()
                 return self.send(303, "", headers=[("Location", "/")])
+            if not core.registration_open():
+                body = """<div class="card" style="max-width:460px;margin:40px auto">
+<h1>注册已关闭</h1>
+<p>本站当前已关闭新用户注册，已有账号仍可正常登录与使用。</p>
+<p class="meta">如需注册，请联系本站管理员。</p>
+<div style="margin-top:16px"><a class="btn" href="/login">登录</a>
+<a class="btn grey" href="/">返回首页</a></div></div>"""
+                conn.close()
+                return self.send(403, page("注册已关闭", body, user, ""))
             # 公网与内网均开放自助注册（用户要求）
             body = """<div class="card" style="max-width:460px;margin:40px auto"><h1>注册</h1>
 <form method="post" action="/register">

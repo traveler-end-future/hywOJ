@@ -1259,7 +1259,7 @@ record("V47", "upload limits: data files 1GB, data-import package unlimited",
 # ===================== V48 评测结果：洛谷式方块 + 悬浮气泡 =====================
 # 旧的「每个测试点一行 <h3>」长列表会把页面拉得很长、还要往下翻；现在方块阵一眼看完，
 # 用时/内存/首个差异/错误信息全塞进 hover 气泡。
-sid_wa, _st_wa, _, _ = submit(u2, P, "print(0)\n")
+sid_wa, _st_wa, _, _ = submit(u2, P, "print(0)  # 故意输出错误答案\n")
 _wrow = dbq("SELECT status, detail FROM submissions WHERE id=?", (sid_wa,))
 _wa_st = _wrow[0]["status"] if _wrow else ""
 try:
@@ -1839,6 +1839,458 @@ record("V68", "article can be public-but-unlisted: reachable by URL, absent from
        _aid68 > 0 and _st68a == 200 and "v68-link-article" not in _b68l,
        {"aid": _aid68, "article_http": _st68a, "listed": "v68-link-article" in _b68l})
 
+
+# ===================== V69 全站注册开关：超管与高级管理可关闭 =====================
+_c69 = Client()
+_c69.post("/register", {"username": "v69senior", "password": "Passw0rd!x"})
+_u69 = dbq("SELECT uid FROM users WHERE username='v69senior'")[0]["uid"]
+_c69n = Client()
+_c69n.post("/register", {"username": "v69normaladmin", "password": "Passw0rd!x"})
+_u69n = dbq("SELECT uid FROM users WHERE username='v69normaladmin'")[0]["uid"]
+admin.post("/admin/set_senior", {"uid": str(_u69), "on": "1"})
+admin.post("/admin/set_perms", {"uid": str(_u69n), "p_problem": "1"})
+_st69_manage, _b69_manage, _ = _c69.get("/manage?tab=sitecfg")
+_st69_close, _, _ = admin.post("/admin/toggle_register", {"on": "0"})
+_st69_reg_get, _b69_reg_get, _ = anon.get("/register")
+_st69_login, _b69_login, _ = anon.get("/login")
+_st69_home, _b69_home, _ = anon.get("/")
+_c69new = Client()
+_st69_reg_post, _b69_reg_post, _ = _c69new.post(
+    "/register", {"username": "v69blocked", "password": "Passw0rd!x"})
+_n69_blocked = dbq("SELECT COUNT(*) AS n FROM users WHERE username='v69blocked'")[0]["n"]
+_st69_norm, _, _ = _c69n.post("/admin/toggle_register", {"on": "1"})
+_st69_senior, _, _ = _c69.post("/admin/toggle_register", {"on": "1"})
+_c69ok = Client()
+_st69_reg_ok, _, _ = _c69ok.post(
+    "/register", {"username": "v69allowed", "password": "Passw0rd!x"})
+_n69_ok = dbq("SELECT COUNT(*) AS n FROM users WHERE username='v69allowed'")[0]["n"]
+_st69_reg_open, _b69_reg_open, _ = anon.get("/register")
+record("V69", "registration can be disabled by super/senior admin and re-enabled; entries hidden",
+       _st69_manage == 200 and "注册开关" in _b69_manage
+       and _st69_close == 303
+       and _st69_reg_get == 403 and 'action="/register"' not in _b69_reg_get
+       and 'href="/register"' not in _b69_login and 'href="/register"' not in _b69_home
+       and _st69_reg_post == 403 and _n69_blocked == 0
+       and _st69_norm == 403
+       and _st69_senior == 303 and _st69_reg_ok == 303 and _n69_ok == 1
+       and _st69_reg_open == 200 and 'action="/register"' in _b69_reg_open,
+       {"senior_manage": _st69_manage, "close": _st69_close,
+        "closed_get": _st69_reg_get, "closed_post": _st69_reg_post,
+        "blocked_created": _n69_blocked, "normal_admin": _st69_norm,
+        "senior_reopen": _st69_senior, "open_post": _st69_reg_ok,
+        "allowed_created": _n69_ok, "open_get": _st69_reg_open})
+
+# ===================== V70 长文章预览：截断处浮出「查看完整文章」 =====================
+_c70_long = "这是用于测试文章预览截断的长段落。" * 30
+_st70, _b70, _h70 = admin.post("/articles/new", {
+    "category": "personal", "title": "v70-long-article", "content": _c70_long,
+    "domain": "public", "problem_id": "0"})
+_aid70 = loc_id(_h70, r"/article/(\d+)")
+_st70s, _b70s, _h70s = admin.post("/articles/new", {
+    "category": "personal", "title": "v70-short-article", "content": "短文章内容",
+    "domain": "public", "problem_id": "0"})
+_aid70s = loc_id(_h70s, r"/article/(\d+)")
+_st70_list, _b70_list, _ = admin.get("/articles?uid=1")
+_st70_full, _b70_full, _ = anon.get("/article/%d" % _aid70)
+_more_btn = re.search(
+    r'<a class="article-more" href="/article/%d"><span class="article-more-arrow"[^>]*>↓</span>'
+    r'<span>查看完整文章</span></a>' % _aid70, _b70_list)
+record("V70", "long article preview fades at cut and floats a 'view full article' button",
+       _st70 == 303 and _aid70 > 0 and _st70s == 303 and _aid70s > 0
+       and _st70_list == 200 and bool(_more_btn)
+       and _b70_list.count('class="article-more"') == 1
+       and "v70-long-article" in _b70_list and "v70-short-article" in _b70_list
+       and _st70_full == 200 and _c70_long in _b70_full,
+       {"create": _st70, "aid": _aid70, "short": _aid70s,
+        "list_http": _st70_list, "more_button": bool(_more_btn),
+        "more_count": _b70_list.count('class="article-more"'),
+        "full_http": _st70_full})
+
+# ===================== V71 子工单：关联、状态与关单留言同步 =====================
+# 后面的数据导入/前移等用例可能让早期会话失效，这里显式重新登录两个普通用户
+u1.post("/login", {"username": "neguser1", "password": "Passw0rd!x"})
+u2.post("/login", {"username": "neguser2", "password": "Passw0rd!x"})
+_st71p, _b71p, _h71p = u1.post("/tickets/new", {
+    "kind": "consult", "title": "v71-parent-ticket", "content": "parent body",
+    "problem_id": "0", "contest_id": "0"})
+_ptid = loc_id(_h71p, r"/ticket/(\d+)")
+_st71c, _b71c, _h71c = u2.post("/tickets/new", {
+    "kind": "consult", "title": "v71-child-ticket", "content": "child body",
+    "problem_id": "0", "contest_id": "0"})
+_ctid = loc_id(_h71c, r"/ticket/(\d+)")
+# 普通用户不能把别人的工单挂到自己工单下
+_st71_cross, _b71_cross, _ = u1.post("/ticket/%d/link_child" % _ptid, {"child_id": str(_ctid)})
+# 管理员关联：子工单记录母工单号，双方作者都收到提醒
+_st71_link, _b71_link, _ = admin.post("/ticket/%d/link_child" % _ptid,
+                                      {"child_id": str(_ctid)})
+_row71c = dbq("SELECT parent_id,status FROM tickets WHERE id=?", (_ctid,))[0]
+_n71_parent = dbq("SELECT COUNT(*) AS n FROM notifications WHERE uid=? AND title LIKE '%关联%'",
+                  (uid2,))[0]["n"]
+_n71_child = dbq("SELECT COUNT(*) AS n FROM notifications WHERE uid=? AND title LIKE '%关联%'",
+                 (uid3,))[0]["n"]
+_st71_pp, _b71_pp, _ = admin.get("/ticket/%d" % _ptid)
+_st71_cp, _b71_cp, _ = admin.get("/ticket/%d" % _ctid)
+# 从母工单关单：整棵树状态同步，关单留言写进每个工单，双方作者都收到通知
+_st71_close, _b71_close, _ = admin.post("/ticket/%d/status" % _ptid,
+                                        {"status": "closed", "note": "v71-close-note"})
+_s71p = dbq("SELECT status FROM tickets WHERE id=?", (_ptid,))[0]["status"]
+_s71c = dbq("SELECT status FROM tickets WHERE id=?", (_ctid,))[0]["status"]
+_r71p = dbq("SELECT COUNT(*) AS n FROM ticket_replies WHERE ticket_id=? AND content=?",
+            (_ptid, "v71-close-note"))[0]["n"]
+_r71c = dbq("SELECT COUNT(*) AS n FROM ticket_replies WHERE ticket_id=? AND content=?",
+            (_ctid, "v71-close-note"))[0]["n"]
+_n71_close = dbq("SELECT COUNT(*) AS n FROM notifications WHERE uid=? "
+                 "AND title LIKE '%状态变更%' AND body LIKE '%v71-close-note%'", (uid3,))[0]["n"]
+_st71_pp2, _b71_pp2, _ = admin.get("/ticket/%d" % _ptid)
+_st71_cp2, _b71_cp2, _ = admin.get("/ticket/%d" % _ctid)
+# 从子工单改状态，母工单也同步
+_st71_reopen, _b71_reopen, _ = admin.post("/ticket/%d/status" % _ctid,
+                                          {"status": "processing", "note": ""})
+_s71p2 = dbq("SELECT status FROM tickets WHERE id=?", (_ptid,))[0]["status"]
+_s71c2 = dbq("SELECT status FROM tickets WHERE id=?", (_ctid,))[0]["status"]
+# 防止成环：不能把母工单反过来挂到子工单下
+_st71_cycle, _b71_cycle, _ = admin.post("/ticket/%d/link_child" % _ctid,
+                                        {"child_id": str(_ptid)})
+_p71parent = dbq("SELECT parent_id FROM tickets WHERE id=?", (_ptid,))[0]["parent_id"]
+# 解除关联
+_st71_unlink, _b71_unlink, _ = admin.post("/ticket/%d/unlink_child" % _ptid,
+                                          {"child_id": str(_ctid)})
+_p71unlinked = dbq("SELECT parent_id FROM tickets WHERE id=?", (_ctid,))[0]["parent_id"]
+record("V71", "child tickets link both ways, sync status/close note, and notify both authors",
+       _ptid > 0 and _ctid > 0
+       and _st71_cross == 403
+       and _st71_link == 303 and int(_row71c["parent_id"]) == _ptid
+       and _n71_parent >= 1 and _n71_child >= 1
+       and _st71_pp == 200 and ('href="/ticket/%d"' % _ctid) in _b71_pp
+       and _st71_cp == 200 and ('href="/ticket/%d"' % _ptid) in _b71_cp
+       and _st71_close == 303 and _s71p == "closed" and _s71c == "closed"
+       and _r71p == 1 and _r71c == 1 and _n71_close >= 1
+       and "v71-close-note" in _b71_pp2 and "v71-close-note" in _b71_cp2
+       and _st71_reopen == 303 and _s71p2 == "processing" and _s71c2 == "processing"
+       and _st71_cycle == 200 and int(_p71parent) == 0
+       and _st71_unlink == 303 and int(_p71unlinked) == 0,
+       {"parent": _ptid, "child": _ctid, "cross": _st71_cross, "link": _st71_link,
+        "child_parent": _row71c["parent_id"], "notify_parent": _n71_parent,
+        "notify_child": _n71_child, "close": _st71_close,
+        "statuses": [_s71p, _s71c], "notes": [_r71p, _r71c],
+        "notify_close": _n71_close, "reopen": _st71_reopen,
+        "statuses2": [_s71p2, _s71c2], "cycle": _st71_cycle,
+        "cycle_parent": _p71parent, "unlink": _st71_unlink,
+        "unlinked_parent": _p71unlinked})
+
+# ===================== V72 工单/讨论区 @用户：彩色用户名 + 主页链接 =====================
+_u72_2 = dbq("SELECT uid FROM users WHERE username='neguser2'")[0]["uid"]
+_st72d, _b72d, _h72d = u1.post("/discuss/new", {
+    "board": "academic", "title": "v72-mention-discussion",
+    "content": "你好 @neguser2 和 @auditadmin\n\n`@neguser2`\n\n```\n@neguser2\n```"})
+_pid72 = loc_id(_h72d, r"/discuss/(\d+)")
+_st72dp, _b72dp, _ = u1.get("/discuss/%d" % _pid72)
+_link72_user = ('<a href="/user/%d" class="uname level-user"' % _u72_2) in _b72dp
+_link72_super = ('<a href="/user/1" class="uname level-super"') in _b72dp
+_inline72 = "<code>@neguser2</code>" in _b72dp
+_count72_user = _b72dp.count('href="/user/%d"' % _u72_2)
+_st72t, _b72t, _h72t = u1.post("/tickets/new", {
+    "kind": "consult", "title": "v72-mention-ticket",
+    "content": "工单正文提到 @neguser2", "problem_id": "0", "contest_id": "0"})
+_tid72 = loc_id(_h72t, r"/ticket/(\d+)")
+u2.post("/ticket/%d/reply" % _tid72, {"content": "回复里提到 @auditadmin"})
+_st72tp, _b72tp, _ = u1.get("/ticket/%d" % _tid72)
+_ticket72_user = ('<a href="/user/%d" class="uname level-user"' % _u72_2) in _b72tp
+_ticket72_super = ('<a href="/user/1" class="uname level-super"') in _b72tp
+# 实时预览也按上下文渲染 @用户（只有讨论/工单输入框带 data-md-mentions）
+_pv72 = json.loads(u1.post("/md_preview", {"text": "预览 @neguser2", "mentions": "1"})[1] or "{}")
+_pv72_plain = json.loads(u1.post("/md_preview", {"text": "预览 @neguser2"})[1] or "{}")
+_pv72_ok = (bool(_pv72.get("ok"))
+            and ('href="/user/%d"' % _u72_2) in (_pv72.get("html") or ""))
+_pv72_plain_ok = ('href="/user/%d"' % _u72_2) not in (_pv72_plain.get("html") or "")
+record("V72", "ticket/discussion @mentions render coloured usernames with profile links",
+       _pid72 > 0 and _st72dp == 200
+       and _link72_user and _link72_super and _inline72 and _count72_user == 1
+       and _tid72 > 0 and _st72tp == 200
+       and _ticket72_user and _ticket72_super
+       and _pv72_ok and _pv72_plain_ok,
+       {"discuss": _pid72, "discuss_http": _st72dp, "user_link": _link72_user,
+        "super_link": _link72_super, "inline_code_kept": _inline72,
+        "user_link_count": _count72_user, "ticket": _tid72,
+        "ticket_http": _st72tp, "ticket_user_link": _ticket72_user,
+        "ticket_super_link": _ticket72_super, "preview_mentions": _pv72_ok,
+        "preview_plain": _pv72_plain_ok})
+
+# ===================== V73 站务版：仅管理员发帖、默认不置顶、删除受管理链限制 =====================
+_c73a, _c73p, _c73h = Client(), Client(), Client()
+for _n73, _c73 in (("v73author", _c73a), ("v73peer", _c73p), ("v73high", _c73h)):
+    _c73.post("/register", {"username": _n73, "password": "Passw0rd!x"})
+_u73a = dbq("SELECT uid FROM users WHERE username='v73author'")[0]["uid"]
+_u73p = dbq("SELECT uid FROM users WHERE username='v73peer'")[0]["uid"]
+_u73h = dbq("SELECT uid FROM users WHERE username='v73high'")[0]["uid"]
+admin.post("/admin/set_perms", {"uid": str(_u73a), "p_problem": "1"})
+admin.post("/admin/set_perms", {"uid": str(_u73p), "p_problem": "1"})
+admin.post("/admin/set_perms", {"uid": str(_u73h), "p_problem": "1", "p_ticket": "1"})
+# 普通用户直接 POST 站务版被拒，且不会落库
+_st73_deny, _b73_deny, _h73_deny = u1.post("/discuss/new", {
+    "board": "notice", "title": "v73-ordinary-denied", "content": "普通用户不该能发"})
+_n73_deny = dbq("SELECT COUNT(*) AS n FROM discussions WHERE title='v73-ordinary-denied'")[0]["n"]
+# 管理员发站务帖：默认不置顶
+_st73_new, _b73_new, _h73_new = _c73a.post("/discuss/new", {
+    "board": "notice", "title": "v73-notice-post", "content": "站务公告正文"})
+_pid73 = loc_id(_h73_new, r"/discuss/(\d+)")
+_row73 = dbq("SELECT board,pinned FROM discussions WHERE id=?", (_pid73,))
+# 发帖者本人可以删除：详情页有删除按钮，另发一帖验证作者自删
+_st73_page, _b73_page, _ = _c73a.get("/discuss/%d" % _pid73)
+_author_del_btn = ('/discuss/%d/delete' % _pid73) in _b73_page
+_author_pin_btn = ('/discuss/%d/pin' % _pid73) in _b73_page
+_st73_self_new, _b73_self_new, _h73_self_new = _c73a.post("/discuss/new", {
+    "board": "notice", "title": "v73-self-delete", "content": "作者可以删掉自己这条"})
+_pid73_self = loc_id(_h73_self_new, r"/discuss/(\d+)")
+_st73_self_del, _b73_self_del, _ = _c73a.post("/discuss/%d/delete" % _pid73_self, {})
+_n73_self_gone = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_pid73_self,))[0]["n"]
+# 同级别管理员和普通用户都不能删除别人的站务帖
+_st73_peer_del, _b73_peer_del, _ = _c73p.post("/discuss/%d/delete" % _pid73, {})
+_st73_ordinary_del, _b73_ordinary_del, _ = u1.post("/discuss/%d/delete" % _pid73, {})
+_n73_still = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_pid73,))[0]["n"]
+# 任意管理员（这里没有讨论管理权限）都可以手动置顶
+_st73_pin, _b73_pin, _ = _c73p.post("/discuss/%d/pin" % _pid73, {"on": "1"})
+_pinned73 = dbq("SELECT pinned FROM discussions WHERE id=?", (_pid73,))[0]["pinned"]
+_st73_list, _b73_list, _ = _c73p.get("/discuss?board=notice")
+_list73_ok = ("v73-notice-post" in _b73_list and "站务版" in _b73_list
+              and 'value="notice"' in _b73_list)
+# 级别更高的管理员可以删除
+_st73_high, _b73_high, _ = _c73h.post("/discuss/%d/delete" % _pid73, {})
+_n73_gone = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_pid73,))[0]["n"]
+record("V73", "notice board: admins only, unpinned by default, manual pin, author/higher-level delete",
+       _st73_deny == 403 and _n73_deny == 0
+       and _st73_new == 303 and _pid73 > 0
+       and _row73 and _row73[0]["board"] == "notice" and int(_row73[0]["pinned"] or 0) == 0
+       and _st73_page == 200 and _author_pin_btn and _author_del_btn
+       and _st73_self_new == 303 and _pid73_self > 0
+       and _st73_self_del == 303 and _n73_self_gone == 0
+       and _st73_peer_del == 403 and _st73_ordinary_del == 403 and _n73_still == 1
+       and _st73_pin == 303 and int(_pinned73 or 0) == 1
+       and _st73_list == 200 and _list73_ok
+       and _st73_high == 303 and _n73_gone == 0,
+       {"ordinary": _st73_deny, "denied_rows": _n73_deny, "create": _st73_new,
+        "post": _pid73, "board": _row73[0]["board"] if _row73 else None,
+        "pinned_default": _row73[0]["pinned"] if _row73 else None,
+        "author_pin_btn": _author_pin_btn, "author_del_btn": _author_del_btn,
+        "self_post": _pid73_self, "self_delete": _st73_self_del,
+        "self_gone": _n73_self_gone, "peer_delete": _st73_peer_del,
+        "ordinary_delete": _st73_ordinary_del,
+        "still": _n73_still, "pin": _st73_pin, "pinned_after": _pinned73,
+        "list_ok": _list73_ok, "high_delete": _st73_high, "gone": _n73_gone})
+
+
+# ===================== V74 管理面板操作讨论后留在管理面板 =====================
+_c74 = Client()
+_c74.post("/register", {"username": "v74author", "password": "Passw0rd!x"})
+_st74n, _b74n, _h74n = _c74.post("/discuss/new", {
+    "board": "academic", "title": "v74-back-post", "content": "管理面板操作回跳测试正文"})
+_did74 = loc_id(_h74n, r"/discuss/(\d+)")
+_st74p, _b74p, _h74p = admin.post("/discuss/%d/pin" % _did74,
+                                  {"on": "1", "back": "/manage?tab=discuss"})
+_loc74p = (_h74p or {}).get("Location", "")
+_st74b, _b74b, _h74b = admin.post("/discuss/%d/board" % _did74,
+                                  {"board": "academic", "back": "/manage?tab=discuss"})
+_loc74b = (_h74b or {}).get("Location", "")
+# 不带 back 时仍然回帖子页（讨论区里的按钮行为不变）
+_st74plain, _b74plain, _h74plain = admin.post("/discuss/%d/pin" % _did74, {"on": "0"})
+_loc74plain = (_h74plain or {}).get("Location", "")
+_st74d, _b74d, _h74d = admin.post("/discuss/%d/delete" % _did74,
+                                  {"back": "/manage?tab=discuss"})
+_loc74d = (_h74d or {}).get("Location", "")
+# 外站地址必须被忽略，不能变成任意跳转
+_st74evil, _b74evil, _h74evil = _c74.post("/discuss/new", {
+    "board": "academic", "title": "v74-evil-post", "content": "外跳白名单测试"})
+_did74e = loc_id(_h74evil, r"/discuss/(\d+)")
+_st74x, _b74x, _h74x = admin.post("/discuss/%d/delete" % _did74e,
+                                  {"back": "https://evil.example.com/x"})
+_loc74x = (_h74x or {}).get("Location", "")
+record("V74", "discussion actions from the admin panel stay on /manage instead of jumping away",
+       _did74 > 0
+       and _st74p == 303 and _loc74p.startswith("/manage?tab=discuss")
+       and _st74b == 303 and _loc74b.startswith("/manage?tab=discuss")
+       and _st74plain == 303 and _loc74plain == "/discuss/%d" % _did74
+       and _st74d == 303 and _loc74d.startswith("/manage?tab=discuss")
+       and _st74x == 303 and _loc74x == "/discuss",
+       {"post": _did74, "pin": [_st74p, _loc74p], "board": [_st74b, _loc74b],
+        "no_back": [_st74plain, _loc74plain], "delete": [_st74d, _loc74d],
+        "evil_back": [_st74x, _loc74x]})
+
+# ===================== V75 讨论帖可以改版块（学术 / 题目 / 站务） =====================
+_c75 = Client()
+_c75.post("/register", {"username": "v75author", "password": "Passw0rd!x"})
+_pid75, _ = create_problem(admin, "v75-board-problem")
+_st75n, _b75n, _h75n = _c75.post("/discuss/new", {
+    "board": "academic", "title": "v75-board-post", "content": "改版块测试正文"})
+_did75 = loc_id(_h75n, r"/discuss/(\d+)")
+# 普通用户（即便是作者）不能改版块
+_st75u, _b75u, _ = _c75.post("/discuss/%d/board" % _did75, {"board": "notice"})
+# 管理员改到站务版
+_st75n2, _b75n2, _ = admin.post("/discuss/%d/board" % _did75, {"board": "notice"})
+_row75n = dbq("SELECT board,problem_id FROM discussions WHERE id=?", (_did75,))
+# 再改到题目版（必须带题号）
+_st75p, _b75p, _ = admin.post("/discuss/%d/board" % _did75,
+                              {"board": "problem", "problem_id": str(_pid75)})
+_row75p = dbq("SELECT board,problem_id FROM discussions WHERE id=?", (_did75,))
+# 题目版不给题号 → 失败，不改库
+_st75bad, _b75bad, _ = admin.post("/discuss/%d/board" % _did75,
+                                  {"board": "problem", "problem_id": "0"})
+_row75bad = dbq("SELECT board,problem_id FROM discussions WHERE id=?", (_did75,))
+# 改回学术版时题目号必须清零
+_st75a, _b75a, _ = admin.post("/discuss/%d/board" % _did75, {"board": "academic"})
+_row75a = dbq("SELECT board,problem_id FROM discussions WHERE id=?", (_did75,))
+# 管理面板的讨论表格里确实有版块下拉
+_st75m, _b75m, _ = admin.get("/manage?tab=discuss")
+_select75 = ('action="/discuss/%d/board"' % _did75) in _b75m
+record("V75", "admin can move a discussion between academic/problem/notice boards",
+       _did75 > 0 and _st75u == 403
+       and _st75n2 == 303 and _row75n[0]["board"] == "notice"
+       and _st75p == 303 and _row75p[0]["board"] == "problem"
+       and int(_row75p[0]["problem_id"]) == _pid75
+       and _st75bad == 200 and _row75bad[0]["board"] == "problem"
+       and _st75a == 303 and _row75a[0]["board"] == "academic"
+       and int(_row75a[0]["problem_id"]) == 0
+       and _st75m == 200 and _select75,
+       {"post": _did75, "ordinary": _st75u, "notice": list(_row75n[0]),
+        "problem": [list(_row75p[0]), _pid75], "missing_pid": _st75bad,
+        "after_bad": list(_row75bad[0]), "academic": list(_row75a[0]),
+        "panel_has_select": _select75})
+
+# ===================== V76 删讨论：作者本人 + 讨论管理 + 提交（重测）管理 =====================
+_c76a, _c76p, _c76s = Client(), Client(), Client()
+for _n76, _c76 in (("v76author", _c76a), ("v76peer", _c76p), ("v76sub", _c76s)):
+    _c76.post("/register", {"username": _n76, "password": "Passw0rd!x"})
+_u76 = {r["username"]: r["uid"] for r in
+        dbq("SELECT uid,username FROM users WHERE username LIKE 'v76%'")}
+admin.post("/admin/set_perms", {"uid": str(_u76.get("v76sub", 0)), "p_rejudge": "1"})
+# 作者删自己的帖子
+_st76n, _b76n, _h76n = _c76a.post("/discuss/new", {
+    "board": "academic", "title": "v76-self-delete", "content": "作者自删测试"})
+_d76self = loc_id(_h76n, r"/discuss/(\d+)")
+_st76self, _b76self, _ = _c76a.post("/discuss/%d/delete" % _d76self, {})
+_n76self = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76self,))[0]["n"]
+# 别人的帖子：同级普通用户不能删，提交（重测）管理可以删
+_st76n2, _b76n2, _h76n2 = _c76a.post("/discuss/new", {
+    "board": "academic", "title": "v76-other-delete", "content": "他人删除测试"})
+_d76other = loc_id(_h76n2, r"/discuss/(\d+)")
+_st76peer, _b76peer, _ = _c76p.post("/discuss/%d/delete" % _d76other, {})
+_n76still = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76other,))[0]["n"]
+_st76sub, _b76sub, _ = _c76s.post("/discuss/%d/delete" % _d76other, {})
+_n76gone = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76other,))[0]["n"]
+# 管理面板里作者也能看到删除按钮
+_st76m, _b76m, _ = admin.get("/manage?tab=discuss")
+record("V76", "discussion delete: author, discuss admin and submit(rejudge) admin can delete",
+       _d76self > 0 and _st76self == 303 and _n76self == 0
+       and _st76peer == 403 and _n76still == 1
+       and _st76sub == 303 and _n76gone == 0
+       and _st76m == 200,
+       {"self": [_st76self, _n76self], "peer": [_st76peer, _n76still],
+        "submit_admin": [_st76sub, _n76gone],
+        "submit_perm": dbq("SELECT perm_rejudge,perm_submit FROM users WHERE uid=?",
+                           (_u76.get("v76sub", 0),))[0][:]})
+
+# ===================== V77 删评论：作者删自己的，管理删他人的 =====================
+_c77a, _c77p = Client(), Client()
+for _n77, _c77 in (("v77author", _c77a), ("v77peer", _c77p)):
+    _c77.post("/register", {"username": _n77, "password": "Passw0rd!x"})
+_st77n, _b77n, _h77n = _c77a.post("/discuss/new", {
+    "board": "academic", "title": "v77-reply-delete", "content": "评论删除测试正文"})
+_did77 = loc_id(_h77n, r"/discuss/(\d+)")
+_c77p.post("/discuss/%d/reply" % _did77, {"content": "这是 peer 的评论"})
+_r77peer = dbq("SELECT id FROM discussion_replies WHERE post_id=? ORDER BY id DESC LIMIT 1",
+               (_did77,))[0]["id"]
+# 普通用户不能删别人的评论
+_st77cross, _b77cross, _ = _c77a.post("/discuss/%d/reply/%d/delete" % (_did77, _r77peer), {})
+_n77peer = dbq("SELECT COUNT(*) AS n FROM discussion_replies WHERE id=?", (_r77peer,))[0]["n"]
+# 自己删自己的评论
+_st77own, _b77own, _ = _c77p.post("/discuss/%d/reply/%d/delete" % (_did77, _r77peer), {})
+_n77own = dbq("SELECT COUNT(*) AS n FROM discussion_replies WHERE id=?", (_r77peer,))[0]["n"]
+# 管理员删别人的评论
+_c77a.post("/discuss/%d/reply" % _did77, {"content": "作者自己的评论，稍后由管理员删除"})
+_r77auth = dbq("SELECT id FROM discussion_replies WHERE post_id=? ORDER BY id DESC LIMIT 1",
+               (_did77,))[0]["id"]
+_st77adm, _b77adm, _ = admin.post("/discuss/%d/reply/%d/delete" % (_did77, _r77auth), {})
+_n77adm = dbq("SELECT COUNT(*) AS n FROM discussion_replies WHERE id=?", (_r77auth,))[0]["n"]
+# 详情页给作者显示删除按钮
+_c77a.post("/discuss/%d/reply" % _did77, {"content": "作者再评一条，检查按钮"})
+_r77btn = dbq("SELECT id FROM discussion_replies WHERE post_id=? ORDER BY id DESC LIMIT 1",
+              (_did77,))[0]["id"]
+_st77page, _b77page, _ = _c77a.get("/discuss/%d" % _did77)
+_btn77 = ('/discuss/%d/reply/%d/delete' % (_did77, _r77btn)) in _b77page
+record("V77", "reply delete: author deletes own reply, admin deletes any, others are refused",
+       _did77 > 0
+       and _st77cross == 403 and _n77peer == 1
+       and _st77own == 303 and _n77own == 0
+       and _st77adm == 303 and _n77adm == 0
+       and _st77page == 200 and _btn77,
+       {"post": _did77, "cross": [_st77cross, _n77peer], "own": [_st77own, _n77own],
+        "admin": [_st77adm, _n77adm], "button": _btn77})
+
+# ===================== V78 Markdown 渲染不再卡死（折叠框/嵌套列表） =====================
+_r78_cases = [
+    "::::info[A]{open}\n内容\n::::\n残留的 ::::\n",
+    "::::info[A]{open}\n::::info[B]{open}\nx\n::::\n::::\n正文\n",
+    "- a\n  - b\n- c\n",
+    "::::info[%s]{open}\nline\n" % ("未闭合" * 3),
+    "::cute-table{tuack}\n|a|b|\n|---|---|\n|1|2|\n::\n",
+]
+_r78_code = ("import json,sys,time\n"
+             "from ojcore.content import md_render\n"
+             "cases=json.loads(sys.stdin.read())\n"
+             "t=time.time()\n"
+             "outs=[md_render(c) for c in cases]\n"
+             "assert all(outs)\n"
+             "print(json.dumps({'ms':int((time.time()-t)*1000),'outs':outs}))\n")
+_r78_ok, _r78_ms, _r78_err = False, -1, ""
+try:
+    _p78 = subprocess.run([sys.executable, "-c", _r78_code], input=json.dumps(_r78_cases),
+                          capture_output=True, text=True, timeout=30, cwd=ENV,
+                          env=dict(os.environ, PYTHONPATH=ENV))
+    if _p78.returncode == 0:
+        _j78 = json.loads((_p78.stdout or "{}").strip() or "{}")
+        _r78_ms = int(_j78.get("ms", -1))
+        _outs78 = _j78.get("outs") or []
+        _r78_ok = (len(_outs78) == len(_r78_cases)
+                   and _r78_ms >= 0 and _r78_ms < 5000
+                   and "<details" in _outs78[0]
+                   and "<details" in _outs78[1]
+                   and _outs78[2].count("<ul>") == 2      # 嵌套列表产生两层 ul
+                   and "cute-table" in _outs78[4])
+    else:
+        _r78_err = (_p78.stderr or "")[-400:]
+except subprocess.TimeoutExpired:
+    _r78_err = "timeout（渲染卡死）"
+record("V78", "markdown renderer survives stray :::: and nested folding boxes without hanging",
+       _r78_ok, {"ms": _r78_ms, "err": _r78_err})
+
+# ===================== V79 提交代码长度上下限 =====================
+_st79s, _b79s, _ = u1.post("/submit", {
+    "problem_id": str(P), "language": "python3", "code": "x=1"})
+_st79l, _b79l, _ = u1.post("/submit", {
+    "problem_id": str(P), "language": "python3", "code": "# pad\n" * 12000})
+_st79ok, _b79ok, _ = u1.post("/submit", {
+    "problem_id": str(P), "language": "python3",
+    "code": "a,b=map(int,input().split())\nprint(a+b)\n"})
+record("V79", "submit rejects too-short and oversized source but accepts normal code",
+       _st79s == 400 and "太短" in (_b79s or "")
+       and _st79l == 400 and "超过上限" in (_b79l or "")
+       and _st79ok in (303, 429),
+       {"short": _st79s, "long": _st79l, "normal": _st79ok,
+        "short_msg": (_b79s or "")[:60]})
+
+# ===================== V80 普通用户「整题总时限 ≤ 60s」，不是单点 =====================
+_c80 = Client()
+_c80.post("/register", {"username": "v80user", "password": "Passw0rd!x"})
+_pid80, _ = create_problem(_c80, "v80-total-time")
+_c80.post("/problem/%d/data/add" % _pid80, {"input": "3 4\n", "output": "7\n"})   # 变成 2 个点
+_st80bad, _b80bad, _ = edit_problem(_c80, _pid80, time_limit="35000")  # 2×35s = 70s
+_st80ok, _b80ok, _ = edit_problem(_c80, _pid80, time_limit="30000")   # 2×30s = 60s（正好上限）
+_st80adm, _b80adm, _ = edit_problem(admin, _pid80, time_limit="35000")  # 管理员不受限
+record("V80", "ordinary users are limited by TOTAL time limit (sum of all cases), not per case",
+       _pid80 > 0 and _st80bad == 400 and "总时限" in (_b80bad or "")
+       and _st80ok == 303
+       and _st80adm == 303,
+       {"problem": _pid80, "over": _st80bad, "at_limit": _st80ok,
+        "admin_over": _st80adm, "msg": (_b80bad or "")[:100]})
 
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)

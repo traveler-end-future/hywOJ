@@ -194,19 +194,32 @@ def rejudge_box_html(limit=8):
     return "".join(rows)
 
 
-def _auto_rating_tick():
-    """请求进来时顺手触发一次 Rating 自动结算（轻量探测，无待结算比赛会立即返回）。"""
-    try:
-        core.auto_settle_ratings()
-    except Exception as e:
-        print("[rating] 自动结算触发失败：%s" % e, flush=True)
+_RATING_WAKE = threading.Event()
 
 
-def _rating_daemon(interval=60):
-    """后台定时结算：即使无人访问页面，比赛结束后也会自动完成 Rating 结算。"""
-    while True:
+def _auto_rating_tick(force=False):
+    """请求线程只负责「敲一下」后台结算线程，绝不在请求里做 Rating 计算。
+
+    force=True 只用于进程启动时（此时还没有开始接收请求），同步补结算一次，
+    保证停机期间结束的比赛不会一直显示「待结算」。运行期间无论多少请求进来，
+    都只是 set 一个 Event；Event 会合并，不会产生额外的线程或数据库连接。
+    """
+    if force:
         try:
             core.auto_settle_ratings()
         except Exception as e:
+            print("[rating] 自动结算触发失败：%s" % e, flush=True)
+        return
+    _RATING_WAKE.set()
+
+
+def _rating_daemon(interval=60):
+    """后台结算线程：定时巡查 + 被请求唤醒，Rating 计算永远不在 Web 请求线程里跑。"""
+    while True:
+        try:
+            _RATING_WAKE.wait(timeout=interval)
+            _RATING_WAKE.clear()
+            core.auto_settle_ratings()
+        except Exception as e:
             print("[rating] 后台自动结算失败：%s" % e, flush=True)
-        time.sleep(interval)
+            time.sleep(1.0)          # 避免异常时空转

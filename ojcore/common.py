@@ -56,6 +56,10 @@ MAX_TITLE_LEN = 200
 MAX_BODY_LEN = 100_000
 MAX_ARTICLE_LEN = 500_000
 
+# 提交代码长度上下限：太短基本是误提交/空模板，太长会拖慢编译、占评测队列与数据库
+SUBMIT_MIN_CHARS = 10
+SUBMIT_MAX_CHARS = 64 * 1024
+
 LANGS = {
     "cpp14": {"name": "C++14", "ext": "cpp"},
     "python3": {"name": "Python 3.13", "ext": "py"},
@@ -265,7 +269,7 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         uid INTEGER NOT NULL,
         username TEXT NOT NULL,
-        board TEXT NOT NULL DEFAULT 'academic',   -- academic 学术版 / problem 题目版
+        board TEXT NOT NULL DEFAULT 'academic',   -- academic 学术版 / problem 题目版 / notice 站务版
         problem_id INTEGER DEFAULT 0,              -- 题目版必填，学术版为 0
         title TEXT NOT NULL,
         content TEXT NOT NULL,
@@ -489,7 +493,8 @@ def init_db():
                      ("perm_items", "TEXT DEFAULT ''"),       # 一次申请多项：JSON [{target,action}]
                      ("improve_item", "TEXT DEFAULT ''"),     # 题目完善工单：完善事项类别
                      ("article_id", "INTEGER DEFAULT 0"),     # 专栏/题解审核工单：文章号
-                     ("mute_days", "INTEGER DEFAULT 0")):     # 自请禁言工单：禁言天数（0=永久）
+                     ("mute_days", "INTEGER DEFAULT 0"),      # 自请禁言工单：禁言天数（0=永久）
+                     ("parent_id", "INTEGER DEFAULT 0")):     # 子工单：所属母工单号（0=无）
         if col not in tkcols:
             c.execute(f"ALTER TABLE tickets ADD COLUMN {col} {ddl}")
     # 讨论置顶（仅讨论管理员可设置）
@@ -497,8 +502,7 @@ def init_db():
     for col, ddl in (("pinned", "INTEGER DEFAULT 0"), ("pinned_at", "TEXT DEFAULT ''")):
         if col not in dcols:
             c.execute(f"ALTER TABLE discussions ADD COLUMN {col} {ddl}")
-    # 公告版块下线：历史「站务板」帖子并入学术版，避免出现只能看不能发的孤立版块
-    c.execute("UPDATE discussions SET board='academic' WHERE board='notice'")
+    # 站务版恢复：不再把 notice 帖子并入学术版，否则新发的站务帖会被启动迁移改回学术版
     # 题目「题解通道」开关：是否允许该题提交题解（历史题目默认开）
     pcols = [r[1] for r in c.execute("PRAGMA table_info(problems)").fetchall()]
     if "allow_solution" not in pcols:
@@ -724,6 +728,9 @@ def set_setting(key, value):
 FRIEND_LINKS = (
     {"name": "如形の小站", "url": "https://www.rusin7.com"},
     {"name": "如形の笔记", "url": "https://note.rusin7.com"},
+    {"name": "补水小栈", "url": "https://bslzzz.cn"},
+    {"name": "补水小栈的博客", "url": "https://blog.bslzzz.cn"},
+
 )
 
 def judge_globally_paused():
@@ -732,6 +739,18 @@ def judge_globally_paused():
 
 def set_judge_global_paused(on):
     set_setting("judge_paused", "1" if on else "0")
+    return bool(on)
+
+
+# ---------- 注册开关（全站）----------
+def registration_open():
+    """全站是否开放新用户注册；默认开放，只有显式设为 0 才关闭。"""
+    return str(get_setting("registration_open", "1")) != "0"
+
+
+def set_registration_open(on):
+    """开放 / 关闭全站注册。权限校验在 Web 层（超管或高级管理），这里只落库。"""
+    set_setting("registration_open", "1" if on else "0")
     return bool(on)
 
 

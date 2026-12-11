@@ -58,6 +58,9 @@ def validate_admin_username(name):
 
 
 def register_user(username, password, nickname=""):
+    # 全站注册开关：Web 层同样会拦一次，这里兜底，避免其它调用方绕过。
+    if not registration_open():
+        return None, "本站已关闭注册"
     username, err = validate_username(username)
     if err:
         return None, err

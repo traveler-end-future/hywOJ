@@ -741,7 +741,7 @@ document.getElementById('submitBtn').onclick=function(btn){
                              f'{esc(core.AUDIT_LABELS.get(stat, stat))}·尚未推荐展示</span> ')
                 items += f"""<div class="card"><h2><a href="/article/{a['id']}">{esc(a['title'])}</a></h2>
 <p class="meta">{badge}<a href="/user/{a['uid']}">{self.shown(a)}</a> · {a['views']} 次浏览 · {esc(a['created_at'])}</p>
-<div class="desc">{core.md_render(a['content'][:400])}</div></div>"""
+{self.article_excerpt(a)}</div>"""
             body = f"""<div class="tabs"><a class="tab" href="/problem/{pid}">题目</a>
 <a class="tab sel" href="/problem/{pid}/solutions">查看题解</a>
 <a class="tab" href="/problem/{pid}/submissions">本题记录</a>

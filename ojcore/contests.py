@@ -1091,7 +1091,13 @@ def auto_settle_ratings(conn=None, now=None, limit=50):
         todo = [ct for ct in todo if contest_phase(ct, now) == "ended"]
         if not todo:
             return settled
-        with _RATING_LOCK:
+        # 关键：这里绝不能 blocking=True。结算一场比赛可能要遍历全部提交、写大量
+        # Rating 记录并逐人发通知；如果请求线程排队等这把锁，几十个请求会同时挂起，
+        # 从外面看就是「站点失去响应」。已有线程在结算时，本次直接返回，
+        # 由后台 daemon（每 60 秒）或下一个请求的 tick 继续。
+        if not _RATING_LOCK.acquire(blocking=False):
+            return settled
+        try:
             for ct in todo:
                 # 进入锁后重新读取，防止后台线程与请求线程并发重复结算
                 fresh = conn.execute("SELECT * FROM contests WHERE id=?", (ct["id"],)).fetchone()
@@ -1106,6 +1112,8 @@ def auto_settle_ratings(conn=None, now=None, limit=50):
                 if ok:
                     settled.append(fresh["id"])
                     print("[rating] 比赛 %s 已自动结算：%s" % (fresh["id"], msg), flush=True)
+        finally:
+            _RATING_LOCK.release()
     finally:
         if own:
             conn.close()

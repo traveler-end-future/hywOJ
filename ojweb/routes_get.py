@@ -115,6 +115,8 @@ class GetRoutesMixin:
 
     # ===================== GET 路由 =====================
     def route_get(self, path):
+        if path in ("/healthz", "/health"):
+            return self._health()
         if path == "/admin/import_status":
             # 导入进度：只读内存状态，不碰数据库（导入正把 data/ 换掉的瞬间也能用）
             return self._json(import_job_snapshot(self._qget("job")))
