@@ -544,8 +544,9 @@ def init_db():
     c.execute("UPDATE tickets SET status='open' WHERE status IS NULL OR status=''")
     # 「用户管理」权限并入「工单管理」：旧 perm_user 用户自动获得 perm_ticket
     c.execute("UPDATE users SET perm_ticket=1 WHERE perm_user=1 AND perm_ticket=0")
-    # 「提交管理」独立成「重测管理」：旧的 perm_submit 授权平移到 perm_rejudge
-    c.execute("UPDATE users SET perm_rejudge=1 WHERE perm_submit=1 AND perm_rejudge=0")
+    # 注意：perm_submit 现在是独立的「提交管理」（删除提交记录）。
+    # 上一版本曾把它平移进 perm_rejudge，那份数据已经落库完成，这里**不能**再同步——
+    # 否则每次启动都会把所有「提交管理」用户自动变成「重测管理」。
     # 旧难度值迁移到洛谷八档（一次性，之后管理员可自由调整）
     diff_marker = DATA / ".diff_migrated"
     if not diff_marker.exists():
@@ -946,6 +947,7 @@ PERMISSIONS = (
     ("ticket", "工单&用户管理", "处理全部工单、设定工单状态；同时拥有用户管理权：封禁/解封、禁言/解除禁言"),
     ("solution", "题解审核", "审核专栏中的题解：通过后对其他用户可见，驳回并填写理由"),
     ("rejudge", "重测管理", "重测单条/批量/全站提交，并可以暂停或强制停止评测"),
+    ("submit", "提交管理", "删除提交记录：单条删除，或在管理面板里批量删除"),
     ("backup", "备份权限", "生成并下载全站数据快照；高级管理在拥有本权限时可导入备份（普通管理员只能下载）"),
     ("grant", "分配权限", "给其他用户分配管理权限；但不能授予或撤销「备份权限」「分配权限」这两项本身"),
 )
@@ -960,9 +962,10 @@ def has_perm(user, perm):
 
     兼容旧数据：
     - 历史上独立的「用户管理」权限（perm_user）已并入工单管理，
-      perm_ticket 与残留的 perm_user 任一为真都视为拥有用户管理权；
-    - 「重测管理」原先挂在「提交管理」（perm_submit）上，现在独立成 perm_rejudge，
-      旧 perm_submit 用户继续有效。
+      perm_ticket 与残留的 perm_user 任一为真都视为拥有用户管理权。
+
+    注意：perm_submit 现在是独立的「提交管理」（删除提交记录），
+    不再兼作「重测管理」。重测只看 perm_rejudge。
     """
     if not user:
         return False
@@ -971,13 +974,12 @@ def has_perm(user, perm):
     if perm == "user":
         return bool(user.get("perm_ticket") or user.get("perm_user"))
     if perm == "rejudge":
-        # 历史上「重测」挂在「提交管理」（perm_submit）上；现在仍兼容该列。
-        # 高级管理的额外能力：只要手里有与提交相关的管理权（题目 / 比赛 / 重测 / 提交），
-        # 就能重测与暂停评测——「把重测权限再塞回提交管理」。
+        # 高级管理的额外能力：手里有与提交相关的管理权（题目 / 比赛 / 重测）
+        # 就能重测与暂停评测。
         if user.get("is_senior") and (user.get("perm_problem") or user.get("perm_contest")
-                                      or user.get("perm_rejudge") or user.get("perm_submit")):
+                                      or user.get("perm_rejudge")):
             return True
-        return bool(user.get("perm_rejudge") or user.get("perm_submit"))
+        return bool(user.get("perm_rejudge"))
     return bool(user.get("perm_" + perm))
 
 
@@ -1043,7 +1045,7 @@ def get_perms(uid):
         return {}
     d = {p: bool(u["perm_" + p]) for p, _, _ in PERMISSIONS}
     d["user"] = bool(u["perm_ticket"] or u["perm_user"])
-    d["rejudge"] = bool(u["perm_rejudge"] or u["perm_submit"])
+    d["rejudge"] = bool(u["perm_rejudge"])
     d["is_senior"] = bool(u["is_senior"]) if "is_senior" in u.keys() else False
     return d
 
@@ -1079,9 +1081,8 @@ def set_perms(uid, perm_dict, actor_uid=1):
     # 旧列同步：勾选工单管理即代表拥有用户管理权
     if "ticket" in perm_dict:
         conn.execute("UPDATE users SET perm_user=? WHERE uid=?", (1 if perm_dict["ticket"] else 0, uid))
-    # 旧列同步：「提交管理」已改名「重测管理」，perm_submit 保留只为兼容
-    if "rejudge" in perm_dict:
-        conn.execute("UPDATE users SET perm_submit=? WHERE uid=?", (1 if perm_dict["rejudge"] else 0, uid))
+    # 注意：perm_submit 现在是独立的「提交管理」，由上面的循环直接写入，
+    # 不再跟「重测管理」同值——这里绝不能再拿 rejudge 覆盖它。
     # 高级管理级别：只有超级管理员能指定/取消
     if "is_senior" in perm_dict and is_super:
         conn.execute("UPDATE users SET is_senior=? WHERE uid=?",
@@ -1097,7 +1098,7 @@ def set_perms(uid, perm_dict, actor_uid=1):
 #   3) 两者管理项数量相同，但「高」是高级管理、「低」不是 → 可管；
 #   4) 其它情况（含同级普通管理之间、下级高级管理对上级普通管理）一律不可管。
 def perm_count(user):
-    """该用户实际拥有的管理权限项数量（八项，超管算满）。"""
+    """该用户实际拥有的管理权限项数量（九项，超管算满）。"""
     if not user:
         return 0
     return sum(1 for p, _, _ in PERMISSIONS if has_perm(user, p))

@@ -1400,6 +1400,7 @@ class PostRoutesMixin:
                        "/admin/punish_user", "/admin/unpunish_user", "/admin/sandbox_test",
                        "/admin/sandbox_bench", "/admin/judge_pause", "/admin/judge_stop",
                        "/admin/bulk_user", "/admin/bulk_delete", "/admin/delete_ticket",
+                       "/admin/delete_submission",
                        "/admin/rename_user", "/admin/reset_password",
                        "/admin/ip_ban", "/admin/ip_unban",
                        "/admin/shift_ids", "/admin/uid_ban", "/admin/uid_unban",
@@ -1425,6 +1426,7 @@ class PostRoutesMixin:
                      "/admin/bulk_user": None, "/admin/bulk_delete": None,
                      "/admin/rename_user": "user", "/admin/reset_password": "user",
                      "/admin/delete_ticket": "ticket",
+                     "/admin/delete_submission": "submit",
                      "/admin/shift_ids": "SUPER", "/admin/set_senior": "SUPER",
                      "/admin/toggle_register": "REG",
                      "/admin/uid_ban": "user", "/admin/uid_unban": "user",
@@ -1676,6 +1678,14 @@ class PostRoutesMixin:
                     sep = "&" if "?" in back else "?"
                     loc = back + sep + "msg=" + urllib.parse.quote(msg)
                 return self.send(303, "", headers=[("Location", loc)])
+
+            if path == "/admin/delete_submission":
+                sid = int(p.get("sid", 0) or 0)
+                _ok, msg = core.delete_submission(sid)
+                back = self._safe_back(p.get("back"), "/manage?tab=submit")
+                sep = "&" if "?" in back else "?"
+                return self.send(303, "", headers=[("Location",
+                                   back + sep + "msg=" + urllib.parse.quote(msg or "已删除提交"))])
 
             if path == "/admin/delete_ticket":
                 ok, msg = core.delete_ticket(int(p.get("tid", 0)), actor_name=user["username"])

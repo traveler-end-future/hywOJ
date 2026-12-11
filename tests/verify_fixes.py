@@ -208,6 +208,16 @@ def dbx(sql, args=()):
     conn.close()
 
 
+def db_insert(sql, args=()):
+    """插入一行并返回 lastrowid（造测试数据用，不落真实代码目录）。"""
+    conn = sqlite3.connect(DB, timeout=30)
+    cur = conn.execute(sql, args)
+    rid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return rid
+
+
 def loc_id(h, pat):
     m = re.search(pat, h.get("Location", ""))
     return int(m.group(1)) if m else 0
@@ -998,9 +1008,11 @@ rj_button = ('action="/admin/rejudge_all"' in rj_ok_page
              and "重测（单题 / 单场 / 全站）" in rj_ok_page)
 _m_pm, perm_page, _ = admin.get("/manage?tab=perms")
 perm_ui = ("重测管理" in perm_page) and ('name="p_rejudge"' in perm_page)
-# 旧 perm_submit 授权仍然有效（历史兼容），撤销后两列一起归零
-legacy_ok = (core_root.has_perm({"uid": 9, "perm_rejudge": 0, "perm_submit": 1}, "rejudge")
+# perm_submit 现在是独立的「提交管理」：既不代表重测，也不会被 rejudge 覆盖
+legacy_ok = (not core_root.has_perm({"uid": 9, "perm_rejudge": 0, "perm_submit": 1}, "rejudge")
              and core_root.has_perm({"uid": 9, "perm_rejudge": 1}, "rejudge")
+             and core_root.has_perm({"uid": 9, "perm_rejudge": 0, "perm_submit": 1}, "submit")
+             and not core_root.has_perm({"uid": 9, "perm_rejudge": 1}, "submit")
              and not core_root.has_perm({"uid": 9, "perm_rejudge": 0, "perm_submit": 0}, "rejudge"))
 admin.post("/admin/set_perms", {"uid": str(rj_uid)})
 rj_revoked = dbq("SELECT perm_rejudge,perm_submit FROM users WHERE uid=?", (rj_uid,))[0]
@@ -1008,7 +1020,7 @@ st_after_revoke, _, _ = c_rj.post("/admin/rejudge_problem", {"pid": str(P)})
 record("V42", "rejudge is its own permission: problem/contest perms no longer imply it",
        st_pc_prob == 403 and st_pc_one == 403 and st_pc_all == 403 and pc_no_button
        and rj_perm["perm_rejudge"] == 1 and rj_perm["perm_problem"] == 0
-       and rj_perm["perm_submit"] == 1 and st_rj_ok == 303 and rj_button and perm_ui
+       and rj_perm["perm_submit"] == 0 and st_rj_ok == 303 and rj_button and perm_ui
        and legacy_ok and rj_revoked["perm_rejudge"] == 0 and rj_revoked["perm_submit"] == 0
        and st_after_revoke == 403,
        {"with_problem_perm": [st_pc_prob, st_pc_one, st_pc_all], "no_button": pc_no_button,
@@ -2155,38 +2167,46 @@ record("V75", "admin can move a discussion between academic/problem/notice board
         "after_bad": list(_row75bad[0]), "academic": list(_row75a[0]),
         "panel_has_select": _select75})
 
-# ===================== V76 删讨论：作者本人 + 讨论管理 + 提交（重测）管理 =====================
-_c76a, _c76p, _c76s = Client(), Client(), Client()
-for _n76, _c76 in (("v76author", _c76a), ("v76peer", _c76p), ("v76sub", _c76s)):
+# ===================== V76 删讨论：作者本人 + 讨论管理（提交管理不算） =====================
+_c76a, _c76p, _c76s, _c76d = Client(), Client(), Client(), Client()
+for _n76, _c76 in (("v76author", _c76a), ("v76peer", _c76p),
+                   ("v76sub", _c76s), ("v76disc", _c76d)):
     _c76.post("/register", {"username": _n76, "password": "Passw0rd!x"})
 _u76 = {r["username"]: r["uid"] for r in
         dbq("SELECT uid,username FROM users WHERE username LIKE 'v76%'")}
-admin.post("/admin/set_perms", {"uid": str(_u76.get("v76sub", 0)), "p_rejudge": "1"})
+# 一个只有「提交管理」、一个只有「讨论管理」
+admin.post("/admin/set_perms", {"uid": str(_u76.get("v76sub", 0)), "p_submit": "1"})
+admin.post("/admin/set_perms", {"uid": str(_u76.get("v76disc", 0)), "p_discuss": "1"})
 # 作者删自己的帖子
 _st76n, _b76n, _h76n = _c76a.post("/discuss/new", {
     "board": "academic", "title": "v76-self-delete", "content": "作者自删测试"})
 _d76self = loc_id(_h76n, r"/discuss/(\d+)")
 _st76self, _b76self, _ = _c76a.post("/discuss/%d/delete" % _d76self, {})
 _n76self = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76self,))[0]["n"]
-# 别人的帖子：同级普通用户不能删，提交（重测）管理可以删
+# 别人的帖子：同级普通用户不行，「提交管理」也不行，「讨论管理」可以
 _st76n2, _b76n2, _h76n2 = _c76a.post("/discuss/new", {
     "board": "academic", "title": "v76-other-delete", "content": "他人删除测试"})
 _d76other = loc_id(_h76n2, r"/discuss/(\d+)")
 _st76peer, _b76peer, _ = _c76p.post("/discuss/%d/delete" % _d76other, {})
-_n76still = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76other,))[0]["n"]
 _st76sub, _b76sub, _ = _c76s.post("/discuss/%d/delete" % _d76other, {})
+_n76still = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76other,))[0]["n"]
+_st76disc, _b76disc, _ = _c76d.post("/discuss/%d/delete" % _d76other, {})
 _n76gone = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d76other,))[0]["n"]
 # 管理面板里作者也能看到删除按钮
 _st76m, _b76m, _ = admin.get("/manage?tab=discuss")
-record("V76", "discussion delete: author, discuss admin and submit(rejudge) admin can delete",
+record("V76", "discussion delete: author and discuss admin only (submit admin has no say here)",
        _d76self > 0 and _st76self == 303 and _n76self == 0
-       and _st76peer == 403 and _n76still == 1
-       and _st76sub == 303 and _n76gone == 0
+       and _st76peer == 403
+       and _st76sub == 403 and _n76still == 1
+       and _st76disc == 303 and _n76gone == 0
        and _st76m == 200,
        {"self": [_st76self, _n76self], "peer": [_st76peer, _n76still],
-        "submit_admin": [_st76sub, _n76gone],
-        "submit_perm": dbq("SELECT perm_rejudge,perm_submit FROM users WHERE uid=?",
-                           (_u76.get("v76sub", 0),))[0][:]})
+        "submit_admin": [_st76sub, _n76still],
+        "discuss_admin": [_st76disc, _n76gone],
+        "perms": [dbq("SELECT perm_rejudge,perm_submit,perm_discuss FROM users WHERE uid=?",
+                      (_u76.get("v76sub", 0),))[0][:],
+                  dbq("SELECT perm_discuss FROM users WHERE uid=?",
+                      (_u76.get("v76disc", 0),))[0][:]]})
 
 # ===================== V77 删评论：作者删自己的，管理删他人的 =====================
 _c77a, _c77p = Client(), Client()
@@ -2291,6 +2311,71 @@ record("V80", "ordinary users are limited by TOTAL time limit (sum of all cases)
        and _st80adm == 303,
        {"problem": _pid80, "over": _st80bad, "at_limit": _st80ok,
         "admin_over": _st80adm, "msg": (_b80bad or "")[:100]})
+
+# ===================== V81 「提交管理」：只删提交记录，与重测/讨论解耦 =====================
+_c81s, _c81r, _c81n = Client(), Client(), Client()
+for _n81, _c81 in (("v81sub", _c81s), ("v81rej", _c81r), ("v81none", _c81n)):
+    _c81.post("/register", {"username": _n81, "password": "Passw0rd!x"})
+_u81 = {r["username"]: r["uid"] for r in
+        dbq("SELECT uid,username FROM users WHERE username LIKE 'v81%'")}
+admin.post("/admin/set_perms", {"uid": str(_u81.get("v81sub", 0)), "p_submit": "1"})
+admin.post("/admin/set_perms", {"uid": str(_u81.get("v81rej", 0)), "p_rejudge": "1"})
+_p81 = dbq("SELECT perm_submit,perm_rejudge,perm_discuss FROM users WHERE uid=?",
+           (_u81.get("v81sub", 0),))[0]
+_r81 = dbq("SELECT perm_submit,perm_rejudge FROM users WHERE uid=?",
+           (_u81.get("v81rej", 0),))[0]
+_sid81 = db_insert("""INSERT INTO submissions (uid,username,problem_id,language,status,detail)
+                      VALUES (?,?,?,?,?,?)""",
+                   (uid2, "neguser1", P, "python3", "AC", '{"text":""}'))# 无权限、只有重测：都不能删提交
+_st81n, _b81n, _ = _c81n.post("/admin/delete_submission", {"sid": str(_sid81)})
+_st81r, _b81r, _ = _c81r.post("/admin/delete_submission", {"sid": str(_sid81)})
+_n81still = dbq("SELECT COUNT(*) AS n FROM submissions WHERE id=?", (_sid81,))[0]["n"]
+# 提交管理可以删
+_st81s, _b81s, _ = _c81s.post("/admin/delete_submission",
+                              {"sid": str(_sid81), "back": "/manage?tab=submit"})
+_n81gone = dbq("SELECT COUNT(*) AS n FROM submissions WHERE id=?", (_sid81,))[0]["n"]
+# 提交管理不能删别人的讨论（讨论归讨论管理）
+_st81d, _b81d, _h81d = u1.post("/discuss/new", {
+    "board": "academic", "title": "v81-not-submit-business", "content": "提交管理不该能删这个帖"})
+_d81 = loc_id(_h81d, r"/discuss/(\d+)")
+_st81deld, _b81deld, _ = _c81s.post("/discuss/%d/delete" % _d81, {})
+_n81d = dbq("SELECT COUNT(*) AS n FROM discussions WHERE id=?", (_d81,))[0]["n"]
+record("V81", "submit permission deletes submissions only: no rejudge, no discussion rights",
+       _sid81 > 0
+       and list(_p81) == [1, 0, 0]          # 提交管理=1，重测=0，讨论=0
+       and list(_r81) == [0, 1]             # 授予重测不会带出提交管理
+       and _st81n == 403 and _st81r == 403 and _n81still == 1
+       and _st81s == 303 and _n81gone == 0
+       and _st81deld == 403 and _n81d == 1,
+       {"sid": _sid81, "submit_user_perms": list(_p81), "rejudge_user_perms": list(_r81),
+        "no_perm_delete": _st81n, "rejudge_delete": _st81r, "still": _n81still,
+        "submit_delete": _st81s, "gone": _n81gone,
+        "discuss_delete_by_submit_admin": _st81deld})
+
+# ===================== V82 管理面板「提交记录」：列表 + 一键批量删除 =====================
+_c82 = Client()
+_c82.post("/register", {"username": "v82sub", "password": "Passw0rd!x"})
+_u82 = dbq("SELECT uid FROM users WHERE username='v82sub'")[0]["uid"]
+admin.post("/admin/set_perms", {"uid": str(_u82), "p_submit": "1"})
+_s82a = db_insert("""INSERT INTO submissions (uid,username,problem_id,language,status,detail)
+                     VALUES (?,?,?,?,?,?)""",
+                  (uid2, "neguser1", P, "python3", "WA", '{"text":""}'))
+_s82b = db_insert("""INSERT INTO submissions (uid,username,problem_id,language,status,detail)
+                     VALUES (?,?,?,?,?,?)""",
+                  (uid3, "neguser2", P, "python3", "WA", '{"text":""}'))
+_st82page, _b82page, _ = _c82.get("/manage?tab=submit")
+_page_ok = ("提交记录管理" in _b82page) and ('value="%d"' % _s82a in _b82page)
+_st82del, _b82del, _ = _c82.post("/admin/bulk_delete", {
+    "kind": "submission", "ids": [str(_s82a), str(_s82b)], "back": "/manage?tab=submit"})
+_n82 = dbq("SELECT COUNT(*) AS n FROM submissions WHERE id IN (?,?)", (_s82a, _s82b))[0]["n"]
+# 没有提交管理权限的普通用户打不开这个选项卡
+_st82n, _b82n, _ = _c81n.get("/manage?tab=submit")
+record("V82", "admin panel lists submissions and bulk-deletes them in one click",
+       _s82a > 0 and _s82b > 0 and _st82page == 200 and _page_ok
+       and _st82del == 303 and _n82 == 0
+       and _st82n == 403,
+       {"subs": [_s82a, _s82b], "panel": [_st82page, _page_ok],
+        "bulk_delete": _st82del, "left": _n82, "plain_user_panel": _st82n})
 
 summary = {"total": len(RESULTS), "pass": sum(1 for r in RESULTS if r["ok"]),           "fail": sum(1 for r in RESULTS if not r["ok"]), "results": RESULTS}
 save("results.json", summary)

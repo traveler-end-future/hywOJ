@@ -707,8 +707,10 @@ def can_delete_post(actor, post):
     """删除权限。
 
     * 发帖者本人恒可删除自己的帖子（任何版块，含站务版）；
-    * 普通版块：讨论管理、提交（重测）管理都可以删；
+    * 普通版块：讨论管理可以删；
     * 站务版：不允许同级管理员互删，只有管理级别严格高于发帖者的管理员能删。
+
+    「提交管理」是删除**提交记录**的权限，与讨论区无关，不在这里放行。
     """
     if not actor or not post:
         return False
@@ -716,8 +718,7 @@ def can_delete_post(actor, post):
     if auid == 1 or auid == int(post["uid"] or 0):
         return True
     if post["board"] != "notice":
-        # 「提交管理」（perm_submit，现与重测管理同一列）同样可以管理讨论
-        return has_perm(actor, "discuss") or has_perm(actor, "submit")
+        return has_perm(actor, "discuss")
     return can_manage(actor, post["uid"])
 
 
@@ -781,17 +782,17 @@ def get_reply(rid):
 
 
 def can_delete_reply(actor, reply, post=None):
-    """删评论：评论作者本人恒可删自己的评论；讨论管理员 / 提交管理可删任意评论。
+    """删评论：评论作者本人恒可删自己的评论；讨论管理员可删任意评论。
 
     限制：管理级别的管理员不能删比自己级别高的用户的评论（管理链规则），
-    超级管理员不受限。
+    超级管理员不受限。「提交管理」不涉及讨论区。
     """
     if not actor or not reply:
         return False
     auid = int(actor.get("uid") or 0)
     if auid == 1 or auid == int(reply["uid"] or 0):
         return True
-    if not (has_perm(actor, "discuss") or has_perm(actor, "submit")):
+    if not has_perm(actor, "discuss"):
         return False
     return can_manage(actor, reply["uid"])
 
@@ -1250,8 +1251,13 @@ def delete_submission(sid):
     conn.execute("UPDATE hacks SET sid=0 WHERE sid=?", (sid,))
     conn.commit()
     conn.close()
-    shutil.rmtree(USERS_DIR / f"{s['uid']}_{s['username']}" / "submissions" / str(sid),
-                  ignore_errors=True)
+    # 代码目录只是附属物：删不掉（权限 / 被占用 / 宿主安全策略拦截）不能影响
+    # 「记录已删除」这个事实，更不能让整个请求 500。残留目录在重测时会被重建。
+    try:
+        shutil.rmtree(USERS_DIR / f"{s['uid']}_{s['username']}" / "submissions" / str(sid),
+                      ignore_errors=True)
+    except Exception:
+        pass
     return True, f"已删除提交 #{sid}"
 
 

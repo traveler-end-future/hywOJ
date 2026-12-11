@@ -433,6 +433,37 @@ function ojBoardChange(sel){{
 }}
 </script>"""
 
+            # ---------- 提交记录管理（「提交管理」权限：删单条 / 批量删）----------
+            submit_card = ""
+            if P["submit"]:
+                srows = ""
+                s_list, s_pager = self.paginate(
+                    c.execute("SELECT s.id,s.uid,s.username,s.problem_id,s.status,"
+                              "s.created_at,p.title FROM submissions s "
+                              "LEFT JOIN problems p ON p.id=s.problem_id "
+                              "ORDER BY s.id DESC").fetchall(), key="spage")
+                for s in s_list:
+                    srows += f"""<tr><td><input type="checkbox" form="bulkSub" name="ids" value="{s['id']}"></td>
+<td>{s['id']}</td><td><a href="/user/{s['uid']}">{esc(s['username'] or s['uid'])}</a></td>
+<td><a href="/problem/{s['problem_id']}">#{s['problem_id']}</a> {esc(core.text_excerpt(s['title'] or '', 24))}</td>
+<td>{esc(s['status'] or '')}</td><td class="meta">{esc(s['created_at'])}</td><td>
+<a class="btn grey sm" href="/result/{s['id']}">查看</a>
+<form class="inline" method="post" action="/admin/delete_submission"
+  onsubmit="return confirm('删除提交 #{s['id']}（含代码目录）？不可恢复。')">
+<input type="hidden" name="sid" value="{s['id']}">
+<input type="hidden" name="back" value="/manage?tab=submit">
+<button class="btn red sm" type="submit">删除</button></form></td></tr>"""
+                submit_card = f"""<div class="card"><h2>提交记录管理</h2>
+<p class="meta">按提交号倒序。删除会同时清掉数据库记录与
+<code>users/&lt;uid&gt;_&lt;用户名&gt;/submissions/&lt;提交号&gt;/</code> 下的代码目录，不可恢复。</p>
+<form id="bulkSub" method="post" action="/admin/bulk_delete" class="row" style="align-items:end;margin-bottom:10px"
+  onsubmit="return confirm('删除勾选的提交记录？不可恢复。')">
+<input type="hidden" name="kind" value="submission">
+<input type="hidden" name="back" value="/manage?tab=submit">
+<div style="flex:0 0 auto"><button class="btn red" type="submit">批量删除勾选的提交</button></div></form>
+<table><tr><th></th><th>ID</th><th>用户</th><th>题目</th><th>状态</th><th>时间</th><th>操作</th></tr>
+{srows or '<tr><td colspan="7">还没有提交记录</td></tr>'}</table>{s_pager}</div>"""
+
             ticket_card = ""
             if P["ticket"]:
                 trows = ""
@@ -789,6 +820,8 @@ function ojBoardChange(sel){{
             judge_html = rejudge_card + judge_card + (sandbox_card if is_super else "")
             if judge_html.strip():
                 panels.append(("judge", "评测", judge_html))
+            if submit_card:
+                panels.append(("submit", "提交记录", submit_card))
             if perm_card:
                 panels.append(("perms", "权限", perm_card))
             if settings_card:

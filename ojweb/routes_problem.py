@@ -883,6 +883,14 @@ document.getElementById('submitBtn').onclick=function(btn){
                 onsubmit="return confirm('用当前题目数据重测这条提交？')">
 <input type="hidden" name="sid" value="{s['id']}">
 <button class="btn orange sm" type="submit">重测此提交</button></form>"""
+            # 「提交管理」：直接删掉这条提交（记录 + 代码目录）
+            del_sub_btn = ""
+            if core.has_perm(user, "submit"):
+                del_sub_btn = f"""<form class="inline" method="post" action="/admin/delete_submission"
+                onsubmit="return confirm('删除提交 #{s['id']}？记录与代码目录都会被清除，不可恢复。')">
+<input type="hidden" name="sid" value="{s['id']}">
+<input type="hidden" name="back" value="/problem/{s['problem_id']}/submissions">
+<button class="btn red sm" type="submit">删除此提交</button></form>"""
             lock_btn = ""
             if (ctrow is not None and core.contest_settings(ctrow)["hack_enabled"]
                     and s["status"] == "AC" and user and not int(s["vp"] or 0)
@@ -901,7 +909,7 @@ document.getElementById('submitBtn').onclick=function(btn){
                             f'#{s["contest_id"]}</a>' if s["contest_id"] else '')
             if int(s["vp"] or 0):
                 contest_note += ' <span class="vp-tag">VP</span> <span class="meta">（虚拟参赛，不计入正式成绩）</span>'
-            body = f"""<h1>评测结果 #{s['id']} {rejudge_btn}{lock_btn}</h1>
+            body = f"""<h1>评测结果 #{s['id']} {rejudge_btn}{del_sub_btn}{lock_btn}</h1>
 <div class="card"><h2>{st_html} · 得分 {esc(score_txt)} · 耗时 {s['runtime']}ms {hacked_note}</h2>
 <p class="meta">{self.shown(s)} · {s['created_at']} · 题目 <a href="/problem/{s['problem_id']}">#{s['problem_id']}</a>{contest_note}</p>{detail_html}</div>
 <div class="card"><div class="card-head"><h3>提交的代码</h3>
