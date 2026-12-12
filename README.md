@@ -43,7 +43,7 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 
 也可单独覆盖某个源：`HYWOJ_NODE_DIST`、`HYWOJ_NPM_REGISTRY`、`HYWOJ_RUSTUP_BASE`、`HYWOJ_CARGO_INDEX`。
 
-`start.*` 同时启动 Rust 画板（默认 8775 端口）与 Node 服务；`npm run dev` 可用于开发模式。
+`start.*` 启动 Node 服务；冬日绘版后端（默认 8775 端口）改为由 Node 按后台开关按需拉起与管理，不再由启动脚本直接启动。`npm run dev` 可用于开发模式。
 
 > 首次注册的账号（UID 1）自动成为超级管理员，存储掩码为 `1`（bit0），无需标记其余权限位即拥有全部管理权限。
 
@@ -73,7 +73,8 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 | `web/src/pages/Paintboard.jsx` | ❄ 冬日绘版前端（Canvas + WebSocket + Access Key） |
 | `paintboard/` | ikapb Rust 画板后端（画布 500 × 2500、像素协议、快照） |
 | `paintboard/static/default-logo.png` | 画板初始图案（500 × 100，缩放铺满宽度并垂直居中） |
-| `server/src/routes/paint.js` | Access Key 签发 / 本地校验接口 |
+| `server/src/routes/paint.js` | Access Key 签发 / 本地校验、画板启停 / 清零 / 状态接口 |
+| `server/src/core/paint-process.js` | 画板子进程管理（pid、启停、清零、内存估算） |
 | `toolchain/` | 评测用的 ++C 编译器源码与预编译 exe、ojruns 沙箱入口 |
 | `static/` | 兼容旧链接的 CodeMirror / KaTeX 静态资源 |
 | `data/` | 运行时数据（SQLite、题目、用户目录），不进仓库 |
@@ -170,14 +171,32 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 
 侧边栏「❄ 冬日绘版」进入，是基于 [ikapb](https://github.com/Ikaleio/ikapb/tree/2026) 的 Rust + Tokio 高性能像素画板，已完整部署在本项目内：
 
-- 画布尺寸 **500 × 2500**，启动时会把 `paintboard/static/default-logo.png` 等比放大铺满画布宽度、垂直居中绘制；该图案只是初始像素，任何人都可以在上面覆盖绘画。
-- 二进制协议实时同步：点击像素后由 WebSocket 广播给所有在线用户；前端支持调色板、自定义颜色、缩放（8% ~ 1200%）与 Shift + 拖拽平移。
-- 画板数据通过快照持久化到 `paintboard/data/`，重启后保留。
+- 画布尺寸 **500 × 2500**，全新初始化时把 `paintboard/static/default-logo.png` 等比放大铺满画布宽度、垂直居中绘制；该图案只是初始像素，任何人都可以在上面覆盖绘画。恢复已有数据时**不会**重绘初始图案，避免覆盖用户作品。
+- 二进制协议实时同步：点击像素后由 WebSocket 广播给所有在线用户；前端支持调色板、自定义颜色、缩放（8% ~ 1200%）与 Shift + 拖拽平移。**单条 WebSocket 消息上限 128 KB**（`config/default.toml` 的 `websocket.max_message_bytes = 131072`），超限连接以 1009 关闭。
+- **长期运行与生命周期管理**：画板无开放时间限制（event 起止均为 0），数据持久化到独立目录 `data/paintboard/`（快照 + WAL + tokens.db），与主库 `data/oj.db` 隔离。默认**关闭**，由超级管理员在管理面板 → 「冬日绘版 → 运行状态」中启用 / 关闭 / 清零：
+  - **启用**：首次启用会初始化画板数据库并绘制初始图案；Node 拉起 Rust 子进程，端口就绪后开放访问。
+  - **关闭**：仅停止 Rust 子进程，**不删除任何数据**；再次启用时从快照 / WAL 恢复原有绘画（含关闭期间的离线数据）。
+  - **清零**：二次确认后停止进程、清空 `data/paintboard/`、重新初始化数据库与初始图案；若清零前处于启用状态会自动重启。
+  - 侧边栏入口与画板页提示会根据启用状态显示；未启用时访问会提示联系管理员。
 - Access Key 已改为**本地签发**，不再依赖洛谷接口：
   - 普通用户：在画板页点击「我的 Access Key」申请，**每人仅一个**，同一 UID 重复申请返回原值；前端自动复制到剪贴板。
   - 超级管理员：管理面板 → 「冬日绘版」分页可为任意 UID 签发**多个** Access Key，签发后自动复制到剪贴板，并支持撤销 / 复制。
   - Rust 后端通过 `HYWOJ_PAINT_VERIFY_TOKEN` 调用 Node 的 `/api/paint/verify` 校验 Key 与 UID，Key 存于 `data/oj.db` 的 `paint_access_keys` 表。
-- 画板服务随 `start.*` 自动启动；如需单独关闭，设置 `HYWOJ_PAINT_DISABLE=1`。
+
+#### 内存占用估算
+
+| 部分 | 计算 | 大小 |
+| --- | --- | --- |
+| 服务端像素缓冲 `Vec<AtomicU32>` | 500 × 2500 × 4 B | ≈ 4.8 MiB |
+| 服务端 RGB24 影子缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB |
+| 取图 / 快照临时缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB（每次请求） |
+| 服务端常驻合计 | 上面两项 + 运行时 / 分片 / 缓存 | **约 20 MiB** |
+| 浏览器画板缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB |
+| 浏览器 ImageData / 画布 | 500 × 2500 × 4 B | ≈ 4.8 MiB |
+| 浏览器每个标签页合计 | 上面两项 | **约 9 MiB** |
+| 磁盘快照 | 8 份 × 3.6 MiB | ≈ 29 MiB（WAL 与 tokens.db 另计） |
+
+实际数值可在管理面板「运行状态」卡片实时查看（`GET /api/admin/paint/status`）。
 
 ---
 
@@ -219,7 +238,7 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 | `HYWOJ_RESTART_CMD` | 空 | 外部重启命令；空则用 Node 原地重启 |
 | `HYWOJ_UPDATE_AUTORELOAD` | `1` | 更新后是否自动重载 |
 | `HYWOJ_PAINT_PORT` | `8775` | Rust 画板后端监听端口 |
-| `HYWOJ_PAINT_DISABLE` | `0` | 设为 `1` 时不启动画板后端 |
+| `paint_enabled`（settings 表） | `0` | 画板启用开关，由管理面板控制；不再使用环境变量 |
 | `HYWOJ_PAINT_VERIFY_TOKEN` | `hywoj-paint-local` | Node 与 Rust 之间的 Access Key 校验令牌（两边必须一致） |
 
 画板后端配置文件为 `paintboard/config/default.toml`，其中 `access_key_verify_token` 需与 `HYWOJ_PAINT_VERIFY_TOKEN` 一致，`default_image` 指定初始图案路径。

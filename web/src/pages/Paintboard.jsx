@@ -25,7 +25,7 @@ function uuidToBytes(uuid) {
 }
 
 export default function Paintboard() {
-  const { me, toast } = useApp();
+  const { me, toast, site } = useApp();
   const canvasRef = useRef(null);
   const wsRef = useRef(null);
   const boardRef = useRef(new Uint8Array(BOARD_W * BOARD_H * 3));
@@ -240,6 +240,9 @@ export default function Paintboard() {
             <span className="meta">Shift+拖拽平移</span>
           </div>
         </div>
+        {site && site.paint_enabled === false && <div className="paint-hint meta" style={{ color: '#c0392b' }}>
+          冬日绘版当前已关闭，请联系超级管理员在管理面板启用。
+        </div>}
         <div className="paint-hint meta">
           画布 500 × 2500 · 默认图案在正中且可被覆盖 · 点击像素即可绘画（需登录，每人一个 Access Key）
           {hover && <span> · 坐标 ({hover.x}, {hover.y})</span>}

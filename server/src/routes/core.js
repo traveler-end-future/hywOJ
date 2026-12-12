@@ -24,7 +24,7 @@ export function registerCoreRoutes(r) {
       { title: '补水小栈', url: 'https://bslzzz.cn' },
       { title: '补水小栈的博客', url: 'https://blog.bslzzz.cn' },
     ];
-    return ok({ counts, quote, links, registration_open: registrationOpen(), me: ctx.user ? publicUser(ctx.user) : null,
+    return ok({ counts, quote, links, registration_open: registrationOpen(), paint_enabled: setting('paint_enabled', '0') === '1', me: ctx.user ? publicUser(ctx.user) : null,
       unread_messages: ctx.user ? unreadCount(ctx.user.uid) : 0,
       unread_notifications: ctx.user ? db.prepare('SELECT COUNT(*) n FROM notifications WHERE uid=? AND is_read=0').get(ctx.user.uid).n : 0 });
   });

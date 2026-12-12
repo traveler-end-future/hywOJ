@@ -18,6 +18,7 @@ import { registerUploadRoutes } from './routes/upload.js';
 import { registerExtraRoutes } from './routes/extra.js';
 import { registerPaintRoutes } from './routes/paint.js';
 import { proxyPaintRequest, proxyPaintUpgrade } from './proxy.js';
+import { paintEnabled, startPaint, stopPaint } from './core/paint-process.js';
 import { failStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings } from './core/contests.js';
@@ -251,9 +252,24 @@ server.on('upgrade', (req, socket, head) => {
 
 server.requestTimeout = 300000;
 server.headersTimeout = 20000;
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '0.0.0.0', async () => {
   console.log(`hywOJ v3 (Node.js) running on http://0.0.0.0:${PORT}`);
   console.log('首次访问 / 注册的第一个账号即超级管理员。');
+  if (paintEnabled()) {
+    const r = await startPaint();
+    console.log(`[paint] ${r.already_running ? '画板已在运行' : r.running ? '画板已启动' : '画板未启动：' + (r.error || '未知原因')}`);
+  } else {
+    console.log('[paint] 冬日绘版当前已关闭（可在管理面板启用）');
+  }
 });
 
-process.on('SIGINT', () => { server.close(() => process.exit(0)); });
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await stopPaint({ updateSetting: false });
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

@@ -25,11 +25,11 @@ background_color = "#FFFFFF"
 # It is scaled to the board width while preserving aspect ratio.
 default_image = "paintboard/static/default-logo.png"
 
-# Data storage root directory
-data_dir = "data"
+# Data storage root directory (isolated from the OJ's own database).
+data_dir = "data/paintboard"
 
 # Path to the token SQLite database file
-sqlite_path = "data/tokens.db"
+sqlite_path = "data/paintboard/tokens.db"
 
 # Admin management key and upload limits
 admin_manage_key = ""
@@ -50,6 +50,10 @@ trusted_proxies = []
 
 # ===== WebSocket performance =====
 [websocket]
+# Maximum size of a single WebSocket message (bytes). 128 KiB.
+# Messages above this limit are rejected with close code 1009.
+max_message_bytes = 131072
+
 # Outbound batching period (ms).
 # Smaller values reduce broadcast latency but increase the number of sends.
 ws_send_period_ms = 20
@@ -67,8 +71,8 @@ max_client_latency_ms = 3000
 # ===== Persistence =====
 [persistence]
 # Persist board data (snapshots + optional WAL).
-# When disabled, data stays in memory only.
-persist_board = false
+# Enabled for long-running boards so data survives restarts and disable/enable cycles.
+persist_board = true
 
 # Snapshot interval (seconds)
 snapshot_interval_sec = 10

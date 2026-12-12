@@ -47,6 +47,8 @@ pub struct AppConfig {
     #[serde(default, skip_serializing)]
     pub max_connections_per_ip: Option<usize>,
     #[serde(default, skip_serializing)]
+    pub max_message_bytes: Option<usize>,
+    #[serde(default, skip_serializing)]
     pub ws_send_period_ms: Option<u64>,
     #[serde(default, skip_serializing)]
     pub max_ack_buffer_bytes: Option<usize>,
@@ -90,6 +92,8 @@ pub struct NetworkConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebSocketConfig {
+    #[serde(default = "default_max_message_bytes")]
+    pub max_message_bytes: usize,
     pub ws_send_period_ms: u64,
     pub max_ack_buffer_bytes: usize,
     pub max_client_latency_ms: u64,
@@ -144,6 +148,7 @@ impl Default for NetworkConfig {
 impl Default for WebSocketConfig {
     fn default() -> Self {
         Self {
+            max_message_bytes: default_max_message_bytes(),
             ws_send_period_ms: 20,
             max_ack_buffer_bytes: 209_715_200,
             max_client_latency_ms: 3000,
@@ -211,6 +216,9 @@ fn migrate_legacy_fields(cfg: &mut AppConfig) {
     }
 
     // Migrate websocket config.
+    if let Some(val) = cfg.max_message_bytes {
+        cfg.websocket.max_message_bytes = val;
+    }
     if let Some(val) = cfg.ws_send_period_ms {
         cfg.websocket.ws_send_period_ms = val;
     }
@@ -274,6 +282,9 @@ pub fn apply_hot(cfg: &AppConfig) -> Result<()> {
     if cfg.websocket.ws_send_period_ms == 0 {
         anyhow::bail!("ws_send_period_ms must be greater than zero");
     }
+    if cfg.websocket.max_message_bytes == 0 {
+        anyhow::bail!("max_message_bytes must be greater than zero");
+    }
     if cfg.persistence.persist_board && cfg.persistence.snapshot_interval_sec == 0 {
         anyhow::bail!(
             "snapshot_interval_sec must be greater than zero when persistence is enabled"
@@ -326,6 +337,10 @@ fn default_zstd_sampling_max_samples() -> usize {
 
 fn default_zstd_dictionary_max_bytes() -> usize {
     65_536
+}
+
+fn default_max_message_bytes() -> usize {
+    131_072
 }
 
 fn default_admin_manage_key() -> String {

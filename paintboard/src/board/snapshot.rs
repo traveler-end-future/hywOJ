@@ -114,5 +114,30 @@ async fn prune_old_snapshots(data_dir: &Path, retain: usize) -> Result<()> {
             tracing::warn!("failed to remove old snapshot {}: {}", path.display(), err);
         }
     }
+
+    // Archived WAL segments (wal-<ts>.bin) are only kept for crash recovery
+    // history. Keep at most `retain` of them so a long-running board does not
+    // accumulate unbounded disk usage. The active wal.bin is never touched.
+    let mut wals: Vec<(i64, std::path::PathBuf)> = Vec::new();
+    let mut entries = tokio::fs::read_dir(data_dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        if let Some(name) = path.file_name().and_then(|f| f.to_str()) {
+            if let Some(ts_str) = name.strip_prefix("wal-").and_then(|s| s.strip_suffix(".bin")) {
+                if let Ok(ts) = ts_str.parse::<i64>() {
+                    wals.push((ts, path));
+                }
+            }
+        }
+    }
+    if wals.len() > retain {
+        wals.sort_by_key(|(ts, _)| *ts);
+        let excess = wals.len() - retain;
+        for (_, path) in wals.into_iter().take(excess) {
+            if let Err(err) = tokio::fs::remove_file(&path).await {
+                tracing::warn!("failed to remove old wal {}: {}", path.display(), err);
+            }
+        }
+    }
     Ok(())
 }

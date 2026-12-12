@@ -56,7 +56,7 @@ function Topbar() {
       <div className="topbar-inner">
         <Link to="/" className="brand"><span className="brand-mark">OJ</span> hywOJ</Link>
         <nav className="nav" ref={navRef}>
-          {NAV.map(([to, label]) => {
+          {NAV.filter(([to]) => to !== '/paintboard' || site?.paint_enabled).map(([to, label]) => {
             const active = to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(to);
             return (
               <NavLink key={to} to={to} className={() => `nav-link${active ? ' active' : ''}`} ref={active ? activeRef : null}>

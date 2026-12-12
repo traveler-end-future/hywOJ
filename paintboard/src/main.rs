@@ -96,9 +96,14 @@ async fn main() -> Result<()> {
     let tick_coord = Arc::new(TickCoordinator::new(cfg.tps));
     admin::hot_reload::register_tick_coordinator(tick_coord.clone());
 
+    // Track whether any saved state was restored. The starter image is only painted
+    // onto a truly fresh board, so restarts and enable/disable cycles never overwrite
+    // pixels that users already drew.
+    let mut restored = false;
     if let Some(rgb24) = migration_board_pixels {
         info!("restoring board from migration database");
         board.restore_from_rgb24(&rgb24);
+        restored = true;
     } else if cfg.persistence.persist_board {
         let mut base_tick = TickIndex(0);
         match snapshot::load_latest_snapshot(data_dir).await? {
@@ -107,6 +112,7 @@ async fn main() -> Result<()> {
                 board.restore_from_rgb24(&rgb24);
                 tick_coord.set_tick_index(tick);
                 base_tick = tick;
+                restored = true;
             }
             None => {
                 info!("persistence enabled but no snapshot found; starting fresh");
@@ -115,11 +121,16 @@ async fn main() -> Result<()> {
 
         if let Ok(wal_entries) = wal::replay_since(data_dir, base_tick).await {
             let mut latest = base_tick.0;
+            let mut count = 0usize;
             for entry in wal_entries {
                 board.store(entry.idx, entry.rgba);
                 if entry.tick.0 > latest {
                     latest = entry.tick.0;
                 }
+                count += 1;
+            }
+            if count > 0 {
+                restored = true;
             }
             if latest > base_tick.0 {
                 tick_coord.set_tick_index(TickIndex(latest));
@@ -132,14 +143,19 @@ async fn main() -> Result<()> {
         );
     }
 
-    // Paint the optional starter image into the center of a fresh board.
-    if let Some(image_path) = &cfg.default_image {
-        if image_path.exists() {
-            match paint_default_image(&board, image_path) {
-                Ok(written) => info!("painted default image ({} pixels) from {}", written, image_path.display()),
-                Err(err) => tracing::warn!("failed to paint default image: {}", err),
+    // Paint the optional starter image only onto a fresh board. A cleared board
+    // also starts fresh, so the logo is restored after an admin reset.
+    if !restored {
+        if let Some(image_path) = &cfg.default_image {
+            if image_path.exists() {
+                match paint_default_image(&board, image_path) {
+                    Ok(written) => info!("painted default image ({} pixels) from {}", written, image_path.display()),
+                    Err(err) => tracing::warn!("failed to paint default image: {}", err),
+                }
             }
         }
+    } else {
+        info!("board state restored; skipping default image to preserve user drawings");
     }
 
     board.publish_tick(tick_coord.tick_index().0);

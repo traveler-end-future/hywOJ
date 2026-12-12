@@ -172,6 +172,13 @@ pub async fn handle_ws_upgrade(
 
     let ip_limiter = state.ip_limiter.clone();
 
+    // Cap a single WebSocket message/frame at the configured limit (default 128 KiB).
+    // Oversized frames are rejected with close code 1009 by tungstenite/axum.
+    let max_ws_bytes = cfg.websocket.max_message_bytes;
+    let ws = ws
+        .max_message_size(max_ws_bytes)
+        .max_frame_size(max_ws_bytes);
+
     let mut response = ws
         .on_upgrade(move |socket| async move {
             // Ensure IP slot is released when connection closes

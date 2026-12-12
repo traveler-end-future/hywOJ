@@ -40,6 +40,7 @@ export default function Admin() {
   const [serverSnap, setServerSnap] = useState('');
   const [paintKeys, setPaintKeys] = useState([]);
   const [paintUid, setPaintUid] = useState('');
+  const [paintStatus, setPaintStatus] = useState(null);
 
   const isAdmin = me && ['admin', 'senior', 'super'].includes(me.level);
   useEffect(() => { if (isAdmin) loadTab(tab); }, [tab, isAdmin]);
@@ -55,7 +56,10 @@ export default function Admin() {
       if (t === 'sandbox') setSandbox(await get('/admin/sandbox'));
       if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
-      if (t === 'paint') setPaintKeys((await get('/admin/paint/keys')).keys || []);
+      if (t === 'paint') {
+        setPaintKeys((await get('/admin/paint/keys')).keys || []);
+        setPaintStatus(await get('/admin/paint/status'));
+      }
       if (t === 'settings') setSettings((await get('/admin/settings')).settings || {});
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -319,6 +323,46 @@ export default function Admin() {
       </Card>}
 
       {tab === 'paint' && <>
+        <Card title="❄ 冬日绘版 · 运行状态">
+          {paintStatus ? <>
+            <div className="row wrap" style={{ gap: 12, marginBottom: 12 }}>
+              <span className={'tag ' + (paintStatus.enabled ? 'green' : 'grey')}>{paintStatus.enabled ? '已启用' : '已关闭'}</span>
+              <span className={'tag ' + (paintStatus.running ? 'green' : 'red')}>{paintStatus.running ? '后端运行中' : '后端未运行'}</span>
+              {paintStatus.pid && <span className="meta">PID {paintStatus.pid}</span>}
+              <span className="meta">端口 {paintStatus.port}</span>
+            </div>
+            <div className="meta" style={{ marginBottom: 12 }}>
+              数据目录 {paintStatus.data_dir} · {paintStatus.data_files || 0} 个文件 · {((paintStatus.data_bytes || 0) / 1048576).toFixed(2)} MiB
+              {!paintStatus.binary_exists && ' · ⚠ 后端未编译，请先运行 bash build-paintboard.sh'}
+            </div>
+            <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
+              {!paintStatus.enabled
+                ? <button className="btn primary" onClick={() => call(async () => {
+                    const r = await post('/admin/paint/enable', {});
+                    if (r.error) throw new Error(r.error);
+                    toast(r.already_running ? '画板已启用' : '画板已启用并启动');
+                  })}>启用画板</button>
+                : <button className="btn" onClick={() => call(() => post('/admin/paint/disable', {}), '画板已关闭（数据已保留）')}>关闭画板</button>}
+              <button className="btn sm" onClick={() => call(() => get('/admin/paint/status').then(setPaintStatus), '状态已刷新')}>刷新状态</button>
+              <button className="btn danger" onClick={() => {
+                if (!confirm('确定清零画板数据库？这会删除全部绘画与 Token 并重新初始化默认图案，此操作不可撤销！')) return;
+                call(async () => {
+                  const r = await post('/admin/paint/reset', {});
+                  toast(`数据库已清零${r.restarted ? '并重启画板' : ''}`);
+                });
+              }}>清零数据库</button>
+            </div>
+            {paintStatus.memory && <>
+              <div className="divider" />
+              <div className="meta" style={{ marginBottom: 6 }}>内存估算</div>
+              <div className="meta" style={{ lineHeight: 1.8 }}>
+                画布 {paintStatus.memory.board.width} × {paintStatus.memory.board.height}（{paintStatus.memory.board.pixels.toLocaleString()} 像素）· 单个 WebSocket 消息上限 {(paintStatus.memory.ws_packet_limit_bytes / 1024).toFixed(0)} KB<br />
+                服务端常驻约 {paintStatus.memory.server.estimated_resident_mib} MiB（像素缓冲 {(paintStatus.memory.server.rgba_bytes / 1048576).toFixed(1)} + 影子缓冲 {(paintStatus.memory.server.shadow_rgb_bytes / 1048576).toFixed(1)} MiB，另每次取图约 {(paintStatus.memory.server.transient_snapshot_bytes / 1048576).toFixed(1)} MiB 临时缓冲）<br />
+                浏览器每个标签页约 {paintStatus.memory.browser.estimated_mib} MiB · 磁盘快照保留约 29 MiB
+              </div>
+            </>}
+          </> : <div className="meta">加载中…</div>}
+        </Card>
         <Card title="❄ 冬日绘版 · Access Key">
           <div className="meta" style={{ marginBottom: 12 }}>
             超级管理员可为任意 UID 签发多个 Access Key；签发后自动复制到剪贴板。普通用户只能在画板页申请，每人一个。
