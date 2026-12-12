@@ -247,8 +247,8 @@ export function initDb() {
       if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
     }
   }
-  // 一次性迁移：新增 bit0=superadmin 后，其它权限位整体左移一位。
-  // 旧 perm_mask / perm_* 列按改造前的位定义解析，折算后写入新位定义。
+  // One-time migration: after adding bit0=superadmin, all other permission bits shift left by one.
+  // Old perm_mask / perm_* values are read with the previous layout and rewritten with the new one.
   const superMigrated = path.join(DATA, '.perm_superadmin_migrated');
   if (!fs.existsSync(superMigrated)) {
     const users = db.prepare('SELECT * FROM users').all();
@@ -266,7 +266,7 @@ export function initDb() {
     }
     fs.writeFileSync(superMigrated, '1');
   }
-  // 常规同步：perm_mask 为权威值，旧 perm_* 列继续作为兼容镜像。
+  // Regular sync: perm_mask is authoritative; legacy perm_* columns stay as compatibility mirrors.
   const users = db.prepare('SELECT * FROM users').all();
   const syncMirror = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
   const fixMask = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');

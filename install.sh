@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# hywOJ 一键安装脚本 (Linux / macOS / Git Bash)
-# 自动安装 Node.js 22 LTS 到项目本地 .node 目录（无需 sudo），安装依赖并构建前端。
+# hywOJ one-click installer (Linux / macOS / Git Bash)
+# Installs Node.js 22 LTS into the local .node directory (no sudo), then installs dependencies and builds the frontend.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 say() { printf '\033[1;36m[hywOJ]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[hywOJ]\033[0m %s\n' "$*" >&2; exit 1; }
 
-# ---------- 1. 确保 Node.js 22 LTS ----------
+# ---------- 1. Ensure Node.js 22 LTS ----------
 need_node=0
 if command -v node >/dev/null 2>&1; then
   major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
@@ -41,13 +41,13 @@ fi
 node -v | grep -q '^v22\.' || fail "Node.js 22 未就绪，请检查网络后重试"
 say "Node.js $(node -v) / npm $(npm -v) 就绪"
 
-# ---------- 2. 安装依赖 ----------
+# ---------- 2. Install dependencies ----------
 say "安装后端依赖…"
 (cd server && npm install --no-audit --no-fund)
 say "安装前端依赖…"
 (cd web && npm install --no-audit --no-fund)
 
-# ---------- 3. 构建前端 ----------
+# ---------- 3. Build frontend ----------
 say "构建前端 SPA…"
 (cd web && npm run build)
 

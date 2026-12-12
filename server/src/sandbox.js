@@ -84,7 +84,7 @@ function procCpuMs(pid) {
   if (!s) return 0;
   const parts = s.slice(s.lastIndexOf(')') + 2).split(/\s+/);
   const utime = Number(parts[11]) || 0; const stime = Number(parts[12]) || 0;
-  return Math.round((utime + stime) * 10); // Linux 时钟 tick 通常是 10ms
+  return Math.round((utime + stime) * 10); // Linux clock ticks are typically 10ms
 }
 
 function findDescendants(rootPid) {

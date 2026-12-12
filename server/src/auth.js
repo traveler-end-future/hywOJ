@@ -29,7 +29,7 @@ export function hasPerm(user, perm) {
   if (isSuperUser(user)) return true;
   const key = perm === 'user' ? 'ticket' : perm;
   if (hasBit(user, key)) return true;
-  // 兼容旧规则：高级管理持有题目/比赛/重测任一权限时具备重测能力
+  // Legacy rule: a senior admin can rejudge if they hold problem, contest, or rejudge permission
   if (key === 'rejudge' && hasBit(user, 'senior') &&
       (hasBit(user, 'problem') || hasBit(user, 'contest') || hasBit(user, 'rejudge'))) return true;
   return false;
@@ -94,7 +94,7 @@ export function manageGuard(actorUid, targetUid, what = '该用户') {
   return [false, `管理链限制：你只能管理比自己级别低的人，无法操作${what}（UID ${targetUid}）`];
 }
 
-// 写入权限掩码：同步旧列，超管专属位对非超管静默保留。
+// Write the permission mask: sync legacy columns; superadmin-only bits are silently kept for non-superadmins.
 export function setPermMask(uid, input, actorUid = 1) {
   const target = userRow(uid);
   if (!target) return [false, '用户不存在'];

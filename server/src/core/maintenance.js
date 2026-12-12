@@ -9,7 +9,7 @@ import { nowStr, intOr, randomToken } from '../util.js';
 import { rejudge, judgeQueueStatus, failStalePending } from './judge.js';
 import { sandboxInfo, selftest, anomalies } from '../sandbox.js';
 
-// ---------- 后台任务状态 ----------
+// ---------- Background job status ----------
 const jobs = new Map();
 export function jobCreate(kind) {
   const id = randomToken(12);
@@ -35,7 +35,7 @@ export function jobBusy(kind) {
   return [...jobs.values()].some(j => j.kind === kind && j.state === 'running');
 }
 
-// ---------- 数据快照 ----------
+// ---------- Data snapshots ----------
 function safeRel(name) {
   let s = String(name || '').replace(/\\/g, '/');
   if (!s || s.startsWith('/') || /^[A-Za-z]:/.test(s) || s.includes('\0')) return null;
@@ -74,7 +74,7 @@ function importTables(srcDbPath) {
           try {
             const mx = db.prepare(`SELECT COALESCE(MAX(id),0) n FROM ${t}`).get().n;
             db.prepare('UPDATE sqlite_sequence SET seq=? WHERE name=?').run(mx, t);
-          } catch { /* 无自增列 */ }
+          } catch { /* no autoincrement column */ }
         }
       })();
     } finally { db.pragma('foreign_keys = ON'); }
@@ -155,7 +155,7 @@ export function importSnapshot(zipPath, jobId, deleteSource = false) {
     fs.rmSync(dest, { recursive: true, force: true });
     fs.cpSync(src, dest, { recursive: true, force: true });
   }
-  try { initDb(); } catch { /* 兼容旧快照 */ }
+  try { initDb(); } catch { /* compatibility with old snapshots */ }
   fs.rmSync(staging, { recursive: true, force: true });
   if (deleteSource) { try { fs.unlinkSync(zipPath); } catch { /* ignore */ } }
   jobProgress(jobId, 95, '刷新评测状态…');
@@ -163,7 +163,7 @@ export function importSnapshot(zipPath, jobId, deleteSource = false) {
   return { files: count, tables: tableNames(db).length };
 }
 
-// ---------- 在线更新 / 重启 ----------
+// ---------- Online update / restart ----------
 const UPDATE_REPO = process.env.HYWOJ_UPDATE_REPO || 'https://github.com/YANGRENRUIYRR/hywOJ.git';
 const UPDATE_BRANCH = process.env.HYWOJ_UPDATE_BRANCH || 'main';
 const RESTART_CMD = process.env.HYWOJ_RESTART_CMD || '';
@@ -227,12 +227,12 @@ export function scheduleRestart(delay = 3) {
         child.unref();
       }
       setTimeout(() => process.exit(0), 1200);
-    } catch { /* 重载失败时保持当前进程 */ }
+    } catch { /* keep the current process if reload fails */ }
   }, Math.max(0, delay) * 1000);
   return true;
 }
 
-// ---------- 编号前移 ----------
+// ---------- ID renumbering ----------
 const SHIFT_MAP = [
   ['submissions', 'uid', 'users', 'uid'], ['submissions', 'problem_id', 'problems', 'id'],
   ['submissions', 'contest_id', 'contests', 'id'], ['articles', 'uid', 'users', 'uid'],
@@ -321,7 +321,7 @@ function renameDataDirs(users, problems, subs) {
   twoPhase(pp);
 }
 
-// ---------- 批量重测 ----------
+// ---------- Bulk rejudge ----------
 export function listRejudgeTargets(kind, target = 0, statusFilter = '') {
   const where = ['1=1']; const args = [];
   if (kind === 'problem') { where.push('problem_id=?'); args.push(intOr(target)); }
@@ -338,7 +338,7 @@ export function startRejudgeJob(kind, target, label, statusFilter = '', jobId = 
   jobProgress(id, 0, `共 ${ids.length} 条提交`);
   let done = 0;
   for (const sid of ids) {
-    try { rejudge(sid); } catch { /* 单条失败不影响队列 */ }
+    try { rejudge(sid); } catch { /* one failure does not stop the queue */ }
     done++;
     if (done % 20 === 0) jobProgress(id, Math.floor(50 * done / ids.length), `已排队 ${done}/${ids.length}`);
   }
@@ -346,7 +346,7 @@ export function startRejudgeJob(kind, target, label, statusFilter = '', jobId = 
   return [true, { job: id, count: ids.length }];
 }
 
-// ---------- 沙箱自检 ----------
+// ---------- Sandbox self-check ----------
 export function sandboxBench() {
   const info = sandboxInfo();
   const checks = selftest();

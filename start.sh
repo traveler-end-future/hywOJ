@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hywOJ 启动脚本（Linux / macOS / Git Bash）
+# hywOJ launcher (Linux / macOS / Git Bash)
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -x "$PWD/.node/bin/node" ] && ! node -v 2>/dev/null | grep -q '^v22\.'; then

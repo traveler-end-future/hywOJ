@@ -155,7 +155,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, 'ok\n', { 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8');
   }
 
-  // 静态资源
+  // Static assets
   if (pathname.startsWith('/assets/') || pathname.startsWith('/static/') || pathname.startsWith('/katex/') || pathname.startsWith('/codemirror/')) {
     const rel = pathname.replace(/^\/(assets|static|katex|codemirror)\//, '');
     let fp = path.join(WEB_DIST, pathname.slice(1));
@@ -179,7 +179,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // 跨站 POST 防护
+    // Cross-site POST protection
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
       const origin = String(req.headers.origin || '');
       if (origin) {

@@ -1,7 +1,7 @@
-// 2^n 位掩码权限系统：每个权限占据一个独立的二进制位。
-// bit0 (2^0=1) 是超级管理员位：置位后隐式拥有全部管理权限，
-// 无需再标记后面的 bit。用户表以 perm_mask 为唯一权威来源；
-// 旧 perm_* 列只作为兼容镜像保留。
+// 2^n bitmask permission system: each permission occupies one binary bit.
+// bit0 (2^0=1) is the superadmin flag: setting it implicitly grants every
+// admin permission, so no other bits are needed. perm_mask is the only
+// source of truth; legacy perm_* columns remain as compatibility mirrors.
 export const SUPERADMIN_BIT = 1 << 0;
 
 export const PERMISSIONS = [
@@ -20,12 +20,12 @@ export const PERMISSIONS = [
 
 export const PERM_BITS = Object.fromEntries(PERMISSIONS.map(p => [p.key, p.bit]));
 export const ALL_PERM_MASK = PERMISSIONS.reduce((m, p) => m | p.bit, 0); // 2^11 - 1 = 2047
-// 普通可分配权限：不含超级管理员位与高级管理标记
+// Grantable permissions: excludes the superadmin bit and the senior-admin bit
 export const GRANTABLE_MASK = PERMISSIONS.filter(p => p.key !== 'senior' && p.key !== 'superadmin').reduce((m, p) => m | p.bit, 0);
-// 只能由超级管理员授予/撤销的位
+// Bits that only a superadmin may grant or revoke
 export const SUPER_ONLY_MASK = SUPERADMIN_BIT | PERM_BITS.backup | PERM_BITS.grant | PERM_BITS.senior;
 
-// 迁移用：改造前的位定义（bit0=problem … bit9=senior），整体比现在右移一位。
+// Migration only: old bit layout (bit0=problem ... bit9=senior), shifted one position right
 export const LEGACY_BITS = {
   problem: 1 << 0, contest: 1 << 1, discuss: 1 << 2, ticket: 1 << 3,
   solution: 1 << 4, rejudge: 1 << 5, submit: 1 << 6, backup: 1 << 7,
@@ -46,7 +46,7 @@ export function isSuperUser(user) {
   return Number.isFinite(saved) && (saved & SUPERADMIN_BIT) !== 0;
 }
 
-// 旧 perm_* 列折算成「改造前」的位定义（bit0=problem …），供一次性迁移使用。
+// Fold legacy perm_* columns into the old bit layout (bit0=problem ...) for the one-time migration.
 export function maskFromLegacyColumns(row, bits = PERM_BITS) {
   if (!row) return 0;
   let mask = 0;
@@ -104,7 +104,7 @@ export function maskFromInput(input, current = 0) {
     if (input[key]) mask |= bit;
     else mask &= ~bit;
   }
-  // 旧字段名兼容：perm_problem / perm_user …
+  // Backward compatibility for legacy field names: perm_problem / perm_user ...
   for (const [key, col] of Object.entries(LEGACY_COLUMNS)) {
     if (input[col] === undefined) continue;
     if (input[col]) mask |= PERM_BITS[key];

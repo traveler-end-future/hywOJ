@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo [hywOJ] 一键安装 - Node.js 22 LTS
 
-REM ---------- 1. 确保 Node.js 22 LTS ----------
+REM ---------- 1. Ensure Node.js 22 LTS ----------
 set "NEED_NODE=1"
 where node >nul 2>&1
 if %errorlevel%==0 (
@@ -48,7 +48,7 @@ for /f "delims=" %%v in ('node -v') do set "NODE_VER_NOW=%%v"
 for /f "delims=" %%v in ('npm -v') do set "NPM_VER_NOW=%%v"
 echo [hywOJ] Node.js !NODE_VER_NOW! / npm !NPM_VER_NOW! 就绪
 
-REM ---------- 2. 安装依赖 ----------
+REM ---------- 2. Install dependencies ----------
 echo [hywOJ] 安装后端依赖…
 pushd "%~dp0server"
 call npm install --no-audit --no-fund
@@ -60,7 +60,7 @@ pushd "%~dp0web"
 call npm install --no-audit --no-fund
 if errorlevel 1 ( popd & echo [hywOJ] 前端依赖安装失败 & exit /b 1 )
 
-REM ---------- 3. 构建前端 ----------
+REM ---------- 3. Build frontend ----------
 echo [hywOJ] 构建前端 SPA…
 call npm run build
 if errorlevel 1 ( popd & echo [hywOJ] 前端构建失败 & exit /b 1 )

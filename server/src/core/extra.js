@@ -10,7 +10,7 @@ import { createTicket } from './content.js';
 
 const USERNAME_COOLDOWN_DAYS = 30;
 
-// ---------- 用户：配额、改名、注销、处罚、批量 UID ----------
+// ---------- Users: quotas, rename, deactivation, penalties, bulk UID ----------
 export function quotaCheck(uid, kind) {
   const u = userRow(uid);
   if (!u) return [false, '用户不存在'];
@@ -64,12 +64,12 @@ export function adminRenameUser(actorUid, uid, newUsername, loose = true) {
   db.transaction(() => {
     db.prepare('UPDATE users SET username=? WHERE uid=?').run(name, uid);
     for (const [table, uidCol, nameCol] of renames) {
-      try { db.prepare(`UPDATE ${table} SET ${nameCol}=? WHERE ${uidCol}=?`).run(name, uid); } catch { /* 表可能不存在 */ }
+      try { db.prepare(`UPDATE ${table} SET ${nameCol}=? WHERE ${uidCol}=?`).run(name, uid); } catch { /* table may not exist */ }
     }
   })();
   const oldDir = path.join(USERS_DIR, `${uid}_${String(old).replace(/[\\/:*?"<>|]/g, '_')}`);
   const newDir = path.join(USERS_DIR, `${uid}_${name.replace(/[\\/:*?"<>|]/g, '_')}`);
-  try { if (oldDir !== newDir && fs.existsSync(oldDir)) fs.renameSync(oldDir, newDir); } catch { /* 占用时保留旧目录 */ }
+  try { if (oldDir !== newDir && fs.existsSync(oldDir)) fs.renameSync(oldDir, newDir); } catch { /* keep the old directory when it is in use */ }
   return [true, `用户名已改为 ${name}`];
 }
 
@@ -164,7 +164,7 @@ export function purgeUser(uid) {
     'vp_sessions', 'rating_history', 'sessions', 'punishments'];
   db.transaction(() => {
     for (const t of tables) {
-      try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* 无 uid 列 */ }
+      try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* no uid column */ }
     }
     try { db.prepare('DELETE FROM problem_list_items WHERE list_id NOT IN (SELECT id FROM problem_lists)').run(); } catch { /* ignore */ }
     db.prepare('DELETE FROM users WHERE uid=?').run(uid);
@@ -172,7 +172,7 @@ export function purgeUser(uid) {
   return true;
 }
 
-// ---------- 咕值 / Rating ----------
+// ---------- Guzhi / Rating ----------
 const DIFF_INDEX = { '入门': 1, '简单': 2, '中等': 4, '困难': 6, '硬核': 8 };
 function diffIndex(d) { return DIFF_INDEX[String(d || '')] || 2; }
 function daysSince(s) {
@@ -244,7 +244,7 @@ export function ensureGuzhi(uid, force = false) {
   const u = userRow(uid);
   if (!u) return null;
   if (!force && u.guzhi_updated && daysSince(u.guzhi_updated) < 7) {
-    try { return JSON.parse(u.guzhi_detail); } catch { /* 重算 */ }
+    try { return JSON.parse(u.guzhi_detail); } catch { /* recalculate */ }
   }
   return calcGuzhi(uid, true);
 }
@@ -299,7 +299,7 @@ export function resetVp(ct, user) {
   return true;
 }
 
-// ---------- 工单审批 ----------
+// ---------- Ticket approval ----------
 export function approvePermTicket(tid, actor) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(tid));
   if (!t || t.kind !== 'permission') return [false, '工单不存在或不是权限变更工单'];
@@ -362,7 +362,7 @@ export function approvePublishTicket(tid, actor) {
   return [true, msg];
 }
 
-// ---------- 题单条目 ----------
+// ---------- Problem set items ----------
 export function updateProblemList(actor, id, patch) {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');

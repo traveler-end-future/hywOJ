@@ -12,7 +12,7 @@ function notifyMentions(text, kind, title, link, actor) {
   }
 }
 
-// ---------- 讨论区 ----------
+// ---------- Discussion ----------
 export function listDiscussions({ board = '', problemId = 0, page = 1, size = 20 } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   const where = ['1=1']; const args = [];
@@ -91,7 +91,7 @@ export function deleteReply(user, id) {
   return true;
 }
 
-// ---------- 专栏 ----------
+// ---------- Columns ----------
 export function listArticles({ category = '', q = '', page = 1, size = 20, includeHidden = false } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   const where = ["COALESCE(audit_status,'') IN ('','approved')"]; const args = [];
@@ -157,7 +157,7 @@ export function auditArticle(user, id, approve, note = '') {
   return true;
 }
 
-// ---------- 工单 ----------
+// ---------- Tickets ----------
 export function listTickets(user, { status = '', page = 1, size = 20, mine = false } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   const where = ['1=1']; const args = [];
@@ -243,7 +243,7 @@ export function deleteTicket(user, id) {
   return true;
 }
 
-// ---------- 题单 ----------
+// ---------- Problem sets ----------
 export function listProblemLists(user) {
   const rows = db.prepare("SELECT * FROM problem_lists WHERE domain='public' OR owner_uid=? ORDER BY id DESC").all(user?.uid || 0);
   return rows.map(l => ({ ...l, count: db.prepare('SELECT COUNT(*) n FROM problem_list_items WHERE list_id=?').get(l.id).n }));

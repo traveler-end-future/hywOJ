@@ -41,7 +41,7 @@ export function register(username, password, nickname = '', ip = '') {
   const info = db.prepare('INSERT INTO users(username,nickname,salt,password_hash,last_ip,last_ip_lan,last_login_at) VALUES(?,?,?,?,?,?,?)')
     .run(name, nickname || name, salt, hashed, String(ip || ''), isPrivateIp(ip) ? 1 : 0, nowStr());
   const uid = Number(info.lastInsertRowid);
-  // 第一个注册的账号即超级管理员：只标记 2^0 位，后面的管理位由该位隐含。
+  // The first registered account is the superadmin: only bit 2^0 is set; all admin bits are implied by it.
   if (uid === 1) db.prepare('UPDATE users SET is_admin=1, perm_mask=? WHERE uid=1').run(SUPERADMIN_BIT);
   else if (uidBanned(uid)) {
     db.prepare("UPDATE users SET is_banned=1,banned_at=?,self_banned=0 WHERE uid=?").run(nowStr(), uid);

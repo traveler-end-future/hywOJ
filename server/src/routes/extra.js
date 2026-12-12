@@ -28,7 +28,7 @@ function ticketPerm(ctx) {
 }
 
 export function registerExtraRoutes(r) {
-  // ---------- 个人账号 ----------
+  // ---------- Personal account ----------
   r.post('/api/me/rename', ctx => {
     const u = needLogin(ctx);
     const [okay, msg] = renameSelf(u.uid, ctx.body.username, ctx.body.password);
@@ -51,7 +51,7 @@ export function registerExtraRoutes(r) {
   r.get('/api/users/with-ip', ctx => { needPerm(ctx, 'ticket'); return ok({ rows: usersWithIp() }); });
   r.post('/api/users/:uid/quota', ctx => { const u = needLogin(ctx); const [okay, msg] = quotaCheck(u.uid, ctx.body.kind); return ok({ ok: okay, message: msg }); });
 
-  // ---------- 管理员：账号增强 ----------
+  // ---------- Admin: account enhancements ----------
   r.post('/api/admin/users/:uid/rename', ctx => {
     needPerm(ctx, 'ticket');
     const [okay, msg] = adminRenameUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.username, true);
@@ -75,7 +75,7 @@ export function registerExtraRoutes(r) {
     return ok({ count: n });
   });
 
-  // ---------- 工单审批 ----------
+  // ---------- Ticket approval ----------
   r.post('/api/tickets/:id/approve-perm', ctx => {
     needPerm(ctx, 'ticket');
     const [okay, msg] = approvePermTicket(parseId(ctx, 'id'), ctx.user);
@@ -97,7 +97,7 @@ export function registerExtraRoutes(r) {
     return ok({ ok: true });
   });
 
-  // ---------- 题单维护 ----------
+  // ---------- Problem list maintenance ----------
   r.put('/api/problem-lists/:id', ctx => {
     const u = needLogin(ctx);
     updateProblemList(u, parseId(ctx, 'id'), ctx.body);
@@ -123,7 +123,7 @@ export function registerExtraRoutes(r) {
     return ok({ ids: db.prepare("SELECT DISTINCT problem_id FROM submissions WHERE uid=? AND status='AC'").all(u.uid).map(r => r.problem_id) });
   });
 
-  // ---------- 比赛增强 ----------
+  // ---------- Contest enhancements ----------
   r.post('/api/contests/:cid/vp/reset', ctx => {
     const u = needLogin(ctx);
     const ct = getContest(u, parseId(ctx, 'cid'));
@@ -137,13 +137,13 @@ export function registerExtraRoutes(r) {
     return ok({ blocked, reason });
   });
 
-  // ---------- Markdown 预览 ----------
+  // ---------- Markdown preview ----------
   r.post('/api/md-preview', ctx => {
     needLogin(ctx);
     return ok({ html: String(ctx.body.text || '').slice(0, 500000) });
   });
 
-  // ---------- 批量重测任务 ----------
+  // ---------- Bulk rejudge jobs ----------
   r.get('/api/admin/rejudge-jobs', ctx => { needPerm(ctx, 'rejudge'); return ok(jobSnapshot(ctx.query.job)); });
   r.post('/api/admin/rejudge-jobs', ctx => {
     needPerm(ctx, 'rejudge');
@@ -153,7 +153,7 @@ export function registerExtraRoutes(r) {
     return ok(result, { status: 201 });
   });
 
-  // ---------- 快照任务 ----------
+  // ---------- Snapshot jobs ----------
   r.get('/api/admin/snapshot-jobs', ctx => { needPerm(ctx, 'backup'); return ok(jobSnapshot(ctx.query.job)); });
   r.post('/api/admin/snapshot-jobs', ctx => {
     needPerm(ctx, 'backup');
@@ -187,7 +187,7 @@ export function registerExtraRoutes(r) {
     return ok({ job }, { status: 201 });
   });
 
-  // ---------- 更新服务 / 重启 / 编号前移 ----------
+  // ---------- Service update / restart / ID renumbering ----------
   r.get('/api/admin/update-info', ctx => { needPerm(ctx, 'backup'); return ok(repoInfo()); });
   r.post('/api/admin/update', ctx => {
     needPerm(ctx, 'backup');
@@ -213,12 +213,12 @@ export function registerExtraRoutes(r) {
     superOnly(ctx);
     if (String(ctx.body.password) !== '数据前移') fail('口令不正确', 403);
     const result = renumberAll();
-    try { db.exec('VACUUM'); } catch { /* 忽略 VACUUM 失败 */ }
+    try { db.exec('VACUUM'); } catch { /* ignore VACUUM failures */ }
     return ok({ result });
   });
   r.get('/api/admin/sandbox-bench', ctx => { needPerm(ctx, 'rejudge'); return ok(sandboxBench()); });
 
-  // ---------- 权限位定义 ----------
+  // ---------- Permission bit definitions ----------
   r.get('/api/me/permissions', async ctx => {
     needLogin(ctx);
     const { PERMISSIONS, ALL_PERM_MASK, SUPER_ONLY_MASK, permMask } = await import('../auth.js');

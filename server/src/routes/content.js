@@ -11,7 +11,7 @@ import { db } from '../db.js';
 import { intOr } from '../util.js';
 
 export function registerContentRoutes(r) {
-  // 讨论区
+  // Discussion
   r.get('/api/discussions', ctx => ok(listDiscussions({ board: ctx.query.board, problemId: ctx.query.problem_id, page: ctx.query.page, size: ctx.query.size })));
   r.get('/api/discussions/:id', ctx => ok(getDiscussion(parseId(ctx, 'id'))));
   r.post('/api/discussions', ctx => { const u = needLogin(ctx); return ok({ id: createDiscussion(u, ctx.body) }, { status: 201 }); });
@@ -21,7 +21,7 @@ export function registerContentRoutes(r) {
   r.del('/api/discussions/:id', ctx => { const u = needLogin(ctx); deleteDiscussion(u, parseId(ctx, 'id')); return ok({ ok: true }); });
   r.del('/api/replies/:id', ctx => { const u = needLogin(ctx); deleteReply(u, parseId(ctx, 'id')); return ok({ ok: true }); });
 
-  // 专栏
+  // Columns
   r.get('/api/articles', ctx => {
     const u = ctx.user;
     const mgr = u && (Number(u.uid) === 1 || hasPerm(u, 'solution'));
@@ -46,7 +46,7 @@ export function registerContentRoutes(r) {
     return ok({ ok: true });
   });
 
-  // 工单
+  // Tickets
   r.get('/api/tickets', ctx => { const u = needLogin(ctx); return ok(listTickets(u, { status: ctx.query.status, page: ctx.query.page, size: ctx.query.size, mine: ctx.query.mine === '1' })); });
   r.get('/api/tickets/:id', ctx => { const u = needLogin(ctx); return ok(getTicket(u, parseId(ctx, 'id'))); });
   r.post('/api/tickets', ctx => { const u = needLogin(ctx); return ok({ id: createTicket(u, ctx.body) }, { status: 201 }); });
@@ -55,7 +55,7 @@ export function registerContentRoutes(r) {
   r.post('/api/tickets/:id/close', ctx => { needPerm(ctx, 'ticket'); closeTicketTree(ctx.user, parseId(ctx, 'id'), ctx.body.note); return ok({ ok: true }); });
   r.del('/api/tickets/:id', ctx => { const u = needLogin(ctx); deleteTicket(u, parseId(ctx, 'id')); return ok({ ok: true }); });
 
-  // 题单
+  // Problem lists
   r.get('/api/problem-lists', ctx => ok({ lists: listProblemLists(ctx.user) }));
   r.get('/api/problem-lists/:id', ctx => ok(getProblemList(ctx.user, parseId(ctx, 'id'))));
   r.post('/api/problem-lists', ctx => { const u = needLogin(ctx); return ok({ id: createProblemList(u, ctx.body) }, { status: 201 }); });

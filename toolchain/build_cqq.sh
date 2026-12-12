@@ -1,8 +1,8 @@
 #!/bin/sh
-# 构建 ++C 编译器（Linux 版 ++g）。
-#   用法：sh toolchain/build_cqq.sh
-#   产物：toolchain/++g（server/src/core/judge.js 的 ++g 默认就指向它）
-# 需要 g++（支持 -std=c++14）与 gcc；可用 CXX 环境变量指定别的 C++ 编译器。
+# Build the ++C compiler (++g for Linux).
+#   Usage: sh toolchain/build_cqq.sh
+#   Output: toolchain/++g (the default ++g path in server/src/core/judge.js)
+# Requires g++ (with -std=c++14) and gcc; set CXX to use a different C++ compiler.
 set -e
 cd "$(dirname "$0")"
 
