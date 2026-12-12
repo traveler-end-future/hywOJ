@@ -6,6 +6,7 @@ if [ -x "$PWD/.node/bin/node" ] && ! node -v 2>/dev/null | grep -q '^v22\.'; the
   export PATH="$PWD/.node/bin:$PWD/.node:$PATH"
 fi
 export NODE_ENV="${NODE_ENV:-production}"
+export HYWOJ_PORT="${HYWOJ_PORT:-8000}"
 export HYWOJ_PAINT_VERIFY_TOKEN="${HYWOJ_PAINT_VERIFY_TOKEN:-hywoj-paint-local}"
 
 export RUSTUP_HOME="${RUSTUP_HOME:-$PWD/.rust/rustup}"

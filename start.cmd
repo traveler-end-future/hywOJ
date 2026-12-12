@@ -6,6 +6,7 @@ if exist "%~dp0.node\node.exe" (
   if errorlevel 1 set "PATH=%~dp0.node;%PATH%"
 )
 set "NODE_ENV=production"
+if not defined HYWOJ_PORT set "HYWOJ_PORT=8000"
 set "HYWOJ_PAINT_VERIFY_TOKEN=hywoj-paint-local"
 set "RUSTUP_HOME=%~dp0.rust\rustup"
 set "CARGO_HOME=%~dp0.rust\cargo"
