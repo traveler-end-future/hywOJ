@@ -41,7 +41,7 @@ function Topbar() {
   useEffect(() => {
     const el = activeRef.current;
     const box = navRef.current;
-    if (!el || !box) return;
+    if (!el || !box) { setIndicator({ x: 0, w: 0 }); return; }
     setIndicator({ x: el.offsetLeft, w: el.offsetWidth });
   }, [loc.pathname, me, site]);
 

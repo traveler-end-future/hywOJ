@@ -39,7 +39,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 800; font-size: 20px; letter-spacing: .3px; white-space: nowrap; }
 .brand:hover { color: #fff; }
 .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: rgba(255,255,255,.18); display: grid; place-items: center; font-size: 16px; border: 1px solid rgba(255,255,255,.3); }
-.nav { display: flex; align-items: center; gap: 2px; height: 100%; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.nav { position: relative; display: flex; align-items: center; gap: 2px; height: 100%; flex: 1; overflow-x: auto; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
 .nav-link {
   position: relative; color: rgba(255,255,255,.82); padding: 8px 13px; border-radius: 9px;
@@ -47,7 +47,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .nav-link:hover { color: #fff; background: rgba(255,255,255,.12); }
 .nav-link.active { color: #fff; font-weight: 600; }
-.nav-indicator { position: absolute; bottom: 3px; height: 3px; border-radius: 3px; background: #fff; box-shadow: 0 0 12px rgba(255,255,255,.8); }
+.nav-indicator { position: absolute; left: 0; bottom: 3px; height: 3px; border-radius: 3px; background: #fff; box-shadow: 0 0 12px rgba(255,255,255,.8); pointer-events: none; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .tb-btn { border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.12); color: #fff; padding: 7px 13px; border-radius: 9px; cursor: pointer; white-space: nowrap; transition: all .2s; }
 .tb-btn:hover { background: rgba(255,255,255,.24); transform: translateY(-1px); }
