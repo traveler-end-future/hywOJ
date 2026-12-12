@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { submit as doSubmit, submissionView, rejudge, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge } from '../core/judge.js';
-import { hasPerm, canManage } from '../auth.js';
+import { hasPerm, canManage, isSuperUser } from '../auth.js';
 import { RUN_MIN_GAP } from '../config.js';
 
 const lastRun = new Map();
@@ -34,7 +34,7 @@ export function registerJudgeRoutes(r) {
     const row = db.prepare('SELECT * FROM submissions WHERE id=?').get(parseId(ctx, 'sid'));
     if (!row) fail('提交记录不存在', 404);
     const p = db.prepare('SELECT domain,owner_uid FROM problems WHERE id=?').get(row.problem_id);
-    const owner = ctx.user && (Number(ctx.user.uid) === Number(row.uid) || Number(ctx.user.uid) === 1 || (p && Number(ctx.user.uid) === Number(p.owner_uid)) || hasPerm(ctx.user, 'submit'));
+    const owner = ctx.user && (Number(ctx.user.uid) === Number(row.uid) || isSuperUser(ctx.user) || (p && Number(ctx.user.uid) === Number(p.owner_uid)) || hasPerm(ctx.user, 'submit'));
     const out = submissionView(row, { withCode: !!owner });
     if (!owner) { delete out.code; delete out.detail_obj; out.detail = ''; }
     return ok({ submission: out });

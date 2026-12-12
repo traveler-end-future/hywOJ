@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DB_PATH, DATA, SANDBOX_LOG } from './config.js';
-import { maskFromLegacy, LEGACY_COLUMNS, PERM_BITS } from './permissions.js';
+import { maskFromLegacy, maskFromLegacyColumns, LEGACY_BITS, LEGACY_ALL_MASK, LEGACY_COLUMNS, PERM_BITS, SUPERADMIN_BIT, ALL_PERM_MASK, isSuperUser } from './permissions.js';
 
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -247,19 +247,38 @@ export function initDb() {
       if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
     }
   }
-  // 权限位掩码迁移：旧 perm_* 列（含 perm_user 别名）一次性折算成 2^n 位，
-  // 之后 perm_mask 为权威值，旧列继续作为镜像同步写入。
+  // 一次性迁移：新增 bit0=superadmin 后，其它权限位整体左移一位。
+  // 旧 perm_mask / perm_* 列按改造前的位定义解析，折算后写入新位定义。
+  const superMigrated = path.join(DATA, '.perm_superadmin_migrated');
+  if (!fs.existsSync(superMigrated)) {
+    const users = db.prepare('SELECT * FROM users').all();
+    const migrate = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');
+    const sync = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
+    for (const u of users) {
+      const oldSaved = Number(u.perm_mask) || 0;
+      const oldLegacy = maskFromLegacyColumns(u, LEGACY_BITS) & LEGACY_ALL_MASK;
+      const oldMask = oldSaved > 0 ? oldSaved : oldLegacy;
+      const shifted = ((oldMask << 1) & (ALL_PERM_MASK & ~SUPERADMIN_BIT)) |
+        ((Number(u.uid) === 1 || u.is_admin) ? SUPERADMIN_BIT : 0);
+      migrate.run(shifted, u.uid);
+      const vals = Object.entries(LEGACY_COLUMNS).map(([key]) => (shifted & PERM_BITS[key]) ? 1 : 0);
+      sync.run(...vals, (shifted & PERM_BITS.senior) ? 1 : 0, u.uid);
+    }
+    fs.writeFileSync(superMigrated, '1');
+  }
+  // 常规同步：perm_mask 为权威值，旧 perm_* 列继续作为兼容镜像。
   const users = db.prepare('SELECT * FROM users').all();
-  const migrate = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');
-  const sync = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
+  const syncMirror = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
+  const fixMask = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');
   for (const u of users) {
-    const legacy = maskFromLegacy(u);
     const saved = Number(u.perm_mask) || 0;
-    const mask = saved > 0 ? saved : legacy;
-    if (mask !== saved || mask !== legacy) {
-      migrate.run(mask, u.uid);
-      const vals = Object.entries(LEGACY_COLUMNS).map(([key]) => (mask & PERM_BITS[key]) ? 1 : 0);
-      sync.run(...vals, (mask & PERM_BITS.senior) ? 1 : 0, u.uid);
+    const mask = saved > 0 ? saved : maskFromLegacy(u);
+    if (u.perm_mask !== mask) fixMask.run(mask, u.uid);
+    const vals = Object.entries(LEGACY_COLUMNS).map(([key]) => (mask & PERM_BITS[key]) ? 1 : 0);
+    const senior = (mask & PERM_BITS.senior) ? 1 : 0;
+    const oldVals = Object.values(LEGACY_COLUMNS).map(c => u[c] ? 1 : 0);
+    if (u.is_senior !== senior || vals.some((v, i) => v !== oldVals[i])) {
+      syncMirror.run(...vals, senior, u.uid);
     }
   }
   db.prepare("UPDATE users SET credit=100 WHERE credit IS NULL").run();

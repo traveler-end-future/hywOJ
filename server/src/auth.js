@@ -9,7 +9,7 @@ import {
 export {
   PERMISSIONS, PERM_BITS, ALL_PERM_MASK, GRANTABLE_MASK, SUPER_ONLY_MASK, isSuperUser,
 };
-export const SUPER_ONLY_PERMS = ['backup', 'grant', 'senior'];
+export const SUPER_ONLY_PERMS = ['superadmin', 'backup', 'grant', 'senior'];
 export const PERM_KEYS = PERMISSIONS.map(p => p.key);
 
 export function userRow(uid) {
@@ -52,7 +52,12 @@ export function permCount(user) { return popcount(permMask(user) & GRANTABLE_MAS
 
 export function getPermInfo(user) {
   const mask = permMask(user);
-  return { uid: Number(user?.uid) || 0, mask, perms: permsObject(mask), names: PERMISSIONS.filter(p => mask & p.bit).map(p => p.key), level: userLevel(user) };
+  const stored_mask = (Number(user?.perm_mask) || 0) & ALL_PERM_MASK;
+  return {
+    uid: Number(user?.uid) || 0, mask, stored_mask,
+    perms: permsObject(mask), names: PERMISSIONS.filter(p => mask & p.bit).map(p => p.key),
+    level: userLevel(user), superuser: isSuperUser(user),
+  };
 }
 
 export function manageRank(user) {

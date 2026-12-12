@@ -1,6 +1,6 @@
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking } from '../core/contests.js';
-import { hasPerm } from '../auth.js';
+import { hasPerm, isSuperUser } from '../auth.js';
 import { db } from '../db.js';
 
 export function registerContestRoutes(r) {
@@ -16,7 +16,7 @@ export function registerContestRoutes(r) {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
     const s = contestSettings(ct);
     const vp = ctx.user ? activeVp(ct.id, ctx.user.uid) : null;
-    const mgr = ctx.user && (Number(ctx.user.uid) === 1 || hasPerm(ctx.user, 'contest'));
+    const mgr = ctx.user && (isSuperUser(ctx.user) || hasPerm(ctx.user, 'contest'));
     return ok({ contest: ct, settings: s, phase: contestPhase(ct), vp: vp ? { id: vp.id, start_at: vp.start_at, end_at: vp.end_at } : null, editable: !!mgr || (ctx.user && Number(ctx.user.uid) === Number(ct.owner_uid)) });
   });
 

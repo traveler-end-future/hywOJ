@@ -4,7 +4,7 @@ import { db, setting, setSetting } from '../db.js';
 import { DATA, SNAPSHOT_DIR, BASE } from '../config.js';
 import { nowStr, intOr, ValueError, hashPassword } from '../util.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo } from '../auth.js';
+import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo, isSuperUser } from '../auth.js';
 import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK } from '../permissions.js';
 import { listUsers, publicUser, banUser, muteUser, punish, revokePunish } from '../core/users.js';
 
@@ -39,14 +39,14 @@ export function registerAdminRoutes(r) {
 
   r.get('/api/admin/settings', ctx => {
     needLogin(ctx);
-    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以查看站点设置', 403);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以查看站点设置', 403);
     const rows = db.prepare('SELECT key,value FROM settings').all();
     return ok({ settings: Object.fromEntries(rows.map(x => [x.key, x.value])) });
   });
 
   r.post('/api/admin/settings', ctx => {
     needLogin(ctx);
-    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以修改站点设置', 403);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以修改站点设置', 403);
     for (const [k, v] of Object.entries(ctx.body || {})) {
       if (!/^[a-z_]{1,40}$/.test(k)) continue;
       setSetting(k, String(v).slice(0, 4000));
@@ -83,9 +83,9 @@ export function registerAdminRoutes(r) {
 
   r.post('/api/admin/users/:uid/senior', ctx => {
     needLogin(ctx);
-    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以指定高级管理', 403);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以指定高级管理', 403);
     const uid = parseId(ctx, 'uid');
-    if (uid === 1) fail('该账号不能设置为高级管理', 400);
+    if (isSuperUser(userRow(uid))) fail('该账号不能设置为高级管理', 400);
     db.prepare('UPDATE users SET is_senior=? WHERE uid=?').run(ctx.body.on ? 1 : 0, uid);
     return ok({ ok: true });
   });
@@ -111,7 +111,7 @@ export function registerAdminRoutes(r) {
   r.del('/api/admin/users/:uid', ctx => {
     needPerm(ctx, 'ticket');
     const uid = parseId(ctx, 'uid');
-    if (!ctx.user.is_senior && Number(ctx.user.uid) !== 1) fail('只有高级管理可以永久删除账号', 403);
+    if (!ctx.user.is_senior && !isSuperUser(ctx.user)) fail('只有高级管理可以永久删除账号', 403);
     const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
     if (!o) fail(msg, 403);
     for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'tickets', 'sessions']) {
@@ -168,20 +168,20 @@ export function registerAdminRoutes(r) {
     return ok(null, { file: { path: fp, filename: name } });
   });
   r.post('/api/admin/snapshots/import', ctx => {
-    if (Number(ctx.user.uid) !== 1 || !ctx.user.is_senior) fail('只有超级管理员或高级管理（持备份权限）可以导入快照', 403);
+    if (!isSuperUser(ctx.user) && !ctx.user.is_senior) fail('只有超级管理员或高级管理（持备份权限）可以导入快照', 403);
     if (ctx.body.password !== '覆盖导入') fail('口令不正确', 403);
     return ok({ ok: true, message: '请通过 install 脚本或手工解压快照到 data/ 后重启服务' });
   });
 
   r.post('/api/admin/reset', ctx => {
-    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以清空数据', 403);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以清空数据', 403);
     if (ctx.body.password !== '清空数据') fail('口令不正确', 403);
     return ok({ ok: true, message: '请停止服务后删除 data/oj.db 并重启' });
   });
 
   r.get('/api/admin/system', ctx => {
     needLogin(ctx);
-    if (!(Number(ctx.user.uid) === 1 || hasPerm(ctx.user, 'backup'))) fail('没有权限', 403);
+    if (!isSuperUser(ctx.user) && !hasPerm(ctx.user, 'backup')) fail('没有权限', 403);
     return ok({ node: process.version, platform: process.platform, uptime: process.uptime(), cwd: BASE, git: fs.existsSync(path.join(BASE, '.git')) });
   });
 }

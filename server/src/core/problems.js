@@ -3,7 +3,7 @@ import path from 'node:path';
 import { db } from '../db.js';
 import { PROBLEMS_DIR, MB, CASE_MAX_FILE, CASE_MAX_TOTAL } from '../config.js';
 import { nowStr, intOr, ValueError, humanSize } from '../util.js';
-import { hasPerm, userRow, canManage } from '../auth.js';
+import { hasPerm, userRow, canManage, isSuperUser } from '../auth.js';
 
 const ST_ORDER = [
   ['题目背景', 'background'], ['题目描述', 'description'], ['输入格式', 'input_desc'],
@@ -104,8 +104,8 @@ export function canEditProblem(user, pid, ownerUid = null) {
   const st = getProblemLock(pid);
   const own = ownerUid === null ? st.owner_uid : intOr(ownerUid);
   if (uid && uid === own) return [true, ''];
-  if (!(uid === 1 || hasPerm(user, 'problem'))) return [false, '只有出题人或题目管理员可以操作'];
-  if (!st.locked || uid === 1 || uid === st.by || canManage(user, st.by)) return [true, ''];
+  if (!(isSuperUser(user) || hasPerm(user, 'problem'))) return [false, '只有出题人或题目管理员可以操作'];
+  if (!st.locked || isSuperUser(user) || uid === st.by || canManage(user, st.by)) return [true, ''];
   return [false, `这道题已被题目管理员锁定（锁定人 UID ${st.by}，级别不低于你），只有出题人与更高层管理员可以修改或解锁`];
 }
 
@@ -114,7 +114,7 @@ export function canViewProblem(user, p) {
   const domain = p.domain || 'public';
   if (domain === 'public') return true;
   if (!user) return false;
-  if (uid === 1 || hasPerm(user, 'problem')) return true;
+  if (isSuperUser(user) || hasPerm(user, 'problem')) return true;
   if (uid === Number(p.owner_uid)) return true;
   return domain === 'link';
 }

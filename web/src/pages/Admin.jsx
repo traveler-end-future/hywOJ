@@ -95,7 +95,7 @@ export default function Admin() {
           ))}
         </div> : '加载中…'}
         <div className="divider" />
-        <div className="meta">当前权限掩码：{hex(me?.perm_mask || 0)} · 身份：{{ super: '超级管理员', senior: '高级管理', admin: '管理员', user: '普通用户' }[me?.level]}</div>
+        <div className="meta">当前存储掩码：{hex(me?.stored_perm_mask ?? me?.perm_mask ?? 0)} · 有效权限：{me?.level === 'super' ? '全部' : hex(me?.perm_mask || 0)} · 身份：{{ super: '超级管理员', senior: '高级管理', admin: '管理员', user: '普通用户' }[me?.level]}</div>
       </Card>}
 
       {tab === 'users' && <>
@@ -105,7 +105,7 @@ export default function Admin() {
             <tbody>{users.users?.map(u => <tr key={u.uid}>
               <td className="num">{u.uid}</td><td><UserLink uid={u.uid} name={u.username} nickname={u.nickname} /></td>
               <td className="meta">{{ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' }[u.level]}</td>
-              <td className="num meta">{hex(u.perm_mask)}</td>
+              <td className="num meta">{hex(u.stored_perm_mask ?? u.perm_mask)}</td>
               <td className="num">{u.rating}</td>
               <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}</td>
               <td><div className="row wrap">
@@ -294,20 +294,25 @@ export default function Admin() {
       </Card>}
     </div>
 
-    {permUser && permInfo && <Modal title={`权限分配 · ${permUser.username} · ${hex(permInfo.mask)}`} onClose={() => { setPermUser(null); setPermInfo(null); }} width={640}>
-      <div className="meta" style={{ marginBottom: 10 }}>权限掩码按 2^n 编码：每一位对应一项权限，超管恒为全 1。备份、分配权限与高级管理只有 UID 1 能改。</div>
+    {permUser && permInfo && <Modal title={`权限分配 · ${permUser.username} · ${hex(permInfo.stored_mask ?? permInfo.mask)}`} onClose={() => { setPermUser(null); setPermInfo(null); }} width={640}>
+      <div className="meta" style={{ marginBottom: 10 }}>权限掩码按 2^n 编码：bit0（2^0=1）为超级管理员，只需这一位即隐式拥有全部管理权限；其余位无需标记。带锁的位只有超管能改。</div>
       <div className="grid cols-2">
-        {permDefs.map(p => <label key={p.key} className="row" title={p.desc} style={{ opacity: p.super_only && me?.level !== 'super' ? .55 : 1 }}>
-          <input type="checkbox" disabled={p.super_only && me?.level !== 'super'} checked={!!(permInfo.mask & p.bit)}
-            onChange={e => setPermInfo(o => ({ ...o, mask: e.target.checked ? o.mask | p.bit : o.mask & ~p.bit }))} />
+        {permDefs.sort((a, b) => a.bit - b.bit).map(p => <label key={p.key} className="row" title={p.desc} style={{ opacity: p.super_only && !permInfo.superuser && me?.level !== 'super' ? .55 : 1 }}>
+          <input type="checkbox" disabled={(p.super_only && me?.level !== 'super') || (p.key === 'superadmin' && permUser.uid === 1)}
+            checked={!!((permInfo.stored_mask ?? permInfo.mask) & p.bit)}
+            onChange={e => setPermInfo(o => {
+              const cur = o.stored_mask ?? o.mask;
+              const next = e.target.checked ? cur | p.bit : cur & ~p.bit;
+              return { ...o, stored_mask: next, mask: next };
+            })} />
           <span>{p.name}</span><span className="meta">2^{Math.log2(p.bit)}</span>
         </label>)}
       </div>
       <div className="divider" />
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="meta">数值：{permInfo.mask} · 十六进制：{hex(permInfo.mask)}</span>
+        <span className="meta">存储掩码：{permInfo.stored_mask ?? permInfo.mask} · {hex(permInfo.stored_mask ?? permInfo.mask)} · 有效权限：{permInfo.superuser ? '全部' : hex(permInfo.mask)}</span>
         <button className="btn primary" onClick={() => call(async () => {
-          await post(`/admin/users/${permUser.uid}/perms`, { mask: permInfo.mask });
+          await post(`/admin/users/${permUser.uid}/perms`, { mask: permInfo.stored_mask ?? permInfo.mask });
           setPermUser(null); setPermInfo(null);
         }, '权限已更新')}>保存权限</button>
       </div>
