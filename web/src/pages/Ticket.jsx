@@ -9,9 +9,21 @@ export default function Ticket() {
   const { me, toast } = useApp();
   const [data, setData] = useState(null);
   const [content, setContent] = useState('');
+  const [childId, setChildId] = useState('');
 
   const load = () => get(`/tickets/${id}`).then(setData).catch(e => toast(e.message, 'error'));
   useEffect(() => { load(); }, [id]);
+
+  async function linkChild() {
+    if (!childId.trim()) return;
+    try { await post(`/tickets/${id}/link-child`, { child_id: childId.trim() }); setChildId(''); toast('已关联子工单', 'success'); load(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+  async function unlinkChild(cid) {
+    if (!confirm('解除该子工单关联？')) return;
+    try { await post(`/tickets/${id}/unlink-child`, { child_id: cid }); toast('已解除关联', 'success'); load(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
 
   async function reply() {
     try { await post(`/tickets/${id}/reply`, { content }); setContent(''); toast('回复成功', 'success'); load(); }
@@ -42,17 +54,29 @@ export default function Ticket() {
       }}>通过文章审核</button>}
     </div>}>
       <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {t.created_at} · 类型 {t.kind}</div>
-      <Markdown text={t.content} />
-      {data.children?.length > 0 && <div className="divider">
-        <div className="meta">关联子工单</div>
-        {data.children.map(c => <div key={c.id}><Link to={`/ticket/${c.id}`}>#{c.id} {c.title}</Link></div>)}
+      <Markdown text={t.content} mentions />
+      {data.parent && <div className="rulebox" style={{ marginTop: 10 }}>
+        母工单：<Link to={`/ticket/${data.parent.id}`}>#{data.parent.id} {data.parent.title}</Link>
+        <span className="tag">{data.parent.status === 'open' ? '待处理' : data.parent.status === 'closed' ? '已关闭' : '处理中'}</span>
+      </div>}
+      {(data.children?.length > 0 || me) && <div className="divider">
+        <div className="meta">子工单（{data.children?.length || 0}）</div>
+        {data.children?.map(c => <div key={c.id} className="row" style={{ justifyContent: 'space-between' }}>
+          <span><Link to={`/ticket/${c.id}`}>#{c.id} {c.title}</Link> <span className="tag">{c.status === 'open' ? '待处理' : c.status === 'closed' ? '已关闭' : '处理中'}</span></span>
+          <button className="btn sm ghost" onClick={() => unlinkChild(c.id)}>解除</button>
+        </div>)}
+        {me && <div className="row" style={{ marginTop: 8 }}>
+          <input className="input" style={{ maxWidth: 220 }} placeholder="输入子工单号" value={childId} onChange={e => setChildId(e.target.value)} />
+          <button className="btn sm" onClick={linkChild} disabled={!childId.trim()}>关联子工单</button>
+        </div>}
+        <p className="meta" style={{ marginTop: 6 }}>关联后整棵工单树的状态与关单留言同步，双方作者都会收到提醒。</p>
       </div>}
     </Card>
 
     <Card title={`回复（${data.replies.length}）`}>
       {data.replies.map(r => <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
         <div className="meta"><UserLink uid={r.uid} name={r.username} /> {r.is_admin ? <span className="tag">管理员</span> : null} · {r.created_at}</div>
-        <Markdown text={r.content} />
+        <Markdown text={r.content} mentions />
       </div>)}
       {me && <><div className="divider" />
         <textarea className="textarea" placeholder="写下回复…（支持 Markdown）" value={content} onChange={e => setContent(e.target.value)} />

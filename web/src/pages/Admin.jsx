@@ -6,8 +6,8 @@ import { Card, Modal, Pager, Empty, StatusTag, UserLink } from '../components/Co
 
 const TABS = [
   ['overview', '概览'], ['users', '用户管理'], ['submissions', '提交与重测'],
-  ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['snapshots', '数据快照'],
-  ['update', '更新服务'], ['shift', '编号前移'], ['settings', '站点设置'],
+  ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['snapshots', '数据快照'],
+  ['update', '更新服务'], ['shift', '编号前移'], ['paint', '冬日绘版'], ['settings', '站点设置'],
 ];
 
 const hex = n => '0x' + (Number(n) >>> 0).toString(16).toUpperCase().padStart(4, '0');
@@ -19,6 +19,7 @@ export default function Admin() {
   const [users, setUsers] = useState({ users: [], total: 0 });
   const [uq, setUq] = useState({ q: '', page: 1, size: 20 });
   const [subs, setSubs] = useState({ submissions: [], total: 0 });
+  const [discuss, setDiscuss] = useState({ posts: [], total: 0 });
   const [sq, setSq] = useState({ page: 1, size: 30 });
   const [selected, setSelected] = useState([]);
   const [audits, setAudits] = useState([]);
@@ -37,6 +38,8 @@ export default function Admin() {
   const [importFile, setImportFile] = useState(null);
   const [importPw, setImportPw] = useState('');
   const [serverSnap, setServerSnap] = useState('');
+  const [paintKeys, setPaintKeys] = useState([]);
+  const [paintUid, setPaintUid] = useState('');
 
   const isAdmin = me && ['admin', 'senior', 'super'].includes(me.level);
   useEffect(() => { if (isAdmin) loadTab(tab); }, [tab, isAdmin]);
@@ -47,10 +50,12 @@ export default function Admin() {
       if (t === 'overview') setOverview(await get('/admin/overview'));
       if (t === 'users') setUsers(await get(`/admin/users?q=${encodeURIComponent(uq.q)}&page=${uq.page}&size=${uq.size}`));
       if (t === 'submissions') { setSubs(await get(`/submissions?page=${sq.page}&size=${sq.size}&vp=all`)); setJob(null); }
+      if (t === 'discuss') setDiscuss(await get(`/discussions?page=1&size=100`));
       if (t === 'audits') setAudits((await get('/admin/audits')).articles || []);
       if (t === 'sandbox') setSandbox(await get('/admin/sandbox'));
       if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
+      if (t === 'paint') setPaintKeys((await get('/admin/paint/keys')).keys || []);
       if (t === 'settings') setSettings((await get('/admin/settings')).settings || {});
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -171,6 +176,36 @@ export default function Admin() {
         </Card>
       </>}
 
+      {tab === 'discuss' && <Card title="讨论管理" extra={<button className="btn sm" onClick={() => loadTab('discuss')}>刷新</button>}>
+        <p className="meta">版块可在下拉框直接修改（改为题目版会询问题号）；置顶/删除操作后留在本面板。</p>
+        <div className="table-wrap"><table className="tbl">
+          <thead><tr><th>ID</th><th>版块</th><th>标题</th><th>作者</th><th>操作</th></tr></thead>
+          <tbody>{discuss.posts?.map(p => <tr key={p.id}>
+            <td>{p.id}</td>
+            <td>{me?.perms?.discuss || me?.level === 'super' ? <select className="select" style={{ padding: '3px 6px', fontSize: 13, maxWidth: 120 }}
+              value={p.board} onChange={e => {
+                let pid = 0;
+                if (e.target.value === 'problem') {
+                  const v = window.prompt('改为题目版：输入题目编号', p.problem_id || '');
+                  if (!v || !/^\d+$/.test(v)) return;
+                  pid = Number(v);
+                }
+                call(() => post(`/discussions/${p.id}/move`, { board: e.target.value, problem_id: pid }), '版块已更新');
+              }}><option value="academic">学术版</option><option value="problem">题目版</option><option value="notice">站务版</option></select>
+              : <span className="meta">{{ academic: '学术版', problem: '题目版', notice: '站务版' }[p.board] || p.board}</span>}</td>
+            <td><Link to={`/discussion/${p.id}`}>{p.pinned ? <span className="tag orange">置顶</span> : null}{p.title}</Link></td>
+            <td className="meta">{p.username}</td>
+            <td className="row" style={{ gap: 4 }}>
+              {(me?.perms?.discuss || me?.level === 'super') && <>
+                <button className="btn sm" onClick={() => call(() => post(`/discussions/${p.id}/pin`, { pinned: !p.pinned }), p.pinned ? '已撤销置顶' : '已置顶')}>{p.pinned ? '撤销置顶' : '置顶'}</button>
+                <button className="btn sm danger" onClick={() => { if (confirm('删除该讨论？')) call(() => del(`/discussions/${p.id}`), '已删除'); }}>删除</button>
+              </>}
+            </td>
+          </tr>)}</tbody>
+        </table></div>
+        {!discuss.posts?.length && <Empty text="暂无讨论" />}
+      </Card>}
+
       {tab === 'audits' && <Card title="待审题解">
         {audits.length ? audits.map(a => <div key={a.id} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
           <div className="col"><Link to={`/article/${a.id}`}>{a.title}</Link><div className="meta">{a.username} · {a.created_at}</div></div>
@@ -283,6 +318,38 @@ export default function Admin() {
         </div>
       </Card>}
 
+      {tab === 'paint' && <>
+        <Card title="❄ 冬日绘版 · Access Key">
+          <div className="meta" style={{ marginBottom: 12 }}>
+            超级管理员可为任意 UID 签发多个 Access Key；签发后自动复制到剪贴板。普通用户只能在画板页申请，每人一个。
+          </div>
+          <div className="row" style={{ gap: 8, marginBottom: 14 }}>
+            <input className="input" style={{ width: 200 }} placeholder="目标 UID" value={paintUid} onChange={e => setPaintUid(e.target.value)} />
+            <button className="btn primary" onClick={() => call(async () => {
+              const uid = parseInt(paintUid, 10);
+              if (!uid || uid <= 0) throw new Error('请输入有效 UID');
+              const r = await post('/admin/paint/keys', { uid });
+              try { await navigator.clipboard.writeText(r.item.access_key); toast('已签发并复制到剪贴板'); }
+              catch { toast('已签发：' + r.item.access_key); }
+            })}>签发并复制</button>
+          </div>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>ID</th><th>UID</th><th>Access Key</th><th>类型</th><th>状态</th><th>签发时间</th><th>操作</th></tr></thead>
+            <tbody>{paintKeys.map(k => <tr key={k.id}>
+              <td className="num">{k.id}</td><td className="num">{k.uid}</td>
+              <td><code>{k.access_key}</code></td>
+              <td>{k.kind === 'admin' ? '管理员签发' : '用户自申请'}</td>
+              <td>{k.revoked ? '已撤销' : '有效'}</td>
+              <td className="meta">{k.created_at}</td>
+              <td><div className="row" style={{ gap: 6 }}>
+                <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(k.access_key); toast('已复制'); } catch { toast('复制失败', 'error'); } }}>复制</button>
+                {!k.revoked && <button className="btn sm danger" onClick={() => call(() => post(`/admin/paint/keys/${k.id}/revoke`, {}), '已撤销')}>撤销</button>}
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>
+          {!paintKeys.length && <Empty text="暂无 Access Key" />}
+        </Card>
+      </>}
       {tab === 'settings' && <Card title="站点设置">
         <label className="field"><span>注册开关</span>
           <select className="select" value={settings.registration || '1'} onChange={e => setSettings(s => ({ ...s, registration: e.target.value }))}>

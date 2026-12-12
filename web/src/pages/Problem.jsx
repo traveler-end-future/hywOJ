@@ -6,7 +6,7 @@ import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { get, post, del, put } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Markdown, Modal, Empty, useConfirm } from '../components/Common.jsx';
+import { Card, Markdown, Modal, Empty, useConfirm, TagPicker } from '../components/Common.jsx';
 
 const TEMPLATES = {
   cpp14: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    \n    return 0;\n}',
@@ -123,7 +123,7 @@ export default function Problem({ ide = false }) {
         <label className="field"><span>时间限制 (ms)</span><input className="input" type="number" value={editForm.time_limit || 1000} onChange={e => setEditForm(f => ({ ...f, time_limit: Number(e.target.value) }))} /></label>
         <label className="field"><span>空间限制 (MB)</span><input className="input" type="number" value={Math.round((editForm.memory_limit || 268435456) / 1048576)} onChange={e => setEditForm(f => ({ ...f, memory_limit: Number(e.target.value) * 1048576 }))} /></label>
       </div>
-      <label className="field"><span>标签（逗号分隔）</span><input className="input" value={editForm.tags || ''} onChange={e => setEditForm(f => ({ ...f, tags: e.target.value }))} /></label>
+      <label className="field"><span>标签（可搜索选择，或手动输入逗号分隔）</span><TagPicker value={editForm.tags || ''} onChange={v => setEditForm(f => ({ ...f, tags: v }))} /></label>
       <div className="divider" />
       {[['background', '题目背景'], ['description', '题目描述'], ['input_desc', '输入格式'], ['output_desc', '输出格式'], ['data_range', '数据范围'], ['hint', '提示']].map(([k, label]) => (
         <label className="field" key={k}><span>{label}</span>

@@ -20,14 +20,17 @@ export default function Discussion() {
 
   if (!data) return <Card>加载中…</Card>;
   const p = data.post;
+  const boardLabels = { academic: '学术版', problem: '题目版', notice: '站务版' };
   const canDel = me && (Number(me.uid) === p.uid || ['admin', 'senior', 'super'].includes(me.level));
 
   return <div>
     <Card title={p.title} extra={<div className="row">
+      <span className="tag">{p.board === 'problem' ? `题目 #${p.problem_id}` : (boardLabels[p.board] || '学术版')}</span>
+      {p.pinned ? <span className="tag green">置顶</span> : null}
       <span className="meta"><UserLink uid={p.uid} name={p.username} /> · {p.created_at}</span>
       {canDel && <button className="btn sm danger" onClick={async () => { if (confirm('确定删除？')) { await del(`/discussions/${id}`); location.href = '/discuss'; } }}>删除</button>}
     </div>}>
-      <Markdown text={p.content} />
+      <Markdown text={p.content} mentions />
     </Card>
     <Card title={`回复（${data.replies.length}）`}>
       {data.replies.map(r => <div key={r.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--border)' }}>
@@ -36,7 +39,7 @@ export default function Discussion() {
           {me && (Number(me.uid) === r.uid || ['admin', 'senior', 'super'].includes(me.level)) &&
             <button className="btn sm ghost" onClick={async () => { if (confirm('删除该回复？')) { await del(`/replies/${r.id}`); load(); } }}>删除</button>}
         </div>
-        <Markdown text={r.content} />
+        <Markdown text={r.content} mentions />
       </div>)}
       {me ? <>
         <div className="divider" />

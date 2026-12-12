@@ -22,11 +22,13 @@ import Ticket from './pages/Ticket.jsx';
 import Messages from './pages/Messages.jsx';
 import UserPage from './pages/User.jsx';
 import Admin from './pages/Admin.jsx';
+import Paintboard from './pages/Paintboard.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const NAV = [
   ['/', '首页'], ['/problems', '题库'], ['/contests', '比赛'], ['/submissions', '提交记录'],
   ['/ranking', '排名'], ['/discuss', '讨论区'], ['/articles', '专栏'], ['/tickets', '工单'],
+  ['/paintboard', '❄ 冬日绘版'],
 ];
 
 function Topbar() {
@@ -168,6 +170,7 @@ export default function App() {
                 <Route path="/user/:uid" element={<UserPage />} />
                 <Route path="/settings" element={<UserPage settings />} />
                 <Route path="/admin" element={<Admin />} />
+                <Route path="/paintboard" element={<Paintboard />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </motion.div>

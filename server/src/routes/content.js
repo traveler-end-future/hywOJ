@@ -4,6 +4,7 @@ import {
   moveDiscussion, deleteDiscussion, deleteReply,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
   listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
+  linkChildTicket, unlinkChildTicket,
   listProblemLists, getProblemList, createProblemList,
 } from '../core/content.js';
 import { hasPerm } from '../auth.js';
@@ -53,6 +54,23 @@ export function registerContentRoutes(r) {
   r.post('/api/tickets/:id/reply', ctx => { const u = needLogin(ctx); replyTicket(u, parseId(ctx, 'id'), ctx.body.content); return ok({ ok: true }); });
   r.post('/api/tickets/:id/status', ctx => { needPerm(ctx, 'ticket'); setTicketStatus(ctx.user, parseId(ctx, 'id'), ctx.body.status); return ok({ ok: true }); });
   r.post('/api/tickets/:id/close', ctx => { needPerm(ctx, 'ticket'); closeTicketTree(ctx.user, parseId(ctx, 'id'), ctx.body.note); return ok({ ok: true }); });
+  // Mother/child tickets: the owner or a ticket admin may link their own tickets.
+  r.post('/api/tickets/:id/link-child', ctx => {
+    const u = needLogin(ctx);
+    const t = db.prepare('SELECT uid FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
+    if (!t) fail('工单不存在', 404);
+    if (!(hasPerm(u, 'ticket') || Number(u.uid) === Number(t.uid))) fail('无权限关联子工单', 403);
+    linkChildTicket(u, parseId(ctx, 'id'), ctx.body.child_id);
+    return ok({ ok: true });
+  });
+  r.post('/api/tickets/:id/unlink-child', ctx => {
+    const u = needLogin(ctx);
+    const t = db.prepare('SELECT uid FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
+    if (!t) fail('工单不存在', 404);
+    if (!(hasPerm(u, 'ticket') || Number(u.uid) === Number(t.uid))) fail('无权限解除关联', 403);
+    unlinkChildTicket(u, parseId(ctx, 'id'), ctx.body.child_id);
+    return ok({ ok: true });
+  });
   r.del('/api/tickets/:id', ctx => { const u = needLogin(ctx); deleteTicket(u, parseId(ctx, 'id')); return ok({ ok: true }); });
 
   // Problem lists

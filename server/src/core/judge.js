@@ -264,6 +264,21 @@ export function rejudge(sid) {
   return true;
 }
 
+// Delete a submission record and its code directory. Directory removal is
+// best-effort: an undeletable folder must never turn "record deleted" into a 500.
+export function deleteSubmission(sid, { silent = false } = {}) {
+  const row = db.prepare('SELECT * FROM submissions WHERE id=?').get(intOr(sid));
+  if (!row) { if (silent) return false; throw new ValueError('提交记录不存在'); }
+  // Clear references so foreign keys never dangle after the record is gone.
+  db.prepare('UPDATE hacks SET sid=0 WHERE sid=?').run(row.id);
+  db.prepare('DELETE FROM submissions WHERE id=?').run(row.id);
+  try {
+    const dir = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).find(d => d.startsWith(`${row.uid}_`)) : null;
+    if (dir) fs.rmSync(path.join(USERS_DIR, dir, String(row.id)), { recursive: true, force: true });
+  } catch { /* code directory is an attachment; failure must not fail the request */ }
+  return true;
+}
+
 export function drain() { pump(); }
 
 export function enqueueJob(job) {

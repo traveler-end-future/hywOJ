@@ -41,15 +41,55 @@ fi
 node -v | grep -q '^v22\.' || fail "Node.js 22 未就绪，请检查网络后重试"
 say "Node.js $(node -v) / npm $(npm -v) 就绪"
 
-# ---------- 2. Install dependencies ----------
+# ---------- 2. Ensure Rust toolchain ----------
+# The winter paintboard backend is written in Rust. Install it locally without sudo.
+export RUSTUP_HOME="${RUSTUP_HOME:-$PWD/.rust/rustup}"
+export CARGO_HOME="${CARGO_HOME:-$PWD/.rust/cargo}"
+if ! "$CARGO_HOME/bin/cargo" --version >/dev/null 2>&1; then
+  say "安装 Rust 工具链到 $PWD/.rust（无需 sudo）"
+  mkdir -p "$PWD/.rust"
+  host="$(uname -s)"
+  case "$host" in
+    MINGW*|MSYS*|CYGWIN*) rustup_bin="rustup-init.exe"; rustup_url="https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe";;
+    Darwin) rustup_bin="rustup-init"; rustup_url="https://sh.rustup.rs";;
+    *) rustup_bin="rustup-init"; rustup_url="https://sh.rustup.rs";;
+  esac
+  curl -fSL --retry 5 --max-time 600 "$rustup_url" -o "$PWD/.rust/$rustup_bin"
+  chmod +x "$PWD/.rust/$rustup_bin" 2>/dev/null || true
+  MSYS2_ARG_CONV_EXCL='*' RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
+    "$PWD/.rust/$rustup_bin" -y --profile minimal --default-toolchain stable --no-modify-path
+fi
+export PATH="$CARGO_HOME/bin:$PATH"
+# Prefer a modern MinGW gcc (Dev-C++ 4.9.x is too old for Rust's linker flags).
+if [ -d "$HOME/scoop/apps/gcc/current/bin" ]; then
+  export PATH="$HOME/scoop/apps/gcc/current/bin:$PATH"
+fi
+# Rust's GNU target needs a modern linker; point it at the newest available gcc.
+if command -v cygpath >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1; then
+  GCC_PATH="$(command -v gcc)"
+  case "$GCC_PATH" in
+    /*)
+      export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(cygpath -w "$GCC_PATH")"
+      # Rust ships its own libgcc_eh for the GNU target; add it to the search path.
+      RUST_SELF_CONTAINED="$RUSTUP_HOME/toolchains/stable-x86_64-pc-windows-gnu/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained"
+      [ -d "$RUST_SELF_CONTAINED" ] && export RUSTFLAGS="${RUSTFLAGS:-} -L native=$(cygpath -w "$RUST_SELF_CONTAINED")"
+      ;;
+  esac
+fi
+say "Rust $(rustc --version 2>/dev/null || echo ready) 就绪"
+
+# ---------- 3. Install dependencies ----------
 say "安装后端依赖…"
 (cd server && npm install --no-audit --no-fund)
 say "安装前端依赖…"
 (cd web && npm install --no-audit --no-fund)
 
-# ---------- 3. Build frontend ----------
+# ---------- 4. Build frontend and paintboard ----------
 say "构建前端 SPA…"
 (cd web && npm run build)
+
+say "编译冬日绘版后端（Rust，首次较慢）…"
+(cd paintboard && cargo build --release)
 
 say "安装完成！"
 say "启动： bash start.sh   （或 cd server && npm start）"

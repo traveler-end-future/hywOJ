@@ -2,7 +2,7 @@
 
 一个完整的在线评测系统（OJ）。**后端是 Node.js 22 LTS，前端是 Vite + React 单页应用**，前后端分离但单端口部署，页面切换带淡入 / 滑动 / 模糊转场动画。
 
-系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、私信与拉黑、通知、完整管理面板、bubblewrap 评测沙箱、数据快照导入导出、在线更新与重启、编号前移等完整功能。
+系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、私信与拉黑、通知、完整管理面板、bubblewrap 评测沙箱、数据快照导入导出、在线更新与重启、编号前移，以及基于 ikapb 的「❄ 冬日绘版」像素画板等完整功能。
 
 ---
 
@@ -27,10 +27,11 @@ bash start.sh
 `install.*` 会：
 
 1. 在项目本地 `.node/` 安装 **Node.js 22 LTS**（无需管理员权限，不改系统 Node）；
-2. 在 `server/` 与 `web/` 执行 `npm install`；
-3. 构建前端到 `web/dist/`。
+2. 在项目本地 `.rust/` 安装 **Rust 稳定版工具链**（无需 sudo / 管理员权限）；
+3. 在 `server/` 与 `web/` 执行 `npm install`；
+4. 构建前端到 `web/dist/`，并以 `--release` 编译冬日绘版后端到 `paintboard/target/release/`。
 
-`start.*` 启动 Node 服务；`npm run dev` 可用于开发模式。
+`start.*` 同时启动 Rust 画板（默认 8775 端口）与 Node 服务；`npm run dev` 可用于开发模式。
 
 > 首次注册的账号（UID 1）自动成为超级管理员，存储掩码为 `1`（bit0），无需标记其余权限位即拥有全部管理权限。
 
@@ -41,9 +42,13 @@ bash start.sh
 ```
 浏览器 ──HTTP──> Node.js 22 (server/src/index.js)
                     ├── /api/* JSON API（自建 Router，无框架依赖）
+                    ├── /paint-api/* 反向代理到 Rust 画板（含 WebSocket）
                     ├── better-sqlite3（沿用既有 data/oj.db schema）
                     ├── bubblewrap 沙箱（server/src/sandbox.js）
                     └── 静态托管 web/dist（React SPA）
+
+冬日绘版后端（paintboard/，Rust + Tokio）独立运行在 127.0.0.1:8775，
+由 Node 反向代理对外提供，前端不需要直接暴露 8775 端口。
 ```
 
 | 目录 | 职责 |
@@ -53,6 +58,10 @@ bash start.sh
 | `server/src/routes/` | 按功能分组的 `/api/*` 路由 |
 | `server/src/permissions.js` | **2^n 位掩码权限定义** |
 | `web/src/` | Vite + React 19 SPA、Framer Motion 转场 |
+| `web/src/pages/Paintboard.jsx` | ❄ 冬日绘版前端（Canvas + WebSocket + Access Key） |
+| `paintboard/` | ikapb Rust 画板后端（画布 500 × 2500、像素协议、快照） |
+| `paintboard/static/default-logo.png` | 画板初始图案（500 × 100，缩放铺满宽度并垂直居中） |
+| `server/src/routes/paint.js` | Access Key 签发 / 本地校验接口 |
 | `toolchain/` | 评测用的 ++C 编译器源码与预编译 exe、ojruns 沙箱入口 |
 | `static/` | 兼容旧链接的 CodeMirror / KaTeX 静态资源 |
 | `data/` | 运行时数据（SQLite、题目、用户目录），不进仓库 |
@@ -106,8 +115,9 @@ bash start.sh
 
 ### 4.2 题目与评测
 
-- 题目 CRUD、题面 Markdown + KaTeX、标签、难度、域名（public / link / private）
-- 测试数据：逐个编辑、ZIP 批量导入、样例与评分配置、时限 / 内存 / 单题分值
+- 题目 CRUD、题面 Markdown + KaTeX、标签（可搜索选择/手动输入）、难度、域名（public / link / private）
+- 测试数据：逐个编辑、ZIP 批量导入、样例与评分配置、时限 / 内存 / 单题分值；普通用户受「整题总时限 ≤ 60s」约束（管理员不受限）
+- 提交代码长度 10 ~ 65536 字符，最短防误提、最长防拖慢评测队列
 - 题面附件上传 / 下载 / 计数、题目锁、题解通道开关
 - 提交、判题队列、多线程 Worker、暂停 / 强制停止 / 取消单条
 - C++14 / Python 3 / ++C 三种语言，编译安全校验、代码落地到用户目录
@@ -125,22 +135,37 @@ bash start.sh
 
 ### 4.4 内容社区
 
-- 讨论区：学术版 / 题目版 / 站务版、置顶、改版、回复、@提及通知
-- 专栏：题解 / 游记 / 其他，审核状态、访问统计、域名控制
-- 工单：权限变更（可一次多项）、题目完善、公开申请、文章审核、自请禁言、注销、子工单
+- 讨论区：学术版 / 题目版 / 站务版；站务版仅管理员可发帖、默认不置顶、需手动置顶；作者可删自己的帖子与评论，讨论管理员可删任意帖子/评论并改版（改到题目版填题号），操作后留在管理面板
+- `@用户名` 通知：正文中提及的用户按等级 / Rating 上色并链接到个人主页
+- 专栏：题解 / 游记 / 其他，审核状态、访问统计、域名控制；列表长文预览在截断处渐隐并给出「查看完整文章」
+- 工单：权限变更（可一次多项）、题目完善、公开申请、文章审核、自请禁言、注销、母/子工单；母工单列出全部子工单、子工单回链母工单，整棵树的状态与关单留言同步，关联/解除时双方作者收到提醒
 - 权限工单审批直接写入位掩码；公开工单审批把题目转为 public
 - 题单：创建 / 修改 / 删除 / 条目增删与排序 / 公开或私有
 - 私信：会话、未读数、拉黑关系、发送权限校验、通知
 
 ### 4.5 管理与运维
 
-- 管理面板：概览、用户、提交、题解审核、沙箱、快照、更新、编号前移、站点设置
+- 管理面板：概览、用户、提交与重测、讨论管理（置顶 / 改版 / 删除）、题解审核、沙箱、快照、更新、编号前移、站点设置
+- 提交管理（独立权限）与重测解耦：结果页「删除此提交」、管理面板批量删提交，同时容错清理代码目录；「重测」只看重测权限，两者互不附带，提交管理无权干涉讨论区
 - 数据快照：后台打包 `data/` 为 `hywoj_data_YYYY-MM-DD.zip`；支持本地分片上传导入与服务器快照就地导入，导入前后校验 + 旧数据模块级替换
 - 在线更新：`git fetch` + `reset --hard`，强制对齐远端，自动原地重载（无需 sudo / systemctl）
 - 重启服务：独立入口，带口令确认
 - 全站编号前移：用户 / 题目 / 比赛 / 提交 / 讨论 / 文章 / 工单 / 标签 / 题单 ID 压紧为 1..N，并同步引用与磁盘目录
 - 沙箱基准与自检、评测队列状态、异常日志
 - 分片上传（4 MB/片）、Markdown 预览接口
+
+### 4.6 ❄ 冬日绘版（ikapb 像素画板）
+
+侧边栏「❄ 冬日绘版」进入，是基于 [ikapb](https://github.com/Ikaleio/ikapb/tree/2026) 的 Rust + Tokio 高性能像素画板，已完整部署在本项目内：
+
+- 画布尺寸 **500 × 2500**，启动时会把 `paintboard/static/default-logo.png` 等比放大铺满画布宽度、垂直居中绘制；该图案只是初始像素，任何人都可以在上面覆盖绘画。
+- 二进制协议实时同步：点击像素后由 WebSocket 广播给所有在线用户；前端支持调色板、自定义颜色、缩放（8% ~ 1200%）与 Shift + 拖拽平移。
+- 画板数据通过快照持久化到 `paintboard/data/`，重启后保留。
+- Access Key 已改为**本地签发**，不再依赖洛谷接口：
+  - 普通用户：在画板页点击「我的 Access Key」申请，**每人仅一个**，同一 UID 重复申请返回原值；前端自动复制到剪贴板。
+  - 超级管理员：管理面板 → 「冬日绘版」分页可为任意 UID 签发**多个** Access Key，签发后自动复制到剪贴板，并支持撤销 / 复制。
+  - Rust 后端通过 `HYWOJ_PAINT_VERIFY_TOKEN` 调用 Node 的 `/api/paint/verify` 校验 Key 与 UID，Key 存于 `data/oj.db` 的 `paint_access_keys` 表。
+- 画板服务随 `start.*` 自动启动；如需单独关闭，设置 `HYWOJ_PAINT_DISABLE=1`。
 
 ---
 
@@ -181,6 +206,11 @@ bash start.sh
 | `HYWOJ_UPDATE_BRANCH` | `main` | 在线更新分支 |
 | `HYWOJ_RESTART_CMD` | 空 | 外部重启命令；空则用 Node 原地重启 |
 | `HYWOJ_UPDATE_AUTORELOAD` | `1` | 更新后是否自动重载 |
+| `HYWOJ_PAINT_PORT` | `8775` | Rust 画板后端监听端口 |
+| `HYWOJ_PAINT_DISABLE` | `0` | 设为 `1` 时不启动画板后端 |
+| `HYWOJ_PAINT_VERIFY_TOKEN` | `hywoj-paint-local` | Node 与 Rust 之间的 Access Key 校验令牌（两边必须一致） |
+
+画板后端配置文件为 `paintboard/config/default.toml`，其中 `access_key_verify_token` 需与 `HYWOJ_PAINT_VERIFY_TOKEN` 一致，`default_image` 指定初始图案路径。
 
 服务端本身只需 Node.js 22，无 Python 依赖。评测语言工具链另需 `g++`（C++14 提交）、`python3`（Python 3 提交）与 `bubblewrap`（Linux 沙箱），并执行 `toolchain/build_cqq.sh` 生成 `++g` 与 `ojruns`；细节见 [`toolchain/README.md`](toolchain/README.md)。Windows 下沙箱默认拒绝评测，本地开发可设 `HYWOJ_ALLOW_UNSANDBOXED=1`，但不要对外暴露。
 

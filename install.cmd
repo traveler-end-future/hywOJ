@@ -60,12 +60,30 @@ pushd "%~dp0web"
 call npm install --no-audit --no-fund
 if errorlevel 1 ( popd & echo [hywOJ] 前端依赖安装失败 & exit /b 1 )
 
+REM ---------- 3. Ensure Rust toolchain ----------
+echo [hywOJ] 安装 Rust 工具链到 .rust 目录（无需管理员权限）…
+set "RUSTUP_HOME=%~dp0.rust\rustup"
+set "CARGO_HOME=%~dp0.rust\cargo"
+if not exist "%CARGO_HOME%\bin\cargo.exe" (
+  if not exist "%~dp0.rust" mkdir "%~dp0.rust"
+  curl -fSL --retry 5 --max-time 600 https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe -o "%~dp0.rust\rustup-init.exe"
+  if errorlevel 1 ( echo [hywOJ] Rust 下载失败 & exit /b 1 )
+  "%~dp0.rust\rustup-init.exe" -y --profile minimal --default-toolchain stable --default-host x86_64-pc-windows-gnu --no-modify-path
+  if errorlevel 1 ( echo [hywOJ] Rust 安装失败 & exit /b 1 )
+)
+set "PATH=%CARGO_HOME%\bin;%PATH%"
+echo [hywOJ] Rust 就绪
 REM ---------- 3. Build frontend ----------
 echo [hywOJ] 构建前端 SPA…
 call npm run build
 if errorlevel 1 ( popd & echo [hywOJ] 前端构建失败 & exit /b 1 )
 popd
 
+echo [hywOJ] 编译冬日绘版后端（Rust，首次较慢）…
+pushd "%~dp0paintboard"
+call cargo build --release
+if errorlevel 1 ( popd & echo [hywOJ] 画板后端编译失败 & exit /b 1 )
+popd
 echo [hywOJ] 安装完成！
 echo [hywOJ] 启动：双击 start.cmd 或运行 bash start.sh
 echo [hywOJ] 首次打开 http://127.0.0.1:8000/ 注册的账号即为超级管理员。

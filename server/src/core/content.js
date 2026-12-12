@@ -173,8 +173,9 @@ export function getTicket(user, id) {
   if (!t) throw new ValueError('工单不存在');
   if (Number(user.uid) !== Number(t.uid) && !(Number(user.uid) === 1 || hasPerm(user, 'ticket'))) throw new ValueError('没有权限查看该工单');
   const replies = db.prepare('SELECT * FROM ticket_replies WHERE ticket_id=? ORDER BY id').all(t.id);
-  const children = db.prepare('SELECT id,title,status FROM tickets WHERE parent_id=?').all(t.id);
-  return { ticket: t, replies, children };
+  const children = db.prepare('SELECT id,title,status FROM tickets WHERE parent_id=? ORDER BY id').all(t.id);
+  const parent = intOr(t.parent_id) ? db.prepare('SELECT id,title,status FROM tickets WHERE id=?').get(t.parent_id) : null;
+  return { ticket: t, replies, children, parent };
 }
 
 export function createTicket(user, data) {
@@ -207,28 +208,101 @@ export function replyTicket(user, id, content) {
   if (!text) throw new ValueError('回复内容不能为空');
   db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,?,?,?)')
     .run(t.id, user.uid, user.username, admin ? 1 : 0, text, nowStr());
-  db.prepare('UPDATE tickets SET updated_at=? WHERE id=?').run(nowStr(), t.id);
+  // A ticket tree shares one status: an admin replying to an open ticket moves the
+  // whole family to "processing" so mother and children never disagree.
+  if (admin && t.status === 'open') {
+    const family = ticketFamilyIds(db, t.id);
+    const ph = family.map(() => '?').join(',');
+    db.prepare(`UPDATE tickets SET status='processing',updated_at=? WHERE id IN (${ph})`).run(nowStr(), ...family);
+  } else {
+    db.prepare('UPDATE tickets SET updated_at=? WHERE id=?').run(nowStr(), t.id);
+  }
   const target = Number(user.uid) === Number(t.uid) ? 1 : t.uid;
   notify(target, 'ticket', `工单有新回复：${t.title}`, text.slice(0, 200), `/ticket/${t.id}`, user.uid, user.username);
   notifyMentions(text, 'ticket', `工单提及：${t.title}`, `/ticket/${t.id}`, user);
   return true;
 }
 
+// Tickets form a tree via parent_id. Helpers below resolve the whole family so
+// status and closing notes stay in sync across a mother ticket and its children.
+function ticketRootId(conn, tid) {
+  let cur = intOr(tid); const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const row = conn.prepare('SELECT parent_id FROM tickets WHERE id=?').get(cur);
+    if (!row) break;
+    const next = intOr(row.parent_id);
+    if (!next) break;
+    cur = next;
+  }
+  return cur;
+}
+
+function ticketFamilyIds(conn, tid) {
+  const root = ticketRootId(conn, tid);
+  if (!root) return [];
+  const out = [], seen = new Set(), stack = [root];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (seen.has(cur)) continue;
+    seen.add(cur); out.push(cur);
+    for (const r of conn.prepare('SELECT id FROM tickets WHERE parent_id=?').all(cur)) stack.push(r.id);
+  }
+  return out;
+}
+
+export function linkChildTicket(user, parentId, childId) {
+  parentId = intOr(parentId); childId = intOr(childId);
+  if (parentId <= 0 || childId <= 0) throw new ValueError('请填写有效的工单号');
+  if (parentId === childId) throw new ValueError('不能把工单关联到自己');
+  const p = db.prepare('SELECT * FROM tickets WHERE id=?').get(parentId);
+  const c = db.prepare('SELECT * FROM tickets WHERE id=?').get(childId);
+  if (!p || !c) throw new ValueError('工单不存在');
+  if (intOr(c.parent_id)) throw new ValueError('该工单已经有母工单，不能重复关联');
+  if (ticketRootId(db, parentId) === childId) throw new ValueError('不能把母工单关联到它自己的子工单下');
+  db.transaction(() => {
+    db.prepare("UPDATE tickets SET parent_id=?,updated_at=? WHERE id=?").run(parentId, nowStr(), childId);
+    const family = ticketFamilyIds(db, parentId);
+    const ph = family.map(() => '?').join(',');
+    db.prepare(`UPDATE tickets SET status=?,updated_at=? WHERE id IN (${ph})`).run(p.status || 'open', nowStr(), ...family);
+  })();
+  const who = user?.username || '管理员';
+  notify(p.uid, 'ticket', `工单 #${p.id} 已与工单 #${childId} 关联`, `${who} 将两个工单关联为母/子工单，状态保持同步。`, `/ticket/${p.id}`, user?.uid, who);
+  notify(c.uid, 'ticket', `工单 #${c.id} 已与工单 #${parentId} 关联`, `${who} 将两个工单关联为母/子工单，状态保持同步。`, `/ticket/${c.id}`, user?.uid, who);
+  return true;
+}
+
+export function unlinkChildTicket(user, parentId, childId) {
+  parentId = intOr(parentId); childId = intOr(childId);
+  const c = db.prepare('SELECT id,parent_id FROM tickets WHERE id=?').get(childId);
+  if (!c || intOr(c.parent_id) !== parentId) throw new ValueError('该工单不是当前工单的子工单');
+  db.prepare('UPDATE tickets SET parent_id=0,updated_at=? WHERE id=?').run(nowStr(), childId);
+  return true;
+}
+
 export function setTicketStatus(user, id, status) {
   if (!(Number(user.uid) === 1 || hasPerm(user, 'ticket'))) throw new ValueError('只有工单管理员可以操作');
-  if (!['open', 'closed'].includes(status)) throw new ValueError('无效状态');
-  db.prepare('UPDATE tickets SET status=?,updated_at=? WHERE id=?').run(status, nowStr(), intOr(id));
+  if (!['open', 'processing', 'closed'].includes(status)) throw new ValueError('无效状态');
+  const family = ticketFamilyIds(db, id);
+  const ph = family.map(() => '?').join(',');
+  db.prepare(`UPDATE tickets SET status=?,updated_at=? WHERE id IN (${ph})`).run(status, nowStr(), ...family);
   return true;
 }
 
 export function closeTicketTree(user, id, note = '') {
   if (!(Number(user.uid) === 1 || hasPerm(user, 'ticket'))) throw new ValueError('只有工单管理员可以操作');
-  const ids = [intOr(id)];
-  const children = db.prepare('SELECT id FROM tickets WHERE parent_id=?').all(ids[0]).map(r => r.id);
-  ids.push(...children);
+  const ids = ticketFamilyIds(db, id);
+  if (!ids.length) throw new ValueError('工单不存在');
   const ph = ids.map(() => '?').join(',');
   db.prepare(`UPDATE tickets SET status='closed',updated_at=? WHERE id IN (${ph})`).run(nowStr(), ...ids);
-  if (note) for (const tid of ids) db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,?,?,?)').run(tid, user.uid, user.username, 1, String(note).slice(0, 100000), nowStr());
+  // The closing note is written to every ticket in the tree (once each) so the
+  // same handling message is visible from any node.
+  if (note) for (const tid of ids) {
+    const latest = db.prepare('SELECT content FROM ticket_replies WHERE ticket_id=? ORDER BY id DESC LIMIT 1').get(tid);
+    if (latest && latest.content === note) continue;
+    db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,?,?,?)')
+      .run(tid, user.uid, user.username, 1, String(note).slice(0, 100000), nowStr());
+  }
   return true;
 }
 
@@ -238,6 +312,8 @@ export function deleteTicket(user, id) {
   if (Number(user.uid) !== Number(t.uid) && !(Number(user.uid) === 1 || hasPerm(user, 'ticket'))) throw new ValueError('没有权限');
   db.transaction(() => {
     db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(t.id);
+    // Children of a deleted ticket become top-level instead of keeping a dangling parent_id.
+    db.prepare('UPDATE tickets SET parent_id=0 WHERE parent_id=?').run(t.id);
     db.prepare('DELETE FROM tickets WHERE id=?').run(t.id);
   })();
   return true;

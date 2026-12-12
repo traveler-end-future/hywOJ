@@ -226,6 +226,17 @@ CREATE TABLE IF NOT EXISTS user_blocks (
   created_at TEXT DEFAULT (datetime('now','localtime')), UNIQUE(uid, blocked_uid)
 );
 CREATE INDEX IF NOT EXISTS idx_block_uid ON user_blocks(uid, id);
+CREATE TABLE IF NOT EXISTS paint_access_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  access_key TEXT UNIQUE NOT NULL,
+  uid INTEGER NOT NULL,
+  owner_uid INTEGER NOT NULL,
+  kind TEXT DEFAULT 'user',
+  revoked INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_paint_key ON paint_access_keys(access_key);
+CREATE INDEX IF NOT EXISTS idx_paint_uid ON paint_access_keys(uid, revoked);
 `;
 
 const MIGRATIONS = {

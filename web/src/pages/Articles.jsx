@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Modal, Pager, Empty } from '../components/Common.jsx';
+import { Card, Modal, Pager, Empty, ArticleExcerpt } from '../components/Common.jsx';
 
 const CATS = [['', '全部'], ['solution', '题解'], ['travel', '游记'], ['other', '其他']];
 
@@ -33,7 +33,7 @@ export default function Articles() {
             <span className="tag grey">{CATS.find(c => c[0] === a.category)?.[1] || a.category}</span>
           </div>
           <div className="meta" style={{ margin: '6px 0' }}>{a.username} · {a.created_at} · {a.views} 次阅读</div>
-          <div className="muted" style={{ fontSize: 13 }}>{a.preview}</div>
+          <ArticleExcerpt id={a.id} text={a.preview || ''} preview />
         </div>)}
       </div>
       <Pager page={page} size={20} total={data.total} onChange={setPage} />

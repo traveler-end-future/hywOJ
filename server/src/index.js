@@ -16,6 +16,8 @@ import { registerMessageRoutes } from './routes/messages.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerUploadRoutes } from './routes/upload.js';
 import { registerExtraRoutes } from './routes/extra.js';
+import { registerPaintRoutes } from './routes/paint.js';
+import { proxyPaintRequest, proxyPaintUpgrade } from './proxy.js';
 import { failStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings } from './core/contests.js';
@@ -38,6 +40,7 @@ registerMessageRoutes(router);
 registerAdminRoutes(router);
 registerUploadRoutes(router);
 registerExtraRoutes(router);
+registerPaintRoutes(router);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -155,6 +158,11 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, 'ok\n', { 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8');
   }
 
+  // Proxy the Rust paintboard so the SPA can use same-origin endpoints.
+  if (pathname.startsWith('/paint-api/')) {
+    return proxyPaintRequest(req, res, url);
+  }
+
   // Static assets
   if (pathname.startsWith('/assets/') || pathname.startsWith('/static/') || pathname.startsWith('/katex/') || pathname.startsWith('/codemirror/')) {
     const rel = pathname.replace(/^\/(assets|static|katex|codemirror)\//, '');
@@ -231,6 +239,14 @@ const server = http.createServer(async (req, res) => {
     if (status >= 500) console.error(`[error] ${req.method} ${pathname}`, e);
     sendJson(res, status, { error: status >= 500 ? '服务器内部错误' : (e.message || '请求失败') }, {}, req);
   }
+});
+
+server.on('upgrade', (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
+  catch { socket.destroy(); return; }
+  if (url.pathname.startsWith('/paint-api/')) proxyPaintUpgrade(req, socket, head, url.pathname, url.search);
+  else socket.destroy();
 });
 
 server.requestTimeout = 300000;

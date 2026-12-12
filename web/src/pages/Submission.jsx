@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { get } from '../api.js';
+import { get, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, StatusTag, UserLink, Empty } from '../components/Common.jsx';
 
 export default function Submission() {
   const { sid } = useParams();
-  const { toast } = useApp();
+  const { me, toast } = useApp();
   const [data, setData] = useState(null);
 
   useEffect(() => {
@@ -28,6 +28,11 @@ export default function Submission() {
     <Card title={`提交 #${s.id}`} extra={<div className="row">
       <StatusTag value={s.status} />
       {s.hacked ? <span className="tag red">已被 Hack</span> : null}
+      {me?.perms?.submit && <button className="btn sm danger" onClick={async () => {
+        if (!confirm(`删除提交 #${s.id}？记录与代码目录都会被清除，不可恢复。`)) return;
+        try { await del(`/admin/submissions/${s.id}`); toast('提交已删除', 'success'); location.href = '/submissions'; }
+        catch (e) { toast(e.message, 'error'); }
+      }}>删除此提交</button>}
     </div>}>
       <div className="grid cols-4">
         <div><div className="meta">用户</div><UserLink uid={s.uid} name={s.username} /></div>

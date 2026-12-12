@@ -12,4 +12,7 @@ data/sandbox_anomalies.log
 node_modules/
 web/dist/
 .node/
+.rust/
 *.log
+paintboard/target/
+paintboard/data/

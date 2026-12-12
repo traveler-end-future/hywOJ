@@ -1,7 +1,7 @@
 import { db, setting } from '../db.js';
 import { nowStr } from '../util.js';
 import { register, login as doLogin, publicUser, listUsers, updateProfile, changePassword, notifications, markNotificationsRead, registrationOpen, banUser, muteUser, punish, revokePunish } from '../core/users.js';
-import { createSession, deleteSession, cookieHeader, clientIp, ipBanned, currentUser, hasPerm, manageGuard } from '../auth.js';
+import { createSession, deleteSession, cookieHeader, clientIp, ipBanned, currentUser, hasPerm, manageGuard, userLevel } from '../auth.js';
 import { listTags, addTag, deleteTag } from '../core/problems.js';
 import { ratingRanking } from '../core/contests.js';
 import { autoSettleRatings } from '../core/contests.js';
@@ -18,7 +18,12 @@ export function registerCoreRoutes(r) {
     };
     const quotes = db.prepare('SELECT text,author FROM quotes').all();
     const quote = quotes.length ? quotes[Math.floor(Math.random() * quotes.length)] : { text: '路漫漫其修远兮，吾将上下而求索。', author: '屈原' };
-    const links = [{ title: '如形の小站', url: 'https://ruxing.xyz' }, { title: '如形の笔记', url: 'https://note.ruxing.xyz' }];
+    const links = [
+      { title: '如形の小站', url: 'https://ruxing.xyz' },
+      { title: '如形の笔记', url: 'https://note.ruxing.xyz' },
+      { title: '补水小栈', url: 'https://bslzzz.cn' },
+      { title: '补水小栈的博客', url: 'https://blog.bslzzz.cn' },
+    ];
     return ok({ counts, quote, links, registration_open: registrationOpen(), me: ctx.user ? publicUser(ctx.user) : null,
       unread_messages: ctx.user ? unreadCount(ctx.user.uid) : 0,
       unread_notifications: ctx.user ? db.prepare('SELECT COUNT(*) n FROM notifications WHERE uid=? AND is_read=0').get(ctx.user.uid).n : 0 });
@@ -50,6 +55,14 @@ export function registerCoreRoutes(r) {
   r.post('/api/me/password', ctx => { const u = needLogin(ctx); changePassword(u.uid, ctx.body.old_password, ctx.body.new_password); return ok({ ok: true }); });
 
   r.get('/api/users', ctx => ok(listUsers({ q: ctx.query.q, page: ctx.query.page, size: ctx.query.size })));
+  // Batch lookup for @mentions: returns display info used to colour/link usernames.
+  r.get('/api/users/lookup', ctx => {
+    const names = [...new Set(String(ctx.query.names || '').split(',').map(s => s.trim()).filter(Boolean))].slice(0, 50);
+    if (!names.length) return ok({ users: [] });
+    const ph = names.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT uid,username,nickname,rating,is_admin,is_senior,perm_mask FROM users WHERE username IN (${ph})`).all(...names);
+    return ok({ users: rows.map(u => ({ uid: u.uid, username: u.username, nickname: u.nickname || u.username, rating: u.rating ?? 1500, level: userLevel(u) })) });
+  });
   r.get('/api/users/:uid', ctx => {
     const u = db.prepare('SELECT * FROM users WHERE uid=?').get(parseId(ctx, 'uid'));
     if (!u) fail('用户不存在', 404);

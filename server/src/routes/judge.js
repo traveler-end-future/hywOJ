@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { submit as doSubmit, submissionView, rejudge, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge } from '../core/judge.js';
+import { submit as doSubmit, submissionView, rejudge, deleteSubmission, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge } from '../core/judge.js';
 import { hasPerm, canManage, isSuperUser } from '../auth.js';
 import { RUN_MIN_GAP } from '../config.js';
 
@@ -68,17 +68,15 @@ export function registerJudgeRoutes(r) {
 
   r.delete('/api/admin/submissions/:sid', ctx => {
     needPerm(ctx, 'submit');
-    const sid = parseId(ctx, 'sid');
-    db.prepare('DELETE FROM submissions WHERE id=?').run(sid);
+    deleteSubmission(parseId(ctx, 'sid'));
     return ok({ ok: true });
   });
   r.post('/api/admin/submissions/delete', ctx => {
     needPerm(ctx, 'submit');
     const ids = Array.isArray(ctx.body.ids) ? ctx.body.ids.slice(0, 500).map(x => parseInt(x, 10)).filter(Boolean) : [];
-    if (!ids.length) return ok({ count: 0 });
-    const ph = ids.map(() => '?').join(',');
-    const info = db.prepare(`DELETE FROM submissions WHERE id IN (${ph})`).run(...ids);
-    return ok({ count: info.changes });
+    let count = 0;
+    for (const id of ids) if (deleteSubmission(id, { silent: true })) count++;
+    return ok({ count });
   });
 }
 
