@@ -29,7 +29,6 @@ export default function Home() {
     <div>
       <motion.div className="hero" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .4 }}>
         <h1>hywOJ · 在线评测系统</h1>
-        <p>Node.js 22 后端 · React SPA 前端 · bubblewrap 沙箱评测</p>
         <div className="hero-quote">
           “{site?.quote?.text || '路漫漫其修远兮，吾将上下而求索。'}”
           <span className="meta" style={{ color: 'rgba(255,255,255,.7)', marginLeft: 8 }}>— {site?.quote?.author || '屈原'}</span>
@@ -83,9 +82,9 @@ export default function Home() {
         </div>
       </div>
 
-      <Card title="友情链接" tight>
-        <div className="links">{(site?.links || []).map(l => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">🔗 {l.title}</a>)}</div>
-      </Card>
+      {(site?.links || []).length > 0 && <Card title="友情链接" tight>
+        <div className="links">{site.links.map(l => <a key={l.id || l.url} href={l.url} target="_blank" rel="noreferrer">🔗 {l.title}</a>)}</div>
+      </Card>}
     </div>
   );
 }

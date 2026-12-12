@@ -21,6 +21,16 @@ function childProc(cmd, args, cwd) {
   });
 }
 
+function linkInput(body) {
+  const title = String(body.title || '').trim().slice(0, 80);
+  const url = String(body.url || '').trim().slice(0, 1000);
+  if (!title) fail('请填写链接名称');
+  let parsed;
+  try { parsed = new URL(url); } catch { fail('链接地址不正确'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') fail('链接地址只支持 http/https');
+  return { title, url };
+}
+
 export function registerAdminRoutes(r) {
   r.get('/api/admin/overview', ctx => {
     needPerm(ctx, 'ticket');
@@ -50,6 +60,45 @@ export function registerAdminRoutes(r) {
     for (const [k, v] of Object.entries(ctx.body || {})) {
       if (!/^[a-z_]{1,40}$/.test(k)) continue;
       setSetting(k, String(v).slice(0, 4000));
+    }
+    return ok({ ok: true });
+  });
+
+  r.get('/api/admin/links', ctx => {
+    needPerm(ctx, 'ticket');
+    return ok({ links: db.prepare('SELECT id,title,url,sort_order FROM links ORDER BY sort_order,id').all() });
+  });
+  r.post('/api/admin/links', ctx => {
+    needPerm(ctx, 'ticket');
+    const { title, url } = linkInput(ctx.body);
+    const sort = Math.max(0, Math.min(100000, intOr(ctx.body.sort_order, 0)));
+    const info = db.prepare('INSERT INTO links(title,url,sort_order) VALUES(?,?,?)').run(title, url, sort);
+    return ok({ id: Number(info.lastInsertRowid) }, { status: 201 });
+  });
+  r.put('/api/admin/links/:id', ctx => {
+    needPerm(ctx, 'ticket');
+    const id = parseId(ctx);
+    if (!db.prepare('SELECT id FROM links WHERE id=?').get(id)) fail('链接不存在', 404);
+    const { title, url } = linkInput(ctx.body);
+    const sort = Math.max(0, Math.min(100000, intOr(ctx.body.sort_order, 0)));
+    db.prepare('UPDATE links SET title=?,url=?,sort_order=? WHERE id=?').run(title, url, sort, id);
+    return ok({ ok: true });
+  });
+  r.del('/api/admin/links/:id', ctx => {
+    needPerm(ctx, 'ticket');
+    db.prepare('DELETE FROM links WHERE id=?').run(parseId(ctx));
+    return ok({ ok: true });
+  });
+  r.put('/api/admin/links/:id/move', ctx => {
+    needPerm(ctx, 'ticket');
+    const rows = db.prepare('SELECT id FROM links ORDER BY sort_order,id').all();
+    const from = rows.findIndex(x => x.id === parseId(ctx));
+    if (from < 0) fail('链接不存在', 404);
+    const to = ctx.body.direction === 'up' ? from - 1 : from + 1;
+    if (to >= 0 && to < rows.length) {
+      [rows[from], rows[to]] = [rows[to], rows[from]];
+      const update = db.prepare('UPDATE links SET sort_order=? WHERE id=?');
+      rows.forEach((row, i) => update.run(i, row.id));
     }
     return ok({ ok: true });
   });

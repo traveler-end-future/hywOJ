@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, get, post, del } from '../api.js';
+import { api, get, post, put, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Modal, Pager, Empty, StatusTag, UserLink } from '../components/Common.jsx';
 
 const TABS = [
   ['overview', '概览'], ['users', '用户管理'], ['submissions', '提交与重测'],
   ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['snapshots', '数据快照'],
-  ['update', '更新服务'], ['shift', '编号前移'], ['paint', '冬日绘版'], ['settings', '站点设置'],
+  ['update', '更新服务'], ['shift', '编号前移'], ['paint', '冬日绘版'], ['links', '友情链接'], ['settings', '站点设置'],
 ];
 
 const hex = n => '0x' + (Number(n) >>> 0).toString(16).toUpperCase().padStart(4, '0');
 
 export default function Admin() {
-  const { me, toast } = useApp();
+  const { me, toast, setSite } = useApp();
   const [tab, setTab] = useState('overview');
   const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState({ users: [], total: 0 });
@@ -41,6 +41,8 @@ export default function Admin() {
   const [paintKeys, setPaintKeys] = useState([]);
   const [paintUid, setPaintUid] = useState('');
   const [paintStatus, setPaintStatus] = useState(null);
+  const [links, setLinks] = useState([]);
+  const [linkForm, setLinkForm] = useState(null);
 
   const isAdmin = me && ['admin', 'senior', 'super'].includes(me.level);
   useEffect(() => { if (isAdmin) loadTab(tab); }, [tab, isAdmin]);
@@ -60,6 +62,7 @@ export default function Admin() {
         setPaintKeys((await get('/admin/paint/keys')).keys || []);
         setPaintStatus(await get('/admin/paint/status'));
       }
+      if (t === 'links') setLinks((await get('/admin/links')).links || []);
       if (t === 'settings') setSettings((await get('/admin/settings')).settings || {});
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -394,6 +397,26 @@ export default function Admin() {
           {!paintKeys.length && <Empty text="暂无 Access Key" />}
         </Card>
       </>}
+      {tab === 'links' && <>
+        <Card title="友情链接" extra={<button className="btn sm primary" onClick={() => setLinkForm({ title: '', url: '', sort_order: links.length })}>新增链接</button>}>
+          <div className="meta" style={{ marginBottom: 10 }}>首页「友情链接」卡片直接读取这里的配置，保存后立即生效。</div>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th style={{ width: 60 }}>顺序</th><th>名称</th><th>地址</th><th style={{ width: 240 }}>操作</th></tr></thead>
+            <tbody>{links.map((l, i) => <tr key={l.id}>
+              <td className="num">{i + 1}</td>
+              <td>{l.title}</td>
+              <td><a href={l.url} target="_blank" rel="noreferrer">{l.url}</a></td>
+              <td><div className="row wrap" style={{ gap: 6 }}>
+                <button className="btn sm" disabled={i === 0} onClick={() => call(async () => { await put(`/admin/links/${l.id}/move`, { direction: 'up' }); setSite(await get('/site')); }, '已上移')}>↑</button>
+                <button className="btn sm" disabled={i === links.length - 1} onClick={() => call(async () => { await put(`/admin/links/${l.id}/move`, { direction: 'down' }); setSite(await get('/site')); }, '已下移')}>↓</button>
+                <button className="btn sm" onClick={() => setLinkForm({ ...l })}>编辑</button>
+                <button className="btn sm danger" onClick={() => call(async () => { await del(`/admin/links/${l.id}`); setSite(await get('/site')); }, '已删除')}>删除</button>
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>
+          {!links.length && <Empty text="暂无友情链接" />}
+        </Card>
+      </>}
       {tab === 'settings' && <Card title="站点设置">
         <label className="field"><span>注册开关</span>
           <select className="select" value={settings.registration || '1'} onChange={e => setSettings(s => ({ ...s, registration: e.target.value }))}>
@@ -426,6 +449,29 @@ export default function Admin() {
           await post(`/admin/users/${permUser.uid}/perms`, { mask: permInfo.stored_mask ?? permInfo.mask });
           setPermUser(null); setPermInfo(null);
         }, '权限已更新')}>保存权限</button>
+      </div>
+    </Modal>}
+
+    {linkForm && <Modal title={linkForm.id ? '编辑友情链接' : '新增友情链接'} onClose={() => setLinkForm(null)}>
+      <label className="field"><span>名称</span>
+        <input className="input" placeholder="例如：hywOJ" maxLength={80} value={linkForm.title} onChange={e => setLinkForm(f => ({ ...f, title: e.target.value }))} />
+      </label>
+      <label className="field"><span>链接地址</span>
+        <input className="input" placeholder="https://example.com" maxLength={1000} value={linkForm.url} onChange={e => setLinkForm(f => ({ ...f, url: e.target.value }))} />
+      </label>
+      <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+        <button className="btn" onClick={() => setLinkForm(null)}>取消</button>
+        <button className="btn primary" onClick={() => call(async () => {
+          const title = String(linkForm.title || '').trim();
+          const url = String(linkForm.url || '').trim();
+          if (!title) throw new Error('请填写链接名称');
+          if (!/^https?:\/\/\S+$/i.test(url)) throw new Error('链接需以 http:// 或 https:// 开头');
+          const payload = { title, url, sort_order: Number(linkForm.sort_order) || 0 };
+          if (linkForm.id) await put(`/admin/links/${linkForm.id}`, payload);
+          else await post('/admin/links', payload);
+          setLinkForm(null);
+          setSite(await get('/site'));
+        }, '友情链接已保存')}>保存</button>
       </div>
     </Modal>}
   </div>;

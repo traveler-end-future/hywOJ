@@ -18,12 +18,7 @@ export function registerCoreRoutes(r) {
     };
     const quotes = db.prepare('SELECT text,author FROM quotes').all();
     const quote = quotes.length ? quotes[Math.floor(Math.random() * quotes.length)] : { text: '路漫漫其修远兮，吾将上下而求索。', author: '屈原' };
-    const links = [
-      { title: '如形の小站', url: 'https://ruxing.xyz' },
-      { title: '如形の笔记', url: 'https://note.ruxing.xyz' },
-      { title: '补水小栈', url: 'https://bslzzz.cn' },
-      { title: '补水小栈的博客', url: 'https://blog.bslzzz.cn' },
-    ];
+    const links = db.prepare('SELECT title,url FROM links ORDER BY sort_order,id').all();
     return ok({ counts, quote, links, registration_open: registrationOpen(), paint_enabled: setting('paint_enabled', '0') === '1', me: ctx.user ? publicUser(ctx.user) : null,
       unread_messages: ctx.user ? unreadCount(ctx.user.uid) : 0,
       unread_notifications: ctx.user ? db.prepare('SELECT COUNT(*) n FROM notifications WHERE uid=? AND is_read=0').get(ctx.user.uid).n : 0 });

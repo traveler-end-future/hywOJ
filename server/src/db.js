@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS quotes (
   id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, author TEXT DEFAULT '',
   created_by INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL, url TEXT NOT NULL, sort_order INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
 CREATE TABLE IF NOT EXISTS problems (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_uid INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
@@ -300,6 +305,21 @@ export function initDb() {
     fs.writeFileSync(marker, '1');
   }
   db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('registration','1')").run();
+  // Seed the former hard-coded links once, so existing sites keep their sidebar links.
+  const linksMarker = path.join(DATA, '.links_seeded');
+  if (!fs.existsSync(linksMarker)) {
+    if (!db.prepare('SELECT COUNT(*) n FROM links').get().n) {
+      const defaults = [
+        ['如形の小站', 'https://ruxing.xyz'],
+        ['如形の笔记', 'https://note.ruxing.xyz'],
+        ['补水小栈', 'https://bslzzz.cn'],
+        ['补水小栈的博客', 'https://blog.bslzzz.cn'],
+      ];
+      const insLink = db.prepare('INSERT INTO links(title,url,sort_order) VALUES(?,?,?)');
+      defaults.forEach(([title, url], i) => insLink.run(title, url, i));
+    }
+    fs.writeFileSync(linksMarker, '1');
+  }
   const tags = ['动态规划', '贪心', '数学', '字符串', '数据结构', '图论', '搜索', '模拟'];
   const ins = db.prepare('INSERT OR IGNORE INTO tags(name,color,sort_order) VALUES(?,?,?)');
   tags.forEach((name, i) => ins.run(name, '#3498db', i));
