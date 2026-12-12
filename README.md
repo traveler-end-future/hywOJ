@@ -2,7 +2,7 @@
 
 一个完整的在线评测系统（OJ）。**后端是 Node.js 22 LTS，前端是 Vite + React 单页应用**，前后端分离但单端口部署，页面切换带淡入 / 滑动 / 模糊转场动画。
 
-系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、私信与拉黑、通知、完整管理面板、bubblewrap 评测沙箱、数据快照导入导出、在线更新与重启、编号前移等 Python 原版的全部用户可见功能。
+系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、私信与拉黑、通知、完整管理面板、bubblewrap 评测沙箱、数据快照导入导出、在线更新与重启、编号前移等完整功能。
 
 ---
 
@@ -41,7 +41,7 @@ bash start.sh
 ```
 浏览器 ──HTTP──> Node.js 22 (server/src/index.js)
                     ├── /api/* JSON API（自建 Router，无框架依赖）
-                    ├── better-sqlite3（沿用原 data/oj.db schema）
+                    ├── better-sqlite3（沿用既有 data/oj.db schema）
                     ├── bubblewrap 沙箱（server/src/sandbox.js）
                     └── 静态托管 web/dist（React SPA）
 ```
@@ -53,9 +53,10 @@ bash start.sh
 | `server/src/routes/` | 按功能分组的 `/api/*` 路由 |
 | `server/src/permissions.js` | **2^n 位掩码权限定义** |
 | `web/src/` | Vite + React 19 SPA、Framer Motion 转场 |
+| `toolchain/` | 评测用的 ++C 编译器源码与预编译 exe、ojruns 沙箱入口 |
+| `static/` | 兼容旧链接的 CodeMirror / KaTeX 静态资源 |
 | `data/` | 运行时数据（SQLite、题目、用户目录），不进仓库 |
 | `run/` | 评测临时目录、分片上传、快照，不进仓库 |
-| `ojcore/`、`ojweb/`、`oj_*.py` | Python 原版源码归档，仅供对照，**不再参与运行** |
 
 单端口部署：非 `/api/` 请求一律返回 SPA 的 `index.html`；`/api/` 返回 JSON；`/healthz` 返回健康检查。
 
@@ -91,9 +92,9 @@ bash start.sh
 
 ---
 
-## 4. 功能对照（Python 原版 → Node/React）
+## 4. 功能清单
 
-### 4.1 用户与权限（原 `ojcore/common.py`、`users.py`）
+### 4.1 用户与权限
 
 - 注册 / 登录 / 会话 / Cookie / IP 与 UID 段封禁 / 注册开关
 - 用户名校验、密码修改、昵称与主页文本、30 天冷却自助改名（同步所有署名与磁盘目录）
@@ -101,17 +102,17 @@ bash start.sh
 - 管理链、权限位掩码、高级管理、处罚与信用分、封禁显示名
 - 批量 UID 操作（封禁 / 解封 / 彻底删除）、批量改名、重置密码、查询同 IP 用户
 
-### 4.2 题目与评测（原 `ojcore/problems.py`、`judge.py`、`oj_sandbox.py`）
+### 4.2 题目与评测
 
 - 题目 CRUD、题面 Markdown + KaTeX、标签、难度、域名（public / link / private）
-- 测试数据：逐个编辑、 ZIP 批量导入、样例与评分配置、时限 / 内存 / 单题分值
+- 测试数据：逐个编辑、ZIP 批量导入、样例与评分配置、时限 / 内存 / 单题分值
 - 题面附件上传 / 下载 / 计数、题目锁、题解通道开关
 - 提交、判题队列、多线程 Worker、暂停 / 强制停止 / 取消单条
 - C++14 / Python 3 / ++C 三种语言，编译安全校验、代码落地到用户目录
 - bubblewrap 沙箱：CPU 计时、VmHWM 内存采样、异常取证日志、fail-closed（无沙箱默认拒绝评测）
 - 沙箱自检、异常列表、批量重测任务（按全站 / 题目 / 比赛 / 用户 / 状态）
 
-### 4.3 比赛（原 `ojcore/contests.py`）
+### 4.3 比赛
 
 - 七种赛制：IOI、OI、ICPC、乐多、AtCoder、Codeforces、IOI（严格）
 - 实时 / 隐藏 / 封榜榜单、罚时、递减计分、CF 分值衰减、逐测试点最高分
@@ -120,7 +121,7 @@ bash start.sh
 - 咕值五项指标（信用 / 社区 / 比赛 / 练习 / 成就）与排名、用户名颜色
 - 比赛期间题解保护（含进行中的 VP）
 
-### 4.4 内容社区（原 `ojcore/content.py`、`ojcore/messages.py`）
+### 4.4 内容社区
 
 - 讨论区：学术版 / 题目版 / 站务版、置顶、改版、回复、@提及通知
 - 专栏：题解 / 游记 / 其他，审核状态、访问统计、域名控制
@@ -129,7 +130,7 @@ bash start.sh
 - 题单：创建 / 修改 / 删除 / 条目增删与排序 / 公开或私有
 - 私信：会话、未读数、拉黑关系、发送权限校验、通知
 
-### 4.5 管理与运维（原 `ojcore/admin.py`、`dataio.py`、`dataops.py`、`updater.py`、`ojweb/*`）
+### 4.5 管理与运维
 
 - 管理面板：概览、用户、提交、题解审核、沙箱、快照、更新、编号前移、站点设置
 - 数据快照：后台打包 `data/` 为 `hywoj_data_YYYY-MM-DD.zip`；支持本地分片上传导入与服务器快照就地导入，导入前后校验 + 旧数据模块级替换
@@ -179,15 +180,15 @@ bash start.sh
 | `HYWOJ_RESTART_CMD` | 空 | 外部重启命令；空则用 Node 原地重启 |
 | `HYWOJ_UPDATE_AUTORELOAD` | `1` | 更新后是否自动重载 |
 
-工具链：Linux 需安装 `g++`、`python3`、`bubblewrap`，并执行 `toolchain/build_cqq.sh` 生成 `++g` 与 `ojruns`。Windows 下沙箱默认拒绝评测，本地开发可设 `HYWOJ_ALLOW_UNSANDBOXED=1`，但不要对外暴露。
+服务端本身只需 Node.js 22，无 Python 依赖。评测语言工具链另需 `g++`（C++14 提交）、`python3`（Python 3 提交）与 `bubblewrap`（Linux 沙箱），并执行 `toolchain/build_cqq.sh` 生成 `++g` 与 `ojruns`；细节见 [`toolchain/README.md`](toolchain/README.md)。Windows 下沙箱默认拒绝评测，本地开发可设 `HYWOJ_ALLOW_UNSANDBOXED=1`，但不要对外暴露。
 
 ---
 
 ## 7. 数据与兼容性
 
-- 数据库路径 `data/oj.db`，schema 与原 Python 版一致：`better-sqlite3` 直接读取旧库，新增列通过幂等迁移补齐。
+- 数据库路径 `data/oj.db`，由 `better-sqlite3` 直接读写；新增列通过幂等迁移补齐，既有库可直接沿用。
 - `perm_mask` 是权限权威列；旧 `perm_*` 列镜像保留，历史数据首次启动自动折算。
-- 快照包结构：`data/oj.db` + `data/problems/` + `data/users/`，与原版完全兼容。
+- 快照包结构固定为 `data/oj.db` + `data/problems/` + `data/users/`。
 - 导入前会校验 ZIP 路径安全与 SQLite 完整性；失败时保持现有数据不变。
 - `data/`、`run/`、`node_modules/`、`web/dist/`、`.node/` 均在 `.gitignore` 中。
 
@@ -218,4 +219,4 @@ for f in $(find server/src -name '*.js'); do node --check "$f"; done
 cd web && npm run build
 ```
 
-Python 原版文件保留在仓库中仅作行为对照；运行、部署、PR 都以 Node.js + React 版本为准。
+运行、部署与 PR 均以 Node.js + React 版本为准。

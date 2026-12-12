@@ -35,7 +35,7 @@ export async function compile(lang, code, workdir, job = {}) {
   const file = path.join(workdir, `main.${ext}`);
   fs.writeFileSync(file, String(code), 'utf8');
   const cpp = process.env.HYWOJ_GPP || (fs.existsSync(path.join('toolchain', 'mingw64', 'bin', 'g++.exe')) ? path.join(BASE, 'toolchain', 'mingw64', 'bin', 'g++.exe') : (process.platform === 'win32' ? 'g++.exe' : 'g++'));
-  const py = process.env.HYWOJ_PYTHON || process.execPath;
+  const py = process.env.HYWOJ_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const cqq = process.env.HYWOJ_CQQ || path.join(BASE, 'toolchain', process.platform === 'win32' ? '++g.exe' : '++g');
   if (lang === 'cpp14') {
     const r = await awaitRun([cpp, '-std=c++14', '-O2', '-pipe', file, '-o', path.join(workdir, 'main')], workdir, 20, job, true);

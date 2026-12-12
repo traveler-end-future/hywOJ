@@ -2,7 +2,7 @@
 chcp 936 >nul
 rem 构建 ++C 编译器（Windows 版 ++g.exe）。
 rem   用法：双击运行，或在命令行执行 toolchain\build_cqq.bat
-rem   产物：toolchain\++g.exe（ojcore/judge.py 的 CQQ_COMPILER 默认就指向它）
+rem   产物：toolchain\++g.exe（server/src/core/judge.js 的 ++g default 默认就指向它）
 rem 需要 g++ 与 gcc 在 PATH 里（MinGW-w64 / MSYS2 / Dev-Cpp 都行）。
 cd /d "%~dp0"
 

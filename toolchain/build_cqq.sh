@@ -1,7 +1,7 @@
 #!/bin/sh
 # 构建 ++C 编译器（Linux 版 ++g）。
 #   用法：sh toolchain/build_cqq.sh
-#   产物：toolchain/++g（ojcore/judge.py 的 CQQ_COMPILER 默认就指向它）
+#   产物：toolchain/++g（server/src/core/judge.js 的 ++g 默认就指向它）
 # 需要 g++（支持 -std=c++14）与 gcc；可用 CXX 环境变量指定别的 C++ 编译器。
 set -e
 cd "$(dirname "$0")"
