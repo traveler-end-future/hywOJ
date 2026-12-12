@@ -59,7 +59,7 @@ export default function Home() {
             ))}
           </div>
           {!me && site?.registration_open !== false && <div className="text-center" style={{ marginTop: 18 }}>
-            <Link to="/register" className="btn primary lg">立即注册 · 首个账号即超级管理员</Link>
+            <Link to="/register" className="btn primary lg">立即注册</Link>
           </div>}
         </Card>
 
