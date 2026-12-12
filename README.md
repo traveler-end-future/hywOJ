@@ -19,6 +19,8 @@ start.cmd
 
 > 系统里同时装有其它版本的 Node.js 时，`start.*` 会优先使用 `install.*` 安装在项目本地 `.node/` 中的 Node 22；若未安装本地版本且系统 Node 不是 22，请先运行 `install.*`。
 
+> **`install.*` 只需执行一次。** 之后每次 `start.*` 都会自动执行 `npm install`（含 devDependencies）、前端 `npm run build` 与冬日绘版 `cargo build --release`；因此 `git pull` 更新代码后直接启动即可，无需重新 installer。
+
 ### Linux / macOS
 
 ```bash
