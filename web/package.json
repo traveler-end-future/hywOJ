@@ -11,6 +11,7 @@
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.2",
     "@codemirror/lang-python": "^6.2.1",
+    "@fortawesome/fontawesome-free": "^7.3.1",
     "@uiw/codemirror-theme-material": "^4.23.10",
     "@uiw/react-codemirror": "^4.23.10",
     "dompurify": "^3.2.4",
