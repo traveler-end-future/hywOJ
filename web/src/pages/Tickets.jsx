@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Modal, Pager, Empty } from '../components/Common.jsx';
+import { Card, Modal, Pager, Empty, UserLink } from '../components/Common.jsx';
 
 const KINDS = [
   ['other', '其他'], ['permission', '权限变更'], ['problem', '题目完善'],
@@ -37,7 +37,7 @@ export default function Tickets() {
           <td><Link to={`/ticket/${t.id}`}>{t.title}</Link></td>
           <td className="meta">{KINDS.find(k => k[0] === t.kind)?.[1] || t.kind}</td>
           <td><span className={`tag ${t.status === 'open' ? 'green' : 'grey'}`}>{t.status === 'open' ? '处理中' : '已关闭'}</span></td>
-          <td className="meta">{t.username}</td><td className="meta">{t.created_at}</td>
+          <td className="meta"><UserLink uid={t.uid} name={t.username} /></td><td className="meta">{t.created_at}</td>
         </tr>)}</tbody>
       </table></div>
       <Pager page={page} size={20} total={data.total} onChange={setPage} />

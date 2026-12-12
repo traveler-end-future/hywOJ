@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Markdown } from '../components/Common.jsx';
+import { Card, Markdown, UserLink } from '../components/Common.jsx';
 
 const ENTRIES = [
   ['/problems', '题库', '按难度、标签选题，支持三档可见性与题目附件'],
@@ -77,7 +77,7 @@ export default function Home() {
           <Card title="最新讨论" extra={<Link to="/discuss" className="meta">更多 →</Link>}>
             {posts.length ? posts.map(p => <div key={p.id} style={{ padding: '6px 0', borderBottom: '1px solid #f0f3f8' }}>
               <Link to={`/discussion/${p.id}`}>{p.title}</Link>
-              <span className="meta" style={{ float: 'right' }}>{p.username}</span>
+              <span className="meta" style={{ float: 'right' }}><UserLink uid={p.uid} name={p.username} /></span>
             </div>) : <div className="meta">还没有讨论</div>}
           </Card>
         </div>

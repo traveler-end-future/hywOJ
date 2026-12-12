@@ -78,8 +78,9 @@ export function Markdown({ text = '', className = '', mentions = false }) {
   }
   let html = DOMPurify.sanitize(renderMath(marked.parse(src)));
   if (mentions && users && users.size) {
-    // Colour the generated mention links by level/rating via a post-process on the safe HTML.
-    html = html.replace(/<a href="\/user\/(\d+)">@([^<]*)<\/a>/g, (full, uid, label) => {
+    // marked 15 renders "@[name](/user/12)" as '@<a href="/user/12">name</a>' (the @ sits outside the anchor).
+    // Match that shape and colour the whole @name as one clickable link.
+    html = html.replace(/@?<a href="\/user\/(\d+)">([^<]*)<\/a>/g, (full, uid, label) => {
       const hit = [...users.values()].find(u => String(u.uid) === uid);
       const cls = hit ? levelClass(hit) : 'mention-plain';
       return `<a class="mention ${cls}" href="/user/${uid}">@${label}</a>`;

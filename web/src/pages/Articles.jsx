@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Modal, Pager, Empty, ArticleExcerpt } from '../components/Common.jsx';
+import { Card, Modal, Pager, Empty, ArticleExcerpt, UserLink } from '../components/Common.jsx';
 
 const CATS = [['', '全部'], ['solution', '题解'], ['travel', '游记'], ['other', '其他']];
 
@@ -32,7 +32,7 @@ export default function Articles() {
             <Link to={`/article/${a.id}`} style={{ fontSize: 16, fontWeight: 700 }}>{a.title}</Link>
             <span className="tag grey">{CATS.find(c => c[0] === a.category)?.[1] || a.category}</span>
           </div>
-          <div className="meta" style={{ margin: '6px 0' }}>{a.username} · {a.created_at} · {a.views} 次阅读</div>
+          <div className="meta" style={{ margin: '6px 0' }}><UserLink uid={a.uid} name={a.username} /> · {a.created_at} · {a.views} 次阅读</div>
           <ArticleExcerpt id={a.id} text={a.preview || ''} preview />
         </div>)}
       </div>

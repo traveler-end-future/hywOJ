@@ -221,6 +221,9 @@ pre { tab-size: 4; -moz-tab-size: 4; }
 .md a.mention-orange { color: #d98324; }
 .md a.mention-blue { color: #2f6fe8; }
 .md a.mention-plain { color: #4a657f; }
+/* Clickable usernames in meta text should still read as links. */
+.meta a, .muted a { color: var(--primary); }
+.meta a:hover, .muted a:hover { color: var(--primary-dark); text-decoration: underline; }
 /* Notice board tag. */
 .tag.notice { background: rgba(124,58,237,.14); color: #7c3aed; }
 /* Article list excerpt: fade at the cut, floating "read more" button. */

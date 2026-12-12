@@ -45,7 +45,7 @@ export default function Messages() {
         <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message}</div>
       </Link>) : <Empty text="还没有私信" />}
       <div className="divider" />
-      <div className="meta">拉黑用户：{blocked.map(b => <span key={b.blocked_uid} className="tag grey">{b.username}</span>)}{!blocked.length && '无'}</div>
+      <div className="meta">拉黑用户：{blocked.map(b => <span key={b.blocked_uid} className="tag grey"><UserLink uid={b.blocked_uid} name={b.username} /></span>)}{!blocked.length && '无'}</div>
     </Card>
 
     <Card title={peer ? (peer.nickname || peer.username) : '选择一个会话'} extra={peer && <button className="btn sm" onClick={toggleBlock}>{blocked.some(b => Number(b.blocked_uid) === Number(uid)) ? '解除拉黑' : '拉黑该用户'}</button>}>

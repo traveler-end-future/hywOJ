@@ -168,7 +168,7 @@ export default function Admin() {
             <thead><tr><th style={{ width: 36 }}></th><th>ID</th><th>用户</th><th>题目</th><th>状态</th><th>得分</th><th>时间</th></tr></thead>
             <tbody>{subs.submissions?.map(s => <tr key={s.id}>
               <td><input type="checkbox" checked={selected.includes(s.id)} onChange={e => setSelected(v => e.target.checked ? [...v, s.id] : v.filter(x => x !== s.id))} /></td>
-              <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td><td>{s.username}</td>
+              <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td><td><UserLink uid={s.uid} name={s.username} /></td>
               <td>#{s.problem_id}</td><td><StatusTag value={s.status} /></td><td>{s.score}</td><td className="meta">{s.created_at}</td>
             </tr>)}</tbody>
           </table></div>
@@ -194,7 +194,7 @@ export default function Admin() {
               }}><option value="academic">学术版</option><option value="problem">题目版</option><option value="notice">站务版</option></select>
               : <span className="meta">{{ academic: '学术版', problem: '题目版', notice: '站务版' }[p.board] || p.board}</span>}</td>
             <td><Link to={`/discussion/${p.id}`}>{p.pinned ? <span className="tag orange">置顶</span> : null}{p.title}</Link></td>
-            <td className="meta">{p.username}</td>
+            <td className="meta"><UserLink uid={p.uid} name={p.username} /></td>
             <td className="row" style={{ gap: 4 }}>
               {(me?.perms?.discuss || me?.level === 'super') && <>
                 <button className="btn sm" onClick={() => call(() => post(`/discussions/${p.id}/pin`, { pinned: !p.pinned }), p.pinned ? '已撤销置顶' : '已置顶')}>{p.pinned ? '撤销置顶' : '置顶'}</button>
@@ -208,7 +208,7 @@ export default function Admin() {
 
       {tab === 'audits' && <Card title="待审题解">
         {audits.length ? audits.map(a => <div key={a.id} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-          <div className="col"><Link to={`/article/${a.id}`}>{a.title}</Link><div className="meta">{a.username} · {a.created_at}</div></div>
+          <div className="col"><Link to={`/article/${a.id}`}>{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at}</div></div>
           <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>
           <button className="btn sm" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: false, note: window.prompt('驳回理由', '') || '' }), '已驳回')}>驳回</button>
         </div>) : <Empty text="没有待审题解" />}

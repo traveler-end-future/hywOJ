@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Modal, Pager, Empty } from '../components/Common.jsx';
+import { Card, Modal, Pager, Empty, UserLink } from '../components/Common.jsx';
 
 const BOARDS = [['', '全部'], ['academic', '学术'], ['problem', '题目'], ['notice', '站务']];
 
@@ -31,7 +31,7 @@ export default function Discuss() {
         <tbody>{data.posts.map(p => <tr key={p.id}>
           <td>{p.pinned ? <span className="tag orange">置顶</span> : null}<Link to={`/discussion/${p.id}`}>{p.title}</Link></td>
           <td className="meta">{{ academic: '学术', problem: '题目', notice: '站务' }[p.board] || p.board}</td>
-          <td className="meta">{p.username}</td><td className="num meta">{p.replies}</td><td className="meta">{p.created_at}</td>
+          <td className="meta"><UserLink uid={p.uid} name={p.username} /></td><td className="num meta">{p.replies}</td><td className="meta">{p.created_at}</td>
         </tr>)}</tbody>
       </table></div>
       <Pager page={q.page} size={q.size} total={data.total} onChange={page => setQ(o => ({ ...o, page }))} />
