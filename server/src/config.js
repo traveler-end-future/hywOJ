@@ -44,7 +44,7 @@ export const ATTACH_MAX_MB = parseInt(process.env.HYWOJ_ATTACH_MAX_MB || '1024',
 export const ATTACH_MAX_COUNT = parseInt(process.env.HYWOJ_ATTACH_MAX_COUNT || '20', 10);
 export const ATTACH_TOTAL_MAX_MB = parseInt(process.env.HYWOJ_ATTACH_TOTAL_MAX_MB || '0', 10);
 
-export const PERM_KEYS = ['perm_problem', 'perm_contest', 'perm_discuss', 'perm_ticket', 'perm_solution', 'perm_rejudge', 'perm_backup', 'perm_grant'];
+export const PERM_KEYS = ['problem', 'contest', 'discuss', 'ticket', 'solution', 'rejudge', 'submit', 'backup', 'grant', 'senior'];
 
 for (const dir of [DATA, USERS_DIR, PROBLEMS_DIR, RUN_DIR, UPLOAD_DIR, SNAPSHOT_DIR]) {
   fs.mkdirSync(dir, { recursive: true });

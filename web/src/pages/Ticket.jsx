@@ -28,6 +28,18 @@ export default function Ticket() {
     <Card title={`工单 #${t.id} · ${t.title}`} extra={<div className="row">
       <span className={`tag ${t.status === 'open' ? 'green' : 'grey'}`}>{t.status === 'open' ? '处理中' : '已关闭'}</span>
       {['admin', 'senior', 'super'].includes(me?.level) && <button className="btn sm" onClick={() => setStatus(t.status === 'open' ? 'closed' : 'open')}>{t.status === 'open' ? '关闭工单' : '重新打开'}</button>}
+      {['permission', 'perm'].includes(t.kind) && me?.perms?.ticket && <button className="btn sm primary" onClick={async () => {
+        try { const r = await post(`/tickets/${id}/approve-perm`, {}); toast(r.message, 'success'); load(); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>执行权限变更</button>}
+      {t.kind === 'publish' && me?.perms?.problem && <button className="btn sm primary" onClick={async () => {
+        try { const r = await post(`/tickets/${id}/approve-publish`, {}); toast(r.message, 'success'); load(); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>通过公开申请</button>}
+      {t.kind === 'article' && me?.perms?.solution && <button className="btn sm primary" onClick={async () => {
+        try { await post(`/tickets/${id}/approve-article`, {}); toast('已通过审核', 'success'); load(); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>通过文章审核</button>}
     </div>}>
       <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {t.created_at} · 类型 {t.kind}</div>
       <Markdown text={t.content} />

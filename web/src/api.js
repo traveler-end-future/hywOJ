@@ -5,7 +5,10 @@ export async function api(path, options = {}) {
   const h = { ...headers };
   let payload;
   if (body instanceof FormData) payload = body;
-  else if (body !== undefined) {
+  else if (body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    payload = body;
+    h['Content-Type'] = 'application/octet-stream';
+  } else if (body !== undefined) {
     h['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }

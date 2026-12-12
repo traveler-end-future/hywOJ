@@ -8,7 +8,7 @@ export default function UserPage({ settings = false }) {
   const { uid } = useParams();
   const { me, toast, refresh } = useApp();
   const [data, setData] = useState(null);
-  const [form, setForm] = useState({ nickname: '', home_text: '', old_password: '', new_password: '' });
+  const [form, setForm] = useState({ nickname: '', home_text: '', old_password: '', new_password: '', new_username: '', username_password: '', confirm_name: '' });
 
   useEffect(() => {
     if (settings && me) { setForm(f => ({ ...f, nickname: me.nickname || '', home_text: me.home_text || '' })); return; }
@@ -34,6 +34,25 @@ export default function UserPage({ settings = false }) {
       <label className="field"><span>原密码</span><input className="input" type="password" value={form.old_password} onChange={e => setForm(f => ({ ...f, old_password: e.target.value }))} /></label>
       <label className="field"><span>新密码</span><input className="input" type="password" value={form.new_password} onChange={e => setForm(f => ({ ...f, new_password: e.target.value }))} /></label>
       <button className="btn primary" onClick={savePassword}>修改密码</button>
+    </Card>
+    <Card title="修改用户名">
+      <div className="meta" style={{ marginBottom: 8 }}>30 天内只能修改一次，所有署名与登录目录会同步更新。</div>
+      <label className="field"><span>新用户名</span><input className="input" value={form.new_username} onChange={e => setForm(f => ({ ...f, new_username: e.target.value }))} /></label>
+      <label className="field"><span>当前密码</span><input className="input" type="password" value={form.username_password} onChange={e => setForm(f => ({ ...f, username_password: e.target.value }))} /></label>
+      <button className="btn primary" onClick={async () => {
+        try {
+          const r = await post('/me/rename', { username: form.new_username, password: form.username_password });
+          toast(r.message, 'success'); refresh();
+        } catch (e) { toast(e.message, 'error'); }
+      }}>确认改名</button>
+    </Card>
+    <Card title="申请注销账号">
+      <div className="meta" style={{ marginBottom: 8 }}>提交注销工单，由管理员处理；不会直接删除数据。</div>
+      <label className="field"><span>输入用户名确认</span><input className="input" value={form.confirm_name} onChange={e => setForm(f => ({ ...f, confirm_name: e.target.value }))} /></label>
+      <button className="btn danger" onClick={async () => {
+        try { await post('/me/deactivate', { confirm_name: form.confirm_name }); toast('注销申请已提交', 'success'); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>提交申请</button>
     </Card>
   </div>;
 

@@ -1,13 +1,16 @@
 import { db } from './db.js';
 import { randomToken, parseCookies, isLanIp, nowStr as nowLocal } from './util.js';
 import { SESSION_COOKIE_MAX_AGE } from './config.js';
+import {
+  PERMISSIONS, PERM_BITS, ALL_PERM_MASK, GRANTABLE_MASK, SUPER_ONLY_MASK,
+  LEGACY_COLUMNS, isSuperUser, effectiveMask, hasBit, popcount, permsObject,
+} from './permissions.js';
 
-export const PERMISSIONS = [
-  ['problem', '题目管理'], ['contest', '比赛管理'], ['discuss', '讨论管理'],
-  ['ticket', '工单&用户管理'], ['solution', '题解审核'], ['rejudge', '重测管理'],
-  ['submit', '提交管理'], ['backup', '备份权限'], ['grant', '分配权限'],
-];
-export const SUPER_ONLY_PERMS = ['backup', 'grant'];
+export {
+  PERMISSIONS, PERM_BITS, ALL_PERM_MASK, GRANTABLE_MASK, SUPER_ONLY_MASK, isSuperUser,
+};
+export const SUPER_ONLY_PERMS = ['backup', 'grant', 'senior'];
+export const PERM_KEYS = PERMISSIONS.map(p => p.key);
 
 export function userRow(uid) {
   const n = Number(uid) || 0;
@@ -19,38 +22,43 @@ export function getUserByName(name) {
   return db.prepare('SELECT * FROM users WHERE username=?').get(String(name || '')) || null;
 }
 
+export function permMask(user) { return effectiveMask(user); }
+
 export function hasPerm(user, perm) {
   if (!user) return false;
-  if (user.is_admin || Number(user.uid) === 1) return true;
-  if (perm === 'user') return !!(user.perm_ticket || user.perm_user);
-  if (perm === 'rejudge') {
-    if (user.is_senior && (user.perm_problem || user.perm_contest || user.perm_rejudge)) return true;
-    return !!user.perm_rejudge;
-  }
-  return !!user[`perm_${perm}`];
+  if (isSuperUser(user)) return true;
+  const key = perm === 'user' ? 'ticket' : perm;
+  if (hasBit(user, key)) return true;
+  // 兼容旧规则：高级管理持有题目/比赛/重测任一权限时具备重测能力
+  if (key === 'rejudge' && hasBit(user, 'senior') &&
+      (hasBit(user, 'problem') || hasBit(user, 'contest') || hasBit(user, 'rejudge'))) return true;
+  return false;
 }
 
-export function isSenior(user) { return !!(user && user.is_senior); }
+export function isSenior(user) { return hasBit(user, 'senior'); }
 
-export function hasAnyPerm(user) { return PERMISSIONS.some(([p]) => hasPerm(user, p)); }
+export function hasAnyPerm(user) {
+  return (permMask(user) & GRANTABLE_MASK) !== 0;
+}
 
 export function userLevel(user) {
   if (!user) return 'user';
-  if (Number(user.uid) === 1 || user.is_admin) return 'super';
-  if (user.is_senior) return 'senior';
+  if (isSuperUser(user)) return 'super';
+  if (isSenior(user)) return 'senior';
   return hasAnyPerm(user) ? 'admin' : 'user';
 }
 
-export function permCount(user) {
-  if (!user) return 0;
-  return PERMISSIONS.filter(([p]) => hasPerm(user, p)).length;
+export function permCount(user) { return popcount(permMask(user) & GRANTABLE_MASK); }
+
+export function getPermInfo(user) {
+  const mask = permMask(user);
+  return { uid: Number(user?.uid) || 0, mask, perms: permsObject(mask), names: PERMISSIONS.filter(p => mask & p.bit).map(p => p.key), level: userLevel(user) };
 }
 
 export function manageRank(user) {
   if (!user) return [-1, 0];
-  const uid = Number(user.uid) || 0;
-  if (uid === 1 || user.is_admin) return [99, 9];
-  return [permCount(user), user.is_senior ? 1 : 0];
+  if (isSuperUser(user)) return [99, 9];
+  return [permCount(user), isSenior(user) ? 1 : 0];
 }
 
 export function manageRankOf(uid) {
@@ -79,6 +87,33 @@ export function manageGuard(actorUid, targetUid, what = '该用户') {
   if (!actor) return [false, '操作者账号不存在'];
   if (canManage(actor, targetUid)) return [true, ''];
   return [false, `管理链限制：你只能管理比自己级别低的人，无法操作${what}（UID ${targetUid}）`];
+}
+
+// 写入权限掩码：同步旧列，超管专属位对非超管静默保留。
+export function setPermMask(uid, input, actorUid = 1) {
+  const target = userRow(uid);
+  if (!target) return [false, '用户不存在'];
+  if (Number(target.uid) === 1) return [false, '超级管理员权限不可修改'];
+  const actor = userRow(actorUid) || (Number(actorUid) === 1 ? { uid: 1, is_admin: 1 } : null);
+  if (!actor) return [false, '操作者账号不存在'];
+  if (!isSuperUser(actor)) {
+    const [ok, msg] = manageGuard(actorUid, uid, '该用户');
+    if (!ok) return [false, msg];
+    if (!hasPerm(actor, 'grant')) return [false, '只有拥有「分配权限」的管理员可以调整权限'];
+  }
+  const current = effectiveMask(target);
+  let mask = Number(input) & ALL_PERM_MASK;
+  if (!isSuperUser(actor)) mask = (mask & ~SUPER_ONLY_MASK) | (current & SUPER_ONLY_MASK);
+  const sets = ['perm_mask=?'];
+  const vals = [mask];
+  for (const [key, col] of Object.entries(LEGACY_COLUMNS)) {
+    sets.push(`${col}=?`);
+    vals.push((mask & PERM_BITS[key]) ? 1 : 0);
+  }
+  sets.push('is_senior=?');
+  vals.push((mask & PERM_BITS.senior) ? 1 : 0);
+  db.prepare(`UPDATE users SET ${sets.join(',')} WHERE uid=?`).run(...vals, Number(uid));
+  return [true, ''];
 }
 
 export function currentUser(req) {

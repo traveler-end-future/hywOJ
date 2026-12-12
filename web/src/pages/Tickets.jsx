@@ -4,14 +4,18 @@ import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Modal, Pager, Empty } from '../components/Common.jsx';
 
-const KINDS = [['other', '其他'], ['permission', '权限变更'], ['problem_improve', '题目完善'], ['article_audit', '题解审核'], ['mute', '自请禁言']];
+const KINDS = [
+  ['other', '其他'], ['permission', '权限变更'], ['problem', '题目完善'],
+  ['publish', '申请进入主题库'], ['contest', '比赛相关'], ['article', '专栏/题解审核'],
+  ['mute', '自请禁言'],
+];
 
 export default function Tickets() {
   const { me, toast } = useApp();
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ tickets: [], total: 0 });
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ kind: 'other', title: '', content: '', perm_items: '' });
+  const [form, setForm] = useState({ kind: 'other', title: '', content: '', perm_items: '', problem_id: '', article_id: '' });
 
   useEffect(() => { get(`/tickets?page=${page}&size=20`).then(setData).catch(() => {}); }, [page]);
 
@@ -44,6 +48,8 @@ export default function Tickets() {
       <label className="field"><span>标题</span><input className="input" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} /></label>
       <label className="field"><span>内容</span><textarea className="textarea" style={{ minHeight: 180 }} value={form.content} onChange={e => setForm(f => ({ ...f, content: e.target.value }))} /></label>
       {form.kind === 'permission' && <label className="field"><span>{'申请权限（JSON，如 [{"target":"problem","action":"grant"}]）'}</span><textarea className="textarea" style={{ minHeight: 80 }} value={form.perm_items} onChange={e => setForm(f => ({ ...f, perm_items: e.target.value }))} /></label>}
+      {['problem', 'problem_improve', 'publish', 'contest'].includes(form.kind) && <label className="field"><span>{form.kind === 'contest' ? '比赛 ID' : '题目 ID'}</span><input className="input" value={form.problem_id} onChange={e => setForm(f => ({ ...f, problem_id: e.target.value }))} /></label>}
+      {form.kind === 'article' && <label className="field"><span>文章 ID</span><input className="input" value={form.article_id} onChange={e => setForm(f => ({ ...f, article_id: e.target.value }))} /></label>}
       <div className="text-right"><button className="btn primary" onClick={create}>提交</button></div>
     </Modal>}
   </Card>;

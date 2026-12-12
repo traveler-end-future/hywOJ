@@ -4,7 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { db, initDb } from './db.js';
 import { PORT, WEB_DIST, STATIC_DIR, MAX_SMALL_BODY, MAX_CHUNK_BODY, MAX_LOGIN_BODY } from './config.js';
-import { parseCookies, nowStr, esc } from './util.js';
+import { parseCookies, nowStr, esc, ValueError } from './util.js';
 import { currentUser, clientIp, ipBanned, isSenior, hasAnyPerm, cookieHeader } from './auth.js';
 import { Router, HttpError, ok, fail } from './routes/router.js';
 import { registerCoreRoutes } from './routes/core.js';
@@ -15,6 +15,7 @@ import { registerContentRoutes } from './routes/content.js';
 import { registerMessageRoutes } from './routes/messages.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerUploadRoutes } from './routes/upload.js';
+import { registerExtraRoutes } from './routes/extra.js';
 import { failStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings } from './core/contests.js';
@@ -36,6 +37,7 @@ registerContentRoutes(router);
 registerMessageRoutes(router);
 registerAdminRoutes(router);
 registerUploadRoutes(router);
+registerExtraRoutes(router);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -225,7 +227,7 @@ const server = http.createServer(async (req, res) => {
     const extra = { headers: result.headers || {} };
     sendJson(res, status, result.json === undefined ? { ok: true } : result.json, extra, req, result.setCookie || '');
   } catch (e) {
-    const status = e instanceof HttpError ? e.status : 500;
+    const status = e instanceof HttpError ? e.status : e instanceof ValueError ? 400 : 500;
     if (status >= 500) console.error(`[error] ${req.method} ${pathname}`, e);
     sendJson(res, status, { error: status >= 500 ? '服务器内部错误' : (e.message || '请求失败') }, {}, req);
   }

@@ -178,8 +178,9 @@ export function getTicket(user, id) {
 }
 
 export function createTicket(user, data) {
-  const kinds = ['permission', 'problem_improve', 'article_audit', 'mute', 'other', 'mothers'];
-  const kind = kinds.includes(data.kind) ? data.kind : 'other';
+  const kinds = ['permission', 'perm', 'problem', 'problem_improve', 'contest', 'article', 'publish',
+    'article_audit', 'deactivate', 'mute', 'other', 'mothers'];
+  const kind = kinds.includes(data.kind) ? (data.kind === 'perm' ? 'permission' : data.kind === 'article_audit' ? 'article' : data.kind) : 'other';
   const title = String(data.title || '').trim().slice(0, 200);
   const content = String(data.content || '').trim().slice(0, 100000);
   if (!title || !content) throw new ValueError('标题和内容不能为空');
@@ -189,7 +190,8 @@ export function createTicket(user, data) {
     if (n >= 1) throw new ValueError('权限变更工单每用户每天只能提交 1 个');
   }
   const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,article_id,mute_days,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(user.uid, user.username, kind, intOr(data.problem_id), intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
+    .run(user.uid, user.username, kind, kind === 'contest' ? 0 : intOr(data.problem_id),
+      kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
       data.perm_items ? JSON.stringify(data.perm_items) : '', String(data.improve_item || '').slice(0, 100), intOr(data.article_id), intOr(data.mute_days), intOr(data.parent_id));
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);
   notifyMentions(content, 'ticket', `工单提及：${title}`, `/ticket/${info.lastInsertRowid}`, user);
@@ -232,7 +234,12 @@ export function closeTicketTree(user, id, note = '') {
 
 export function deleteTicket(user, id) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
-  if (!t) return false;
+  if (!t) throw new ValueError('工单不存在');
+  if (Number(user.uid) !== Number(t.uid) && !(Number(user.uid) === 1 || hasPerm(user, 'ticket'))) throw new ValueError('没有权限');
+  db.transaction(() => {
+    db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(t.id);
+    db.prepare('DELETE FROM tickets WHERE id=?').run(t.id);
+  })();
   return true;
 }
 

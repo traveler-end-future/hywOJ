@@ -3,10 +3,12 @@ import {
   listDiscussions, getDiscussion, createDiscussion, replyDiscussion, pinDiscussion,
   moveDiscussion, deleteDiscussion, deleteReply,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
-  listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree,
+  listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
   listProblemLists, getProblemList, createProblemList,
 } from '../core/content.js';
 import { hasPerm } from '../auth.js';
+import { db } from '../db.js';
+import { intOr } from '../util.js';
 
 export function registerContentRoutes(r) {
   // 讨论区
@@ -25,7 +27,16 @@ export function registerContentRoutes(r) {
     const mgr = u && (Number(u.uid) === 1 || hasPerm(u, 'solution'));
     return ok(listArticles({ category: ctx.query.category, q: ctx.query.q, page: ctx.query.page, size: ctx.query.size, includeHidden: !!ctx.query.all && !!mgr }));
   });
-  r.get('/api/articles/:id', ctx => ok({ article: getArticle(parseId(ctx, 'id'), ctx.user, { raw: ctx.query.raw === '1' }) }));
+  r.get('/api/articles/:id', async ctx => {
+    const id = parseId(ctx, 'id');
+    const a = db.prepare('SELECT category,problem_id FROM articles WHERE id=?').get(id);
+    if (a && a.category === 'solution' && a.problem_id) {
+      const { contestSolutionBlock } = await import('../core/extra.js');
+      const [blocked, reason] = contestSolutionBlock(a.problem_id, ctx.user, intOr(ctx.query.contest_id));
+      if (blocked) fail(reason, 403);
+    }
+    return ok({ article: getArticle(id, ctx.user, { raw: ctx.query.raw === '1' }) });
+  });
   r.post('/api/articles', ctx => { const u = needLogin(ctx); return ok({ id: createArticle(u, ctx.body) }, { status: 201 }); });
   r.put('/api/articles/:id', ctx => { const u = needLogin(ctx); updateArticle(u, parseId(ctx, 'id'), ctx.body); return ok({ ok: true }); });
   r.del('/api/articles/:id', ctx => { const u = needLogin(ctx); deleteArticle(u, parseId(ctx, 'id')); return ok({ ok: true }); });
@@ -42,6 +53,7 @@ export function registerContentRoutes(r) {
   r.post('/api/tickets/:id/reply', ctx => { const u = needLogin(ctx); replyTicket(u, parseId(ctx, 'id'), ctx.body.content); return ok({ ok: true }); });
   r.post('/api/tickets/:id/status', ctx => { needPerm(ctx, 'ticket'); setTicketStatus(ctx.user, parseId(ctx, 'id'), ctx.body.status); return ok({ ok: true }); });
   r.post('/api/tickets/:id/close', ctx => { needPerm(ctx, 'ticket'); closeTicketTree(ctx.user, parseId(ctx, 'id'), ctx.body.note); return ok({ ok: true }); });
+  r.del('/api/tickets/:id', ctx => { const u = needLogin(ctx); deleteTicket(u, parseId(ctx, 'id')); return ok({ ok: true }); });
 
   // 题单
   r.get('/api/problem-lists', ctx => ok({ lists: listProblemLists(ctx.user) }));

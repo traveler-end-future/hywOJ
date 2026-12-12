@@ -3,7 +3,8 @@ import path from 'node:path';
 import { db, now } from '../db.js';
 import { hashPassword, verifyPassword, nowStr, isLanIp, ValueError, intOr } from '../util.js';
 import { USERS_DIR } from '../config.js';
-import { userRow, hasPerm, uidBanned, notify, manageGuard, isPrivateIp } from '../auth.js';
+import { userRow, hasPerm, uidBanned, notify, manageGuard, isPrivateIp, permMask, userLevel, getPermInfo } from '../auth.js';
+import { permsObject } from '../permissions.js';
 import { setting } from '../db.js';
 
 export const USERNAME_RE = /^[A-Za-z0-9_.\-]{2,24}$/;
@@ -72,8 +73,9 @@ export function publicUser(u) {
     is_muted: !!u.is_muted, credit: u.credit ?? 100, is_cheater: !!u.is_cheater,
     rating: u.rating ?? 1500, rating_max: u.rating_max ?? 1500,
     created_at: u.created_at, home_text: u.home_text || '',
-    level: Number(u.uid) === 1 || u.is_admin ? 'super' : u.is_senior ? 'senior' : hasPerm(u, 'problem') || hasPerm(u, 'contest') || hasPerm(u, 'discuss') || hasPerm(u, 'ticket') || hasPerm(u, 'solution') || hasPerm(u, 'rejudge') || hasPerm(u, 'submit') || hasPerm(u, 'backup') || hasPerm(u, 'grant') ? 'admin' : 'user',
-    perms: Object.fromEntries(['problem', 'contest', 'discuss', 'ticket', 'solution', 'rejudge', 'submit', 'backup', 'grant'].map(p => [p, hasPerm(u, p)])),
+    level: userLevel(u),
+    perm_mask: permMask(u),
+    perms: permsObject(permMask(u)),
   };
 }
 

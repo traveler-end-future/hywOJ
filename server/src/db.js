@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DB_PATH, DATA, SANDBOX_LOG } from './config.js';
+import { maskFromLegacy, LEGACY_COLUMNS, PERM_BITS } from './permissions.js';
 
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
   perm_rejudge INTEGER DEFAULT 0,
   perm_backup INTEGER DEFAULT 0,
   perm_grant INTEGER DEFAULT 0,
+  perm_mask INTEGER DEFAULT 0,
   is_muted INTEGER DEFAULT 0,
   muted_at TEXT DEFAULT '',
   mute_until TEXT DEFAULT '',
@@ -230,7 +232,7 @@ const MIGRATIONS = {
   problems: [['data_range', "TEXT DEFAULT ''"], ['hint', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"], ['locked', 'INTEGER DEFAULT 0'], ['locked_by', 'INTEGER DEFAULT 0'], ['locked_at', "TEXT DEFAULT ''"], ['allow_solution', 'INTEGER DEFAULT 1'], ['judge_paused', 'INTEGER DEFAULT 0']],
   contests: [['domain', "TEXT DEFAULT 'public'"], ['rule', "TEXT DEFAULT 'ioi'"], ['problem_scores', "TEXT DEFAULT ''"], ['freeze_time', "TEXT DEFAULT ''"], ['penalty_min', 'INTEGER DEFAULT 20'], ['leduo_decay', 'REAL DEFAULT 0.95'], ['leduo_floor', 'REAL DEFAULT 0.7'], ['cf_submit_penalty', 'INTEGER DEFAULT 50'], ['cf_time_penalty', 'INTEGER DEFAULT 250'], ['cf_min_ratio', 'REAL DEFAULT 0.3'], ['hack_enabled', 'INTEGER DEFAULT 0'], ['hack_success_score', 'INTEGER DEFAULT 100'], ['hack_fail_penalty', 'INTEGER DEFAULT 50'], ['hack_open', 'INTEGER DEFAULT 0'], ['rated', 'INTEGER DEFAULT 0'], ['rating_done', 'INTEGER DEFAULT 0'], ['judge_paused', 'INTEGER DEFAULT 0']],
   submissions: [['hacked', 'INTEGER DEFAULT 0'], ['locked', 'INTEGER DEFAULT 0'], ['vp', 'INTEGER DEFAULT 0']],
-  users: [['is_banned', 'INTEGER DEFAULT 0'], ['banned_at', "TEXT DEFAULT ''"], ['self_banned', 'INTEGER DEFAULT 0'], ['home_text', "TEXT DEFAULT ''"], ['perm_problem', 'INTEGER DEFAULT 0'], ['perm_contest', 'INTEGER DEFAULT 0'], ['perm_discuss', 'INTEGER DEFAULT 0'], ['perm_user', 'INTEGER DEFAULT 0'], ['perm_submit', 'INTEGER DEFAULT 0'], ['perm_ticket', 'INTEGER DEFAULT 0'], ['perm_solution', 'INTEGER DEFAULT 0'], ['perm_rejudge', 'INTEGER DEFAULT 0'], ['perm_backup', 'INTEGER DEFAULT 0'], ['perm_grant', 'INTEGER DEFAULT 0'], ['is_muted', 'INTEGER DEFAULT 0'], ['muted_at', "TEXT DEFAULT ''"], ['mute_until', "TEXT DEFAULT ''"], ['mute_reason', "TEXT DEFAULT ''"], ['rating', 'INTEGER DEFAULT 1500'], ['rating_max', 'INTEGER DEFAULT 1500'], ['guzhi', 'INTEGER DEFAULT 0'], ['guzhi_detail', "TEXT DEFAULT ''"], ['guzhi_updated', "TEXT DEFAULT ''"], ['credit', 'INTEGER DEFAULT 100'], ['is_cheater', 'INTEGER DEFAULT 0'], ['cheat_reason', "TEXT DEFAULT ''"], ['cheated_at', "TEXT DEFAULT ''"], ['cheat_count', 'INTEGER DEFAULT 0'], ['last_ip', "TEXT DEFAULT ''"], ['last_ip_lan', 'INTEGER DEFAULT 0'], ['last_login_at', "TEXT DEFAULT ''"], ['last_ua', "TEXT DEFAULT ''"], ['is_senior', 'INTEGER DEFAULT 0'], ['username_changed_at', "TEXT DEFAULT ''"]],
+  users: [['perm_mask', 'INTEGER DEFAULT 0'], ['is_banned', 'INTEGER DEFAULT 0'], ['banned_at', "TEXT DEFAULT ''"], ['self_banned', 'INTEGER DEFAULT 0'], ['home_text', "TEXT DEFAULT ''"], ['perm_problem', 'INTEGER DEFAULT 0'], ['perm_contest', 'INTEGER DEFAULT 0'], ['perm_discuss', 'INTEGER DEFAULT 0'], ['perm_user', 'INTEGER DEFAULT 0'], ['perm_submit', 'INTEGER DEFAULT 0'], ['perm_ticket', 'INTEGER DEFAULT 0'], ['perm_solution', 'INTEGER DEFAULT 0'], ['perm_rejudge', 'INTEGER DEFAULT 0'], ['perm_backup', 'INTEGER DEFAULT 0'], ['perm_grant', 'INTEGER DEFAULT 0'], ['is_muted', 'INTEGER DEFAULT 0'], ['muted_at', "TEXT DEFAULT ''"], ['mute_until', "TEXT DEFAULT ''"], ['mute_reason', "TEXT DEFAULT ''"], ['rating', 'INTEGER DEFAULT 1500'], ['rating_max', 'INTEGER DEFAULT 1500'], ['guzhi', 'INTEGER DEFAULT 0'], ['guzhi_detail', "TEXT DEFAULT ''"], ['guzhi_updated', "TEXT DEFAULT ''"], ['credit', 'INTEGER DEFAULT 100'], ['is_cheater', 'INTEGER DEFAULT 0'], ['cheat_reason', "TEXT DEFAULT ''"], ['cheated_at', "TEXT DEFAULT ''"], ['cheat_count', 'INTEGER DEFAULT 0'], ['last_ip', "TEXT DEFAULT ''"], ['last_ip_lan', 'INTEGER DEFAULT 0'], ['last_login_at', "TEXT DEFAULT ''"], ['last_ua', "TEXT DEFAULT ''"], ['is_senior', 'INTEGER DEFAULT 0'], ['username_changed_at', "TEXT DEFAULT ''"]],
   articles: [['views', 'INTEGER DEFAULT 0'], ['audit_status', "TEXT DEFAULT ''"], ['audit_uid', 'INTEGER DEFAULT 0'], ['audit_note', "TEXT DEFAULT ''"], ['audited_at', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"]],
   tickets: [['perm_target', "TEXT DEFAULT ''"], ['perm_action', "TEXT DEFAULT ''"], ['perm_items', "TEXT DEFAULT ''"], ['improve_item', "TEXT DEFAULT ''"], ['article_id', 'INTEGER DEFAULT 0'], ['mute_days', 'INTEGER DEFAULT 0'], ['parent_id', 'INTEGER DEFAULT 0']],
   discussions: [['pinned', 'INTEGER DEFAULT 0'], ['pinned_at', "TEXT DEFAULT ''"]],
@@ -243,6 +245,21 @@ export function initDb() {
     const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name));
     for (const [col, ddl] of cols) {
       if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    }
+  }
+  // 权限位掩码迁移：旧 perm_* 列（含 perm_user 别名）一次性折算成 2^n 位，
+  // 之后 perm_mask 为权威值，旧列继续作为镜像同步写入。
+  const users = db.prepare('SELECT * FROM users').all();
+  const migrate = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');
+  const sync = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
+  for (const u of users) {
+    const legacy = maskFromLegacy(u);
+    const saved = Number(u.perm_mask) || 0;
+    const mask = saved > 0 ? saved : legacy;
+    if (mask !== saved || mask !== legacy) {
+      migrate.run(mask, u.uid);
+      const vals = Object.entries(LEGACY_COLUMNS).map(([key]) => (mask & PERM_BITS[key]) ? 1 : 0);
+      sync.run(...vals, (mask & PERM_BITS.senior) ? 1 : 0, u.uid);
     }
   }
   db.prepare("UPDATE users SET credit=100 WHERE credit IS NULL").run();

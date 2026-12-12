@@ -4,7 +4,8 @@ import { db, setting, setSetting } from '../db.js';
 import { DATA, SNAPSHOT_DIR, BASE } from '../config.js';
 import { nowStr, intOr, ValueError, hashPassword } from '../util.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS } from '../auth.js';
+import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo } from '../auth.js';
+import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK } from '../permissions.js';
 import { listUsers, publicUser, banUser, muteUser, punish, revokePunish } from '../core/users.js';
 
 function childProc(cmd, args, cwd) {
@@ -55,23 +56,29 @@ export function registerAdminRoutes(r) {
 
   r.get('/api/admin/users', ctx => { needPerm(ctx, 'ticket'); return ok(listUsers({ q: ctx.query.q, page: ctx.query.page, size: ctx.query.size })); });
 
+  r.get('/api/admin/users/:uid/perms', ctx => {
+    needPerm(ctx, 'grant');
+    const u = userRow(parseId(ctx, 'uid'));
+    if (!u) fail('用户不存在', 404);
+    return ok(getPermInfo(u));
+  });
+
   r.post('/api/admin/users/:uid/perms', ctx => {
     needPerm(ctx, 'grant');
     const uid = parseId(ctx, 'uid');
-    if (uid === 1) fail('超管权限不可修改', 403);
-    const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
-    if (!o) fail(msg, 403);
-    const patch = ctx.body || {};
-    const cols = []; const vals = [];
-    for (const [key, value] of Object.entries(patch)) {
-      const perm = key.replace(/^perm_/, '');
-      if (!PERMISSIONS.some(p => p[0] === perm) && key !== 'is_senior') continue;
-      if (SUPER_ONLY_PERMS.includes(perm)) continue;
-      if (key === 'is_senior' && Number(ctx.user.uid) !== 1) continue;
-      cols.push(`${key}=?`); vals.push(value ? 1 : 0);
-    }
-    if (cols.length) db.prepare(`UPDATE users SET ${cols.join(',')} WHERE uid=?`).run(...vals, uid);
-    return ok({ ok: true });
+    const target = userRow(uid);
+    if (!target) fail('用户不存在', 404);
+    const patch = { ...(ctx.body || {}) };
+    if (patch.is_senior !== undefined) { patch.senior = patch.is_senior; delete patch.is_senior; }
+    const mask = maskFromInput(patch.mask !== undefined ? patch.mask : patch, permMask(target));
+    const [good, msg] = setPermMask(uid, mask, ctx.user.uid);
+    if (!good) fail(msg, 403);
+    return ok(getPermInfo(userRow(uid)));
+  });
+
+  r.get('/api/permissions', ctx => {
+    needLogin(ctx);
+    return ok({ permissions: PERMISSIONS.map(p => ({ key: p.key, bit: p.bit, name: p.name, desc: p.desc, super_only: (p.bit & SUPER_ONLY_MASK) !== 0 })), all_mask: ALL_PERM_MASK, my_mask: permMask(ctx.user) });
   });
 
   r.post('/api/admin/users/:uid/senior', ctx => {
