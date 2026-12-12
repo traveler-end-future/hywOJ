@@ -48,19 +48,38 @@ if "%NEED_NODE%"=="1" (
   if not "!NODE_VER:~0,3!"=="v22" set "NODE_VER=v22.16.0"
   echo [hywOJ] 安装 Node.js !NODE_VER! 到 .node 目录（无需管理员权限）
   if not exist "%LOCAL_NODE%" mkdir "%LOCAL_NODE%"
-  set "ARCHIVE=%LOCAL_NODE%\node.zip"
-  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Invoke-WebRequest -TimeoutSec 600 -Uri '!NODE_DIST_BASE!/!NODE_VER!/node-!NODE_VER!-win-x64.zip' -OutFile '%ARCHIVE%'"
+  set "ARCHIVE=!LOCAL_NODE!\node.zip"
+  set "EXTRACT_DIR=!LOCAL_NODE!\unpacked"
+  echo [hywOJ] 正在下载 Node.js 压缩包…
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 -Uri '!NODE_DIST_BASE!/!NODE_VER!/node-!NODE_VER!-win-x64.zip' -OutFile '!ARCHIVE!'"
   if errorlevel 1 (
     echo [hywOJ] 下载失败，请检查网络后重试
     exit /b 1
   )
-  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Expand-Archive -Force -Path '%ARCHIVE%' -DestinationPath '%LOCAL_NODE%'"
+  if not exist "!ARCHIVE!" (
+    echo [hywOJ] 下载失败：未生成压缩包
+    exit /b 1
+  )
+  echo [hywOJ] 正在解压…
+  if exist "!EXTRACT_DIR!" rmdir /s /q "!EXTRACT_DIR!"
+  mkdir "!EXTRACT_DIR!"
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Expand-Archive -Force -Path '!ARCHIVE!' -DestinationPath '!EXTRACT_DIR!'"
   if errorlevel 1 (
     echo [hywOJ] 解压失败，请检查系统是否自带 Expand-Archive
     exit /b 1
   )
-  del /f /q "%ARCHIVE%" >nul 2>&1
-  set "PATH=%LOCAL_NODE%;%PATH%"
+  REM Node archives wrap binaries in a versioned folder; flatten it into .node.
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $root='!EXTRACT_DIR!'; $dirs=@(Get-ChildItem -LiteralPath $root -Directory -Force); $files=@(Get-ChildItem -LiteralPath $root -File -Force); if ($dirs.Count -eq 1 -and $files.Count -eq 0) { $root=Join-Path $root $dirs[0].Name }; Get-ChildItem -LiteralPath $root -Force | Move-Item -Destination '!LOCAL_NODE!' -Force; Remove-Item -LiteralPath '!EXTRACT_DIR!' -Recurse -Force"
+  if errorlevel 1 (
+    echo [hywOJ] 解压整理失败
+    exit /b 1
+  )
+  del /f /q "!ARCHIVE!" >nul 2>&1
+  if not exist "!LOCAL_NODE!\node.exe" (
+    echo [hywOJ] 解压后未找到 node.exe
+    exit /b 1
+  )
+  set "PATH=!LOCAL_NODE!;%PATH%"
 )
 
 node -v >nul 2>&1
