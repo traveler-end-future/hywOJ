@@ -17,6 +17,8 @@ start.cmd
 
 浏览器打开 <http://127.0.0.1:8000/>。
 
+> 系统里同时装有其它版本的 Node.js 时，`start.*` 会优先使用 `install.*` 安装在项目本地 `.node/` 中的 Node 22；若未安装本地版本且系统 Node 不是 22，请先运行 `install.*`。
+
 ### Linux / macOS
 
 ```bash

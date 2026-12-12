@@ -2,8 +2,11 @@
 # hywOJ launcher (Linux / macOS / Git Bash)
 set -euo pipefail
 cd "$(dirname "$0")"
-if [ -x "$PWD/.node/bin/node" ] && ! node -v 2>/dev/null | grep -q '^v22\.'; then
+if [ -x "$PWD/.node/bin/node" ]; then
   export PATH="$PWD/.node/bin:$PWD/.node:$PATH"
+elif ! node -v 2>/dev/null | grep -q '^v22\.'; then
+  echo "[hywOJ] Node.js 22 LTS is required. Run install.sh to install the local Node 22." >&2
+  exit 1
 fi
 export NODE_ENV="${NODE_ENV:-production}"
 export HYWOJ_PORT="${HYWOJ_PORT:-8000}"
