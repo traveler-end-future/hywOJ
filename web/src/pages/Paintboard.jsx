@@ -262,6 +262,14 @@ export default function Paintboard() {
         <canvas ref={canvasRef} width={BOARD_W} height={BOARD_H} style={canvasStyle}
           onMouseDown={handlePaint} />
       </div>
+      <Card title="使用的 API 接口" tight>
+        <div className="paint-api-list">
+          <div className="paint-api-item"><code>GET /api/paint/my-key</code><span className="meta">获取当前账号的 Access Key（需登录，每人一个）</span></div>
+          <div className="paint-api-item"><code>GET /paint-api/api/paintboard/getboard</code><span className="meta">读取整块画布像素（RGB24；响应头 X-Width / X-Height 标注尺寸）</span></div>
+          <div className="paint-api-item"><code>POST /paint-api/api/auth/gettoken</code><span className="meta">用 UID 与 Access Key 换取绘画 Token</span></div>
+          <div className="paint-api-item"><code>WS /paint-api/api/paintboard/ws</code><span className="meta">实时绘画与像素推送（二进制协议，单包上限 128 KB；同源代理至 Rust 画板）</span></div>
+        </div>
+      </Card>
       {showKey && <div className="modal-mask" onClick={() => setShowKey(false)}>
         <div className="modal" onClick={e => e.stopPropagation()}>
           <div className="card-head"><h3 className="card-title">我的 Access Key</h3>
