@@ -27,6 +27,7 @@ function uuidToBytes(uuid) {
 export default function Paintboard() {
   const { me, toast, site } = useApp();
   const canvasRef = useRef(null);
+  const wrapRef = useRef(null);
   const wsRef = useRef(null);
   const boardRef = useRef(new Uint8Array(BOARD_W * BOARD_H * 3));
   const imageDataRef = useRef(null);
