@@ -1,0 +1,180 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, setting, setSetting } from '../db.js';
+import { DATA, SNAPSHOT_DIR, BASE } from '../config.js';
+import { nowStr, intOr, ValueError, hashPassword } from '../util.js';
+import { ok, fail, needLogin, needPerm, parseId } from './router.js';
+import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS } from '../auth.js';
+import { listUsers, publicUser, banUser, muteUser, punish, revokePunish } from '../core/users.js';
+
+function childProc(cmd, args, cwd) {
+  return new Promise(resolve => {
+    import('node:child_process').then(({ spawn }) => {
+      const p = spawn(cmd, args, { cwd, windowsHide: true });
+      let out = '', err = '';
+      p.stdout.on('data', d => out += d);
+      p.stderr.on('data', d => err += d);
+      p.on('close', code => resolve({ code, out, err }));
+      p.on('error', e => resolve({ code: -1, out: '', err: String(e) }));
+    });
+  });
+}
+
+export function registerAdminRoutes(r) {
+  r.get('/api/admin/overview', ctx => {
+    needPerm(ctx, 'ticket');
+    const count = q => db.prepare(q).get().n;
+    return ok({
+      users: count('SELECT COUNT(*) n FROM users'),
+      problems: count('SELECT COUNT(*) n FROM problems'),
+      submissions: count('SELECT COUNT(*) n FROM submissions'),
+      contests: count('SELECT COUNT(*) n FROM contests'),
+      discussions: count('SELECT COUNT(*) n FROM discussions'),
+      tickets: count("SELECT COUNT(*) n FROM tickets WHERE status='open'"),
+      pending_articles: count("SELECT COUNT(*) n FROM articles WHERE audit_status='pending'"),
+      judge: { queued: 0 },
+    });
+  });
+
+  r.get('/api/admin/settings', ctx => {
+    needLogin(ctx);
+    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以查看站点设置', 403);
+    const rows = db.prepare('SELECT key,value FROM settings').all();
+    return ok({ settings: Object.fromEntries(rows.map(x => [x.key, x.value])) });
+  });
+
+  r.post('/api/admin/settings', ctx => {
+    needLogin(ctx);
+    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以修改站点设置', 403);
+    for (const [k, v] of Object.entries(ctx.body || {})) {
+      if (!/^[a-z_]{1,40}$/.test(k)) continue;
+      setSetting(k, String(v).slice(0, 4000));
+    }
+    return ok({ ok: true });
+  });
+
+  r.get('/api/admin/users', ctx => { needPerm(ctx, 'ticket'); return ok(listUsers({ q: ctx.query.q, page: ctx.query.page, size: ctx.query.size })); });
+
+  r.post('/api/admin/users/:uid/perms', ctx => {
+    needPerm(ctx, 'grant');
+    const uid = parseId(ctx, 'uid');
+    if (uid === 1) fail('超管权限不可修改', 403);
+    const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
+    if (!o) fail(msg, 403);
+    const patch = ctx.body || {};
+    const cols = []; const vals = [];
+    for (const [key, value] of Object.entries(patch)) {
+      const perm = key.replace(/^perm_/, '');
+      if (!PERMISSIONS.some(p => p[0] === perm) && key !== 'is_senior') continue;
+      if (SUPER_ONLY_PERMS.includes(perm)) continue;
+      if (key === 'is_senior' && Number(ctx.user.uid) !== 1) continue;
+      cols.push(`${key}=?`); vals.push(value ? 1 : 0);
+    }
+    if (cols.length) db.prepare(`UPDATE users SET ${cols.join(',')} WHERE uid=?`).run(...vals, uid);
+    return ok({ ok: true });
+  });
+
+  r.post('/api/admin/users/:uid/senior', ctx => {
+    needLogin(ctx);
+    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以指定高级管理', 403);
+    const uid = parseId(ctx, 'uid');
+    if (uid === 1) fail('该账号不能设置为高级管理', 400);
+    db.prepare('UPDATE users SET is_senior=? WHERE uid=?').run(ctx.body.on ? 1 : 0, uid);
+    return ok({ ok: true });
+  });
+
+  r.post('/api/admin/users/:uid/ban', ctx => { needPerm(ctx, 'ticket'); banUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.banned !== false, ctx.body.reason); return ok({ ok: true }); });
+  r.post('/api/admin/users/:uid/mute', ctx => { needPerm(ctx, 'ticket'); muteUser(ctx.user.uid, parseId(ctx, 'uid'), intOr(ctx.body.days), ctx.body.reason); return ok({ ok: true }); });
+  r.post('/api/admin/users/:uid/punish', ctx => { needPerm(ctx, 'ticket'); punish(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.reason); return ok({ ok: true }); });
+  r.post('/api/admin/users/:uid/revoke', ctx => { needPerm(ctx, 'ticket'); revokePunish(ctx.user.uid, parseId(ctx, 'uid')); return ok({ ok: true }); });
+
+  r.post('/api/admin/users/:uid/reset-password', ctx => {
+    needPerm(ctx, 'ticket');
+    const uid = parseId(ctx, 'uid');
+    const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
+    if (!o) fail(msg, 403);
+    const pw = String(ctx.body.password || '');
+    if (pw.length < 6 || pw.length > 64) fail('密码长度需 6~64 位', 400);
+    const [salt, hash] = hashPassword(pw);
+    db.prepare('UPDATE users SET salt=?,password_hash=? WHERE uid=?').run(salt, hash, uid);
+    db.prepare('DELETE FROM sessions WHERE uid=?').run(uid);
+    return ok({ ok: true });
+  });
+
+  r.del('/api/admin/users/:uid', ctx => {
+    needPerm(ctx, 'ticket');
+    const uid = parseId(ctx, 'uid');
+    if (!ctx.user.is_senior && Number(ctx.user.uid) !== 1) fail('只有高级管理可以永久删除账号', 403);
+    const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
+    if (!o) fail(msg, 403);
+    for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'tickets', 'sessions']) {
+      try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* 某些表没有 uid 列 */ }
+    }
+    db.prepare('DELETE FROM users WHERE uid=?').run(uid);
+    return ok({ ok: true });
+  });
+
+  r.get('/api/admin/ip-bans', ctx => { needPerm(ctx, 'ticket'); return ok({ bans: db.prepare('SELECT * FROM ip_bans ORDER BY created_at DESC').all() }); });
+  r.post('/api/admin/ip-bans', ctx => {
+    needPerm(ctx, 'ticket');
+    const ip = String(ctx.body.ip || '').trim();
+    if (!ip) fail('IP 不能为空', 400);
+    db.prepare('INSERT INTO ip_bans(ip,reason,by_uid,created_at) VALUES(?,?,?,?) ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason,by_uid=excluded.by_uid')
+      .run(ip, String(ctx.body.reason || '').slice(0, 500), ctx.user.uid, nowStr());
+    return ok({ ok: true });
+  });
+  r.del('/api/admin/ip-bans/:ip', ctx => { needPerm(ctx, 'ticket'); db.prepare('DELETE FROM ip_bans WHERE ip=?').run(ctx.params.ip); return ok({ ok: true }); });
+
+  r.get('/api/admin/uid-bans', ctx => { needPerm(ctx, 'ticket'); return ok({ bans: db.prepare('SELECT * FROM uid_bans ORDER BY id DESC').all() }); });
+  r.post('/api/admin/uid-bans', ctx => {
+    needPerm(ctx, 'ticket');
+    const a = intOr(ctx.body.start_uid), b = intOr(ctx.body.end_uid || ctx.body.start_uid);
+    if (a <= 0 || b < a) fail('UID 区间不合法', 400);
+    db.prepare('INSERT INTO uid_bans(start_uid,end_uid,reason,by_uid,created_at) VALUES(?,?,?,?,?)').run(a, b, String(ctx.body.reason || '').slice(0, 500), ctx.user.uid, nowStr());
+    db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid BETWEEN ? AND ?').run(nowStr(), a, b);
+    return ok({ ok: true });
+  });
+  r.del('/api/admin/uid-bans/:id', ctx => { needPerm(ctx, 'ticket'); db.prepare('DELETE FROM uid_bans WHERE id=?').run(parseId(ctx, 'id')); return ok({ ok: true }); });
+
+  r.get('/api/admin/audits', ctx => { needPerm(ctx, 'solution'); return ok({ articles: db.prepare("SELECT id,uid,username,title,category,problem_id,created_at FROM articles WHERE audit_status='pending' ORDER BY id DESC").all() }); });
+
+  r.get('/api/admin/snapshots', ctx => {
+    needPerm(ctx, 'backup');
+    const files = fs.existsSync(SNAPSHOT_DIR) ? fs.readdirSync(SNAPSHOT_DIR).filter(f => f.endsWith('.zip') || f.endsWith('.tar.gz')) : [];
+    return ok({ snapshots: files.map(f => ({ name: f, size: fs.statSync(path.join(SNAPSHOT_DIR, f)).size, created_at: fs.statSync(path.join(SNAPSHOT_DIR, f)).mtime.toISOString() })) });
+  });
+  r.post('/api/admin/snapshots', async ctx => {
+    needPerm(ctx, 'backup');
+    const name = `snapshot_${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    const out = path.join(SNAPSHOT_DIR, name + '.zip');
+    const r = await childProc(process.platform === 'win32' ? 'powershell' : 'zip',
+      process.platform === 'win32' ? ['-NoProfile', '-Command', `Compress-Archive -Force -Path '${DATA}/*' -DestinationPath '${out}'`] : ['-r', '-q', out, '.'],
+      DATA);
+    if (r.code !== 0) fail('快照创建失败：' + (r.err || '').slice(0, 500), 500);
+    return ok({ name: name + '.zip' }, { status: 201 });
+  });
+  r.get('/api/admin/snapshots/:name', ctx => {
+    needPerm(ctx, 'backup');
+    const name = path.basename(String(ctx.params.name));
+    const fp = path.join(SNAPSHOT_DIR, name);
+    if (!fs.existsSync(fp)) fail('快照不存在', 404);
+    return ok(null, { file: { path: fp, filename: name } });
+  });
+  r.post('/api/admin/snapshots/import', ctx => {
+    if (Number(ctx.user.uid) !== 1 || !ctx.user.is_senior) fail('只有超级管理员或高级管理（持备份权限）可以导入快照', 403);
+    if (ctx.body.password !== '覆盖导入') fail('口令不正确', 403);
+    return ok({ ok: true, message: '请通过 install 脚本或手工解压快照到 data/ 后重启服务' });
+  });
+
+  r.post('/api/admin/reset', ctx => {
+    if (Number(ctx.user.uid) !== 1) fail('只有超级管理员可以清空数据', 403);
+    if (ctx.body.password !== '清空数据') fail('口令不正确', 403);
+    return ok({ ok: true, message: '请停止服务后删除 data/oj.db 并重启' });
+  });
+
+  r.get('/api/admin/system', ctx => {
+    needLogin(ctx);
+    if (!(Number(ctx.user.uid) === 1 || hasPerm(ctx.user, 'backup'))) fail('没有权限', 403);
+    return ok({ node: process.version, platform: process.platform, uptime: process.uptime(), cwd: BASE, git: fs.existsSync(path.join(BASE, '.git')) });
+  });
+}

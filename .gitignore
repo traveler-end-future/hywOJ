@@ -11,3 +11,7 @@ toolchain/ojruns.exe
 data/sandbox_anomalies.log
 .venv/
 .workbuddy/
+node_modules/
+web/dist/
+.node/
+*.log

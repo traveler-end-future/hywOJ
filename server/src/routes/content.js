@@ -1,0 +1,50 @@
+import { ok, fail, needLogin, needPerm, parseId } from './router.js';
+import {
+  listDiscussions, getDiscussion, createDiscussion, replyDiscussion, pinDiscussion,
+  moveDiscussion, deleteDiscussion, deleteReply,
+  listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
+  listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree,
+  listProblemLists, getProblemList, createProblemList,
+} from '../core/content.js';
+import { hasPerm } from '../auth.js';
+
+export function registerContentRoutes(r) {
+  // 讨论区
+  r.get('/api/discussions', ctx => ok(listDiscussions({ board: ctx.query.board, problemId: ctx.query.problem_id, page: ctx.query.page, size: ctx.query.size })));
+  r.get('/api/discussions/:id', ctx => ok(getDiscussion(parseId(ctx, 'id'))));
+  r.post('/api/discussions', ctx => { const u = needLogin(ctx); return ok({ id: createDiscussion(u, ctx.body) }, { status: 201 }); });
+  r.post('/api/discussions/:id/reply', ctx => { const u = needLogin(ctx); return ok({ id: replyDiscussion(u, parseId(ctx, 'id'), ctx.body.content) }, { status: 201 }); });
+  r.post('/api/discussions/:id/pin', ctx => { needPerm(ctx, 'discuss'); pinDiscussion(ctx.user, parseId(ctx, 'id'), ctx.body.pinned !== false); return ok({ ok: true }); });
+  r.post('/api/discussions/:id/move', ctx => { needPerm(ctx, 'discuss'); moveDiscussion(ctx.user, parseId(ctx, 'id'), ctx.body.board, ctx.body.problem_id); return ok({ ok: true }); });
+  r.del('/api/discussions/:id', ctx => { const u = needLogin(ctx); deleteDiscussion(u, parseId(ctx, 'id')); return ok({ ok: true }); });
+  r.del('/api/replies/:id', ctx => { const u = needLogin(ctx); deleteReply(u, parseId(ctx, 'id')); return ok({ ok: true }); });
+
+  // 专栏
+  r.get('/api/articles', ctx => {
+    const u = ctx.user;
+    const mgr = u && (Number(u.uid) === 1 || hasPerm(u, 'solution'));
+    return ok(listArticles({ category: ctx.query.category, q: ctx.query.q, page: ctx.query.page, size: ctx.query.size, includeHidden: !!ctx.query.all && !!mgr }));
+  });
+  r.get('/api/articles/:id', ctx => ok({ article: getArticle(parseId(ctx, 'id'), ctx.user, { raw: ctx.query.raw === '1' }) }));
+  r.post('/api/articles', ctx => { const u = needLogin(ctx); return ok({ id: createArticle(u, ctx.body) }, { status: 201 }); });
+  r.put('/api/articles/:id', ctx => { const u = needLogin(ctx); updateArticle(u, parseId(ctx, 'id'), ctx.body); return ok({ ok: true }); });
+  r.del('/api/articles/:id', ctx => { const u = needLogin(ctx); deleteArticle(u, parseId(ctx, 'id')); return ok({ ok: true }); });
+  r.post('/api/articles/:id/audit', ctx => {
+    needPerm(ctx, 'solution');
+    auditArticle(ctx.user, parseId(ctx, 'id'), ctx.body.approve !== false, ctx.body.note);
+    return ok({ ok: true });
+  });
+
+  // 工单
+  r.get('/api/tickets', ctx => { const u = needLogin(ctx); return ok(listTickets(u, { status: ctx.query.status, page: ctx.query.page, size: ctx.query.size, mine: ctx.query.mine === '1' })); });
+  r.get('/api/tickets/:id', ctx => { const u = needLogin(ctx); return ok(getTicket(u, parseId(ctx, 'id'))); });
+  r.post('/api/tickets', ctx => { const u = needLogin(ctx); return ok({ id: createTicket(u, ctx.body) }, { status: 201 }); });
+  r.post('/api/tickets/:id/reply', ctx => { const u = needLogin(ctx); replyTicket(u, parseId(ctx, 'id'), ctx.body.content); return ok({ ok: true }); });
+  r.post('/api/tickets/:id/status', ctx => { needPerm(ctx, 'ticket'); setTicketStatus(ctx.user, parseId(ctx, 'id'), ctx.body.status); return ok({ ok: true }); });
+  r.post('/api/tickets/:id/close', ctx => { needPerm(ctx, 'ticket'); closeTicketTree(ctx.user, parseId(ctx, 'id'), ctx.body.note); return ok({ ok: true }); });
+
+  // 题单
+  r.get('/api/problem-lists', ctx => ok({ lists: listProblemLists(ctx.user) }));
+  r.get('/api/problem-lists/:id', ctx => ok(getProblemList(ctx.user, parseId(ctx, 'id'))));
+  r.post('/api/problem-lists', ctx => { const u = needLogin(ctx); return ok({ id: createProblemList(u, ctx.body) }, { status: 201 }); });
+}

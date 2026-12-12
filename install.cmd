@@ -1,0 +1,72 @@
+@echo off
+setlocal EnableDelayedExpansion
+cd /d "%~dp0"
+
+echo [hywOJ] 一键安装 - Node.js 22 LTS
+
+REM ---------- 1. 确保 Node.js 22 LTS ----------
+set "NEED_NODE=1"
+where node >nul 2>&1
+if %errorlevel%==0 (
+  for /f "tokens=1 delims=v." %%a in ('node -v') do set "NODE_MAJOR=%%a"
+  if "!NODE_MAJOR!"=="22" (
+    for /f "delims=" %%v in ('node -v') do set "NODE_VER_NOW=%%v"
+    echo [hywOJ] 检测到 Node.js !NODE_VER_NOW!；使用系统版本
+    set "NEED_NODE=0"
+  )
+)
+
+set "LOCAL_NODE=%~dp0.node"
+if "%NEED_NODE%"=="1" (
+  echo [hywOJ] 正在获取 Node.js 22 LTS 版本号…
+  set "NODE_VER="
+  for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { (Invoke-RestMethod -TimeoutSec 30 'https://nodejs.org/dist/index.json' ^| Where-Object { $_.version -like 'v22.*' } ^| Select-Object -First 1).version } catch { 'v22.16.0' }"`) do set "NODE_VER=%%v"
+  if "!NODE_VER!"=="" set "NODE_VER=v22.16.0"
+  echo [hywOJ] 安装 Node.js !NODE_VER! 到 .node 目录（无需管理员权限）
+  if not exist "%LOCAL_NODE%" mkdir "%LOCAL_NODE%"
+  set "ARCHIVE=%LOCAL_NODE%\node.zip"
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Invoke-WebRequest -TimeoutSec 600 -Uri 'https://nodejs.org/dist/!NODE_VER!/node-!NODE_VER!-win-x64.zip' -OutFile '%ARCHIVE%'"
+  if errorlevel 1 (
+    echo [hywOJ] 下载失败，请检查网络后重试
+    exit /b 1
+  )
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Expand-Archive -Force -Path '%ARCHIVE%' -DestinationPath '%LOCAL_NODE%'"
+  if errorlevel 1 (
+    echo [hywOJ] 解压失败，请检查系统是否自带 Expand-Archive
+    exit /b 1
+  )
+  del /f /q "%ARCHIVE%" >nul 2>&1
+  set "PATH=%LOCAL_NODE%;%PATH%"
+)
+
+node -v >nul 2>&1
+if errorlevel 1 (
+  echo [hywOJ] Node.js 22 未就绪，请检查网络后重试
+  exit /b 1
+)
+for /f "delims=" %%v in ('node -v') do set "NODE_VER_NOW=%%v"
+for /f "delims=" %%v in ('npm -v') do set "NPM_VER_NOW=%%v"
+echo [hywOJ] Node.js !NODE_VER_NOW! / npm !NPM_VER_NOW! 就绪
+
+REM ---------- 2. 安装依赖 ----------
+echo [hywOJ] 安装后端依赖…
+pushd "%~dp0server"
+call npm install --no-audit --no-fund
+if errorlevel 1 ( popd & echo [hywOJ] 后端依赖安装失败 & exit /b 1 )
+popd
+
+echo [hywOJ] 安装前端依赖…
+pushd "%~dp0web"
+call npm install --no-audit --no-fund
+if errorlevel 1 ( popd & echo [hywOJ] 前端依赖安装失败 & exit /b 1 )
+
+REM ---------- 3. 构建前端 ----------
+echo [hywOJ] 构建前端 SPA…
+call npm run build
+if errorlevel 1 ( popd & echo [hywOJ] 前端构建失败 & exit /b 1 )
+popd
+
+echo [hywOJ] 安装完成！
+echo [hywOJ] 启动：双击 start.cmd 或运行 bash start.sh
+echo [hywOJ] 首次打开 http://127.0.0.1:8000/ 注册的账号即为超级管理员。
+pause

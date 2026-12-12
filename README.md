@@ -1,11 +1,20 @@
 # hywOJ
 
-一个自制的在线评测系统（Online Judge），纯 Python 标准库实现，零第三方依赖。  
+一个自制的在线评测系统（Online Judge）。**后端为 Node.js 22 LTS，前端为 Vite + React SPA**，  
+前后端分离、单端口部署，页面切换带流畅的转场动画。  
 包含题库、比赛（7 种赛制）、Rating、讨论区、专栏题解、工单、私信与拉黑、通知、管理面板等功能，  
 并在 Linux 上把每一次评测都关进 **bubblewrap 沙箱**运行。
 
 > 本仓库是**纯净版**：不含任何用户、题目、比赛等数据，数据库在首次启动时自动创建。  
 > 第一个注册的账号即获得 `uid=1`，自动成为**超级管理员**。
+
+> 一键安装脚本 `install.cmd` / `install.sh` 会自动安装 **Node.js 22 LTS**（本地 `.node/` 目录，无需管理员权限）、  
+> 安装前后端依赖并构建前端 SPA。
+
+> **迁移状态**：下方功能表描述的是 OJ 的完整功能范围，数据库 schema 与题目文件结构与旧版完全一致，  
+> 已有 `data/` 可直接被新服务读取。当前 SPA 已覆盖题库、评测、半屏 IDE、七种赛制比赛、讨论、专栏、工单、
+> 私信、Rating、权限/管理链与快照等核心链路。**尚未提供图形入口**的有：数据前移、服务器端在线更新/重启、
+> 测试数据包 zip 的可视化上传（后端已实现分片接口 `/api/upload/*`）。这些操作可通过 `data/` 目录或 API 完成。
 
 
 
@@ -30,28 +39,47 @@
 ## 目录结构
 
 ```
-oj_server.py      HTTP 服务、路由、页面渲染（兼容入口）
-oj_core.py        数据层、评测引擎、Markdown 渲染（兼容入口）
-oj_sandbox.py     评测沙箱（bubblewrap）
-ojcore/           真正的实现：common / users / problems / judge / content / contests /
-                  admin / dataio / dataops（数据前移）/ messages
-ojweb/            HTTP 层：state / assets / base / helpers / jobs（重测队列）/ uploads /
-                  dataimport / snapshot / routes_*
-static/           CodeMirror、KaTeX 等前端资源
-toolchain/        ++C 源码与构建脚本、ojruns.c（沙箱执行器）、Python 可选依赖
-data/             运行时数据（数据库、题目、用户），已在 .gitignore 中忽略
-run/              评测临时工作目录
-tests/            回归脚本（verify_fixes.py / verify_messages.py）
+server/           Node.js 22 后端
+  src/index.js    HTTP 服务、路由分发、静态资源与 SPA fallback
+  src/config.js   常量与路径（全部环境变量在这里读取）
+  src/db.js       SQLite 数据层（better-sqlite3，schema 与旧版完全一致）
+  src/auth.js     会话、Cookie、权限、管理链
+  src/sandbox.js  bubblewrap 沙箱封装（编译/运行/内存采样/异常取证）
+  src/core/       业务模块：users / problems / judge / contests / content / messages
+  src/routes/     JSON API：core / problems / judge / contests / content / messages / admin / upload
+web/              Vite + React SPA
+  src/App.jsx     路由、AnimatePresence 页面转场、导航栏滑动指示条
+  src/pages/      全部页面（首页/题库/IDE/提交/比赛/讨论/专栏/工单/私信/管理面板…）
+  src/components/ Markdown（KaTeX + DOMPurify）、卡片、分页、弹层、Toast
+  dist/           构建产物（由 Node 服务直接托管）
+toolchain/        ++C 源码与构建脚本、ojruns.c（沙箱执行器）
+data/             运行时数据（SQLite、题目文件、提交代码），已在 .gitignore 中忽略
+run/              分片上传、快照、评测临时目录
 ```
 
 ## 快速开始
 
-### Linux（推荐）
+### 一键安装（推荐）
 
 ```bash
-bash deploy.sh          # 安装 g++ / python3 / bubblewrap，编译 ++C，自检三种语言与沙箱
-python3 oj_server.py    # 默认监听 0.0.0.0:8000，可用 HYWOJ_PORT=9000 改端口
+# Linux / macOS / Git Bash
+bash install.sh
+
+# Windows（双击或 cmd 执行）
+install.cmd
 ```
+
+脚本会自动完成：检查/安装 Node.js 22 LTS → 安装后端与前端依赖 → 构建前端 SPA。  
+安装后直接运行 `bash start.sh` 或双击 `start.cmd`，默认监听 `0.0.0.0:8000`，可用 `HYWOJ_PORT=9000` 改端口。
+
+### Linux 评测环境
+
+```bash
+bash deploy.sh          # 安装 g++ / python3 / bubblewrap，编译 ++C 与 ojruns，自检
+```
+
+> `deploy.sh` 里 Python 相关步骤只用于编译工具链与评测运行器；Web 服务本身不再依赖 Python。
+> 提交 Python 代码仍需要系统 `python3`（可用 `HYWOJ_PYTHON` 指定路径）。
 
 题目数据 zip 默认单次上传上限 **1 GB**（`HYWOJ_MAX_UPLOAD_MB` 可调），zip 内单个文件 ≤ 1 GB、
 解压后总量**不设上限**（按服务器磁盘剩余空间，`HYWOJ_CASE_TOTAL_MAX_MB` 可收紧）。
@@ -75,25 +103,20 @@ python3 oj_server.py    # 默认监听 0.0.0.0:8000，可用 HYWOJ_PORT=9000 改
 
 - 登录 Cookie 带 `Max-Age=30 days`（与 `sessions.expires_at` 一致），重开浏览器/重启服务都不用重新登录。
 - 文本响应（HTML/CSS/JS/JSON）按 `Accept-Encoding` 自动 gzip，页面体积一般只剩 1/6。
-- 全局样式表外链为 `/static/app.css?v=<内容哈希>`，按「一年 + immutable」缓存；
-  `/static/` 下第三方资源（katex、CodeMirror）带 `ETag`，二次访问直接命中 `304`。
-- SQLite 开启 `synchronous=NORMAL`、8 MB 页缓存与 256 MB mmap；数据库连接、静态文件内容都在进程内复用。
+- 前端资源由 Vite 构建并带内容哈希，`/assets/` 按「一年 + immutable」缓存；
+  gzip 结果在进程内缓存，重复文本响应不重复压缩。
+- SQLite 开启 WAL 日志与 `synchronous=NORMAL`，使用同步 API（better-sqlite3）避免异步竞态；
+  静态文件用流式读取，支持 Range 断点续传。
 
 ### 稳定性：不会被一个请求卡住整站
 
-HTTP 层使用 `ThreadingHTTPServer`，每个连接一个工作线程，并发上限由
-`HYWOJ_MAX_CONN`（默认 64）控制；慢连接/异常请求只会影响它自己。连接数接近
-打满时，单个 IP 最多占 3/4（`HYWOJ_MAX_CONN_PER_IP`，默认 32，0 = 关闭），
-避免一个客户端用慢连接把全部工作线程占完：
+Node.js 基于事件循环处理并发，评测任务放在独立队列里由工作进程执行，不阻塞 HTTP 请求：
 
-- **请求头 15 秒、body 120 秒、响应写 30 秒**分阶段超时。只发半个请求、不发 body、
-  或连上后不读响应的客户端会被及时断开，不会长期占着线程。可用
-  `HYWOJ_HEADER_TIMEOUT` / `HYWOJ_BODY_TIMEOUT` / `HYWOJ_WRITE_TIMEOUT` 调整。
-- **全局锁不阻塞请求**：Rating 自动结算使用非阻塞锁，已有线程在算时其它请求立即返回；
-  结算结果由后台 daemon 继续完成。历史上「比赛结束后全站排队」就是这把锁造成的。
-- **请求 watchdog**：普通请求超过 `HYWOJ_REQUEST_HARD_TIMEOUT`（默认 300 秒）仍未结束时，
-  服务会打印所有线程栈并退出进程，由 systemd `Restart=always` 在 3 秒后拉起。
-  上传、下载和大 body 请求自动豁免；设为 `0` 可关闭。
+- **请求体分档限制**：普通 API 2 MB、登录/注册 64 KB、分片 5 MB，在解析前就按 `Content-Length` 拒绝；
+  大文件一律走 `/api/upload/begin|chunk|finish` 分片，单片 4 MB。
+- **评测并发闸门**：正常评测最多 `HYWOJ_JUDGE_WORKERS` 个（默认取 CPU 核数一半），
+  管理员可暂停评测或强制停止全部任务，避免宿主机被容器拖垮。
+- **Rating 自动结算**在启动时同步补算一次，不占用请求路径。
 - **健康检查**：`GET /healthz` 不查数据库、不触发任何后台任务，只返回 `ok`，
   适合给 systemd timer / 外部监控做探活：
 
@@ -111,19 +134,20 @@ sudo cp hywoj.service /etc/systemd/system/ && sudo systemctl enable --now hywoj
 > 「进程累计 CPU 秒数」而不是单次任务限时，常驻服务几分钟就会被 `SIGXCPU` 杀掉，
 > 配合 `Restart=always` 表现为「部署完服务反复重启、整机负载飙升」——这是最常见的
 > 「部署后服务器就炸了」事故。`LimitAS` 还会让 g++ / bubblewrap 拿不到虚拟地址。
-> 评测进程的 CPU / 内存 / 进程数由 `oj_sandbox.py` 在容器内用 rlimit 单独限制。
-> 服务启动时也会自检并打印醒目警告。
+> 评测进程的 CPU / 内存 / 进程数由 `server/src/sandbox.js` 通过 bubblewrap 与 ojruns 在容器内单独限制。
+> 服务启动时会打印沙箱后端信息。
 
 ### Windows
 
 ```bat
-:: 需要 Python 3.10+ 与 MinGW-w64 g++（支持 __int128 的 64 位目标）
-start_oj.bat
+install.cmd        :: 一键安装 Node.js 22 LTS + 依赖 + 构建前端
+start.cmd          :: 启动服务
 ```
 
-或直接 `python oj_server.py`。Windows 下没有 bubblewrap，默认会**拒绝评测**（fail-closed）；  
-`start_oj.bat` 会为本地开发设置 `HYWOJ_ALLOW_UNSANDBOXED=1` 临时允许无沙箱运行。  
+Windows 下没有 bubblewrap：Linux 主机会 fail-closed 拒绝评测；本地开发可设置
+`HYWOJ_ALLOW_UNSANDBOXED=1` 临时允许无沙箱运行（仅开发用）。  
 **不要把这样的实例暴露到公网**；生产 Linux 不要设置该变量。
+语言运行器需要 MinGW-w64 g++（支持 `__int128`）与 Python 3。
 
 ### 首次登录
 
@@ -170,7 +194,8 @@ start_oj.bat
 
 ```bash
 sudo apt install -y bubblewrap
-python3 oj_sandbox.py     # 打印后端信息并跑一次自检
+bash deploy.sh            # 编译 ++C 与 ojruns 并自检
+# 启动 Web 服务后，在管理面板 →「评测与沙箱」里可一键运行自检
 ```
 
 ### 异常取证
@@ -199,75 +224,45 @@ python3 oj_sandbox.py     # 打印后端信息并跑一次自检
 首次启动会自动建好空库，并写入 10 个预设标签（动态规划、贪心、数学…），  
 可在「题库 → 标签管理」里自由增删；题目、比赛、用户等数据一律为空。
 
-**数据前移**（管理面板 → 安全 → 数据前移）：可勾选用户/记录/比赛/讨论/题目/工单/题单中的
-任意几类，把它们的编号压缩成连续的 1..N，并同步改写所有引用（提交的题目号、题单条目、
-比赛的题目列表、用户的提交目录、题目的数据目录…），同时把 `sqlite_sequence` 计数器
-重置到新的最大值。执行前会自动 `sqlite3.backup` 出一份 `data/oj_before_shift_<时间>.db`。
-编号中间空号太多（删过大量题目/账号）时用它比手工改库安全。
+**数据前移**：旧版可在管理面板里勾选用户/记录/比赛/讨论/题目/工单/题单，把编号压缩成连续的
+1..N 并同步改写所有引用。Node.js 版暂未提供该图形入口；如需整理编号，请先创建快照备份，
+再在停止服务后用 SQLite 工具手工处理，避免引用不一致。
 
 **IP 封禁**：登录前先判一次，被封的 IP 只能浏览首页与登录页（**不能注册**）；登录后再判一次，
 管理员与任何持有管理权限的账号不受影响，普通用户依旧只能看首页。用户管理里如果某个账号的
 最后登录 IP 是内网地址（192.168/10./172.16-31），会在 IP 旁标注「内网」，避免「整片校园网
 共用一个公网出口」时一封封掉一片人。
 
-### 数据导入 / 更新服务
+### 数据快照 / 服务更新
 
-「管理面板 → 数据导入 / 更新」里有三块，三者都需要输入口令确认：
-
-- **导入本地快照包**：口令「覆盖导入」，整站 `data/` 按包内数据覆写；
-- **用服务器上的快照导入**：`run/snapshots/` 里留下的快照（「保存快照」生成的）
-  可以直接选一份就地导入，不必先下载再上传；作为来源的那份快照不会被删除，
-  导入后仍可继续下载或再次导入；
-- **更新服务**：口令「更新服务」，在站点目录里执行 `git fetch` + `reset --hard`，
-  把服务器代码**强制对齐**仓库最新提交（服务器上被手动改过的已跟踪文件会被覆盖，
-  不会再因为「本地有改动」就拒绝更新）。仓库地址可在面板里改，默认本仓库；
-  只接受 `https://` / `ssh://` / `git@` / 绝对路径，**不接受**以 `-` 开头的取值。
-  `data/`、`run/` 在 `.gitignore` 里，不参与同步。
-  更新完成后**自动原地重载**（`os.execv` 让进程用新代码替换自己），几秒内生效，
-  **不需要 sudo、不需要 systemctl**；重载前会等正在跑的评测结束（最多 90 秒）。
-  想改成「只落盘、等手动重启」就设 `HYWOJ_UPDATE_AUTORELOAD=0`；
-  「重启服务」是独立功能，任何时候都能单独点，同样不需要 sudo。
-
-几条部署前提：
-
-- 站点目录必须是 `git clone` 出来的（没有 `.git` 时面板会直接说明原因，不会乱动文件）；
-- 服务器上要装 `git`（`apt install git` / `dnf install git`）；
-- 公开仓库走 HTTPS，**不需要 SSH 凭据**；私有仓库请先在服务器上配好凭据，
-  或把仓库地址改成 SSH 形式；
-- 更新只改代码，**要重启服务才生效**。想让面板上的「重启服务」按钮可用，
-  启动时加环境变量 `HYWOJ_RESTART_CMD`（例如
-  `HYWOJ_RESTART_CMD="systemctl restart hywoj"`）；没配也能更新，只是要自己在
-  服务器上重启；
-- `HYWOJ_UPDATE_REPO` / `HYWOJ_UPDATE_BRANCH` 可改默认仓库与分支。
+- **数据快照**：管理面板 →「数据快照」可创建与下载全站 `data/` 快照（zip），存入 `run/snapshots/`；
+  恢复时停止服务、解压快照覆盖 `data/` 后重启即可。
+- **服务更新**：Node.js 版本暂不在面板内执行 `git pull + 原地 reload`。请在服务器上：
+  ```bash
+  git pull
+  bash install.sh      # 依赖有变化时才需要
+  bash start.sh        # 重启服务
+  ```
+  `data/`、`run/` 在 `.gitignore` 里，不会参与同步。真正做到零停机需要在面板外用
+  systemd / pm2 管理进程（`Restart=always`），这也便于评测卡死时自动拉起。
 
 ## 开发与 PR
 
-- 纯标准库，无依赖安装步骤；改完直接重启 `oj_server.py` 即可生效（首页那两条友链也就是 `ojcore/common.py` 里，顺手改一下即可）。
-- 代码按功能拆成三个入口 + 两个包（`oj_server.py` / `oj_core.py` 仍是兼容入口，只做再导出）：
-  - `ojweb/`：Web 层。`state.py`（常量/上传）、`assets.py`（CSS/JS、`page()`）、
-    `base.py`（Handler 基类）、`helpers.py`、`routes_get.py`、`routes_post.py`、
-    `routes_messages.py`（私信/拉黑）、`uploads.py`；
-  - `ojcore/`：数据与评测。`common.py`（数据库/权限/通知）、`users.py`、`problems.py`、
-    `judge.py`、`content.py`（讨论/文章/工单/题单）、`contests.py`（赛制/Hack/Rating）、
-    `messages.py`（私信/会话/拉黑）、`admin.py`；
-  - `oj_sandbox.py`：bubblewrap 沙箱；编译工具链在 `toolchain/`（三种语言的来源与构建方式见
-    [`toolchain/README.md`](toolchain/README.md)：++C 源码 + `build_cqq.sh`/`build_cqq.bat`、
-    `ojruns.c`、Python 可选依赖清单）。
-    **注意**：`toolchain/++g`（Linux 可执行）与 `toolchain/ojruns` 不进仓库（在 `.gitignore` 里），
-    Linux 部署后要先 `cd toolchain && bash build_cqq.sh` 编出来，否则提交 ++C 会 CE
-    （报 `ojruns: execv ++g failed`）。
+- 后端 Node.js 22 + ESM，前端 Vite + React 19。改完后端直接重启 `node server/src/index.js`；  
+  改前端执行 `cd web && npm run dev`（Vite 会把 `/api` 代理到 8000 端口），或 `npm run build` 后重启服务。
+- 目录职责见上方「目录结构」。后端 `server/src/core/` 是业务层，`server/src/routes/` 只做参数校验与 JSON 响应；
+  前端页面在 `web/src/pages/`，通用组件在 `web/src/components/`。
+- 评测工具链在 `toolchain/`（++C 源码 + `build_cqq.sh`/`build_cqq.bat`、`ojruns.c`，见
+  [`toolchain/README.md`](toolchain/README.md)）。
+  **注意**：`toolchain/++g`（Linux 可执行）与 `toolchain/ojruns` 不进仓库（在 `.gitignore` 里），
+  Linux 部署后要先 `cd toolchain && bash build_cqq.sh` 编出来，否则提交 ++C 会 CE。
 - 提交 PR 前请：
   ```bash
-  python3 -m py_compile oj_server.py oj_core.py oj_sandbox.py ojweb/*.py ojcore/*.py
-  python3 oj_sandbox.py          # 确认沙箱自检通过
-  python3 tests/verify_fixes.py     # 隔离实例回归（84/84），不读写真实 data/
-  python3 tests/verify_messages.py  # 私信/拉黑回归（21/21），端口 8125
+  cd server && node --check src/index.js && npm start   # 后端能启动
+  cd web && npm run build                              # 前端能构建
   ```
-- 回归脚本会自动把当前源码复制到 `run/verify_env/`（`verify_messages.py` 用
-  `run/verify_messages_env/`）、用空库启动实例，结束后自动关闭；证据在 `run/verify_evidence/`
-  与 `run/verify_messages_results.json`。
-- 涉数据库结构变更请用**幂等迁移**（`CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` + `ALTER TABLE`），  
-  不要破坏已有数据。
+- 涉数据库结构变更请用**幂等迁移**（`CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` + `ALTER TABLE`），
+  不要破坏已有数据；`server/src/db.js` 里已集中维护 schema 与迁移列表。
 
 ## 安全提醒
 
