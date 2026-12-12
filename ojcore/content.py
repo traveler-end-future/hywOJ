@@ -722,6 +722,42 @@ def can_delete_post(actor, post):
     return can_manage(actor, post["uid"])
 
 
+def can_edit_post(actor, post):
+    """修改站务版帖子内容的权限。
+
+    站务公告发布后可能需要更新（补充通知、修正笔误）。高级管理与超级管理员
+    可以修改任意站务版帖子（包括他人发布的）；普通管理员、讨论管理以及普通
+    用户都不能改，避免出现「低级别管理员改写高级管理公告」的越权。
+    """
+    if not actor or not post:
+        return False
+    if post["board"] != "notice":
+        return False
+    return user_level(actor) in ("senior", "super")
+
+
+def update_post(pid, title, content, actor=None):
+    """修改站务版帖子标题/正文（仅高级管理/超管可调用）。"""
+    post = get_post(pid)
+    if not post:
+        return False, "讨论不存在"
+    if actor is not None and not can_edit_post(actor, post):
+        return False, "无权限修改该帖子"
+    title, content = (title or "").strip(), (content or "").strip()
+    if not title or not content:
+        return False, "标题和内容不能为空"
+    if len(title) > MAX_TITLE_LEN:
+        return False, "标题不能超过 %d 个字符" % MAX_TITLE_LEN
+    if len(content) > MAX_BODY_LEN:
+        return False, "正文不能超过 %d 个字符" % MAX_BODY_LEN
+    conn = db()
+    conn.execute("UPDATE discussions SET title=?,content=? WHERE id=?",
+                 (title, content, int(pid)))
+    conn.commit()
+    conn.close()
+    return True, ""
+
+
 def can_change_post_board(actor, post):
     """修改版块（学术/题目/站务）的权限，与置顶一致：讨论管理，或站务版上的任意管理员。"""
     if not actor or not post:
@@ -784,13 +820,16 @@ def get_reply(rid):
 def can_delete_reply(actor, reply, post=None):
     """删评论：评论作者本人恒可删自己的评论；讨论管理员可删任意评论。
 
-    限制：管理级别的管理员不能删比自己级别高的用户的评论（管理链规则），
-    超级管理员不受限。「提交管理」不涉及讨论区。
+    高级管理与超级管理员不受管理链限制，可删除任意评论。
+    限制：普通管理员不能删比自己级别高的用户的评论（管理链规则）。
+    「提交管理」不涉及讨论区。
     """
     if not actor or not reply:
         return False
     auid = int(actor.get("uid") or 0)
     if auid == 1 or auid == int(reply["uid"] or 0):
+        return True
+    if user_level(actor) in ("senior", "super"):
         return True
     if not has_perm(actor, "discuss"):
         return False
@@ -1563,6 +1602,54 @@ def get_ticket(tid):
     row = conn.execute("SELECT * FROM tickets WHERE id=?", (tid,)).fetchone()
     conn.close()
     return row
+
+
+def ticket_author_edit_available(t):
+    """发布者今天是否还能修改这张工单：每张工单每天限改一次。
+
+    以工单上的 author_edited_at 为准（管理员改状态/回复不会占用这个额度）。
+    旧库刚迁移时该列为空，视为今天尚未修改。
+    """
+    if not t:
+        return False
+    try:
+        last = (t["author_edited_at"] or "").strip()
+    except (KeyError, IndexError, TypeError):
+        last = ""
+    return last[:10] != _now_str()[:10]
+
+
+def update_ticket_by_author(tid, uid, title, content):
+    """发布者修改自己的工单标题/正文，每张工单每天最多一次。"""
+    tid, uid = int(tid or 0), int(uid or 0)
+    title, content = (title or "").strip(), (content or "").strip()
+    if not title or not content:
+        return False, "标题和内容不能为空"
+    if len(title) > MAX_TITLE_LEN:
+        return False, "标题不能超过 %d 个字符" % MAX_TITLE_LEN
+    if len(content) > MAX_BODY_LEN:
+        return False, "正文不能超过 %d 个字符" % MAX_BODY_LEN
+    conn = db()
+    t = conn.execute("SELECT uid,author_edited_at FROM tickets WHERE id=?", (tid,)).fetchone()
+    if not t:
+        conn.close()
+        return False, "工单不存在"
+    if int(t["uid"] or 0) != uid:
+        conn.close()
+        return False, "只能修改自己发布的工单"
+    # 用带条件的 UPDATE 保证并发下也只能成功一次：跨天或从未编辑过才放行。
+    cur = conn.execute("""UPDATE tickets SET title=?,content=?,
+            author_edited_at=datetime('now','localtime'),
+            updated_at=datetime('now','localtime')
+        WHERE id=? AND uid=?
+          AND (COALESCE(author_edited_at,'')=''
+               OR date(author_edited_at) <> date('now','localtime'))""",
+                       (title, content, tid, uid))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        return False, "每张工单每天只能修改一次，请明天再来"
+    return True, ""
 
 
 def _ticket_root_id(conn, tid):

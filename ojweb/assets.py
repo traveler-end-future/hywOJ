@@ -1262,7 +1262,7 @@ def page(title, body, user=None, active="", extra_head="", extra_script="", rail
         ("", [("/", "主页", "home", "home"), ("/problems", "题库", "problems", "book"),
               ("/lists", "题单", "lists", "list"), ("/contests", "比赛", "contests", "flag")]),
         ("社区", [("/articles", "专栏", "articles", "file"), ("/discuss", "讨论", "discuss", "msg"),
-                ("/tickets", "工单", "tickets", "inbox")]),
+                ("/teams", "团队", "teams", "user"), ("/tickets", "工单", "tickets", "inbox")]),
         ("练习", [("/submit", "提交", "submit", "code"), ("/submissions", "记录", "submissions", "clock"),
                 ("/guzhi", "估值", "guzhi", "chart"), ("/rating", "Rating 排名", "rating", "trophy")]),
     ]
@@ -1319,8 +1319,8 @@ def page(title, body, user=None, active="", extra_head="", extra_script="", rail
   aria-label="菜单"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
   stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
 </button><a class="brand" href="/">hyw<span>OJ</span></a>
-<form class="topsearch" action="/problems" method="get">
-<input name="q" placeholder="搜索题目 / 编号 / 标签" aria-label="搜索">
+<form class="topsearch" action="/search" method="get">
+<input name="q" placeholder="搜索用户 / 专栏 / 题目 / 讨论" aria-label="搜索">
 </form>%s</header>
 <div class="%s">%s<main class="main">%s</main>%s</div>%s%s%s%s
 <script>

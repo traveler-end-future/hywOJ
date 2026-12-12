@@ -49,6 +49,10 @@ class PostRoutesMixin:
         if self._post_messages(path, user):
             return
 
+        # ===================== 团队 =====================
+        if self._post_team(path, user):
+            return
+
         # ===================== 数据导入（仅超管）：上传快照包 → 后台整体覆写 data/ =====================
         if path == "/admin/import_data":
             if not user:
@@ -534,6 +538,28 @@ class PostRoutesMixin:
                                            "<div class='card'><a href='/tickets/new'>返回</a></div>", user))
             return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
 
+        m = re.fullmatch(r"/ticket/(\d+)/edit", path)
+        if m:
+            if self.need_login(user):
+                return
+            tid = int(m.group(1))
+            t = core.get_ticket(tid)
+            if not t:
+                return self.send(404, page("404", "<div class='card'>工单不存在</div>", user))
+            if int(user["uid"] or 0) != int(t["uid"] or 0):
+                return self.send(403, page("403",
+                    "<div class='card'><h1>无权限</h1>"
+                    "<p>只有工单发布者本人可以修改。</p>"
+                    f"<a class='btn grey' href='/ticket/{tid}'>返回工单</a></div>", user))
+            p = self.params()
+            ok, err = core.update_ticket_by_author(tid, user["uid"],
+                                                   p.get("title", ""), p.get("content", ""))
+            if not ok:
+                return self.send(200, page("修改失败", f"<div class='err'>{esc(err)}</div>"
+                                           f"<div class='card'><a href='/ticket/{tid}'>返回工单</a></div>",
+                                           user))
+            return self.send(303, "", headers=[("Location", f"/ticket/{tid}")])
+
         m = re.fullmatch(r"/ticket/(\d+)/reply", path)
         if m:
             tid = int(m.group(1))
@@ -721,6 +747,27 @@ class PostRoutesMixin:
                 return self.send(200, page("发表失败", f"<div class='err'>{esc(err)}</div>"
                                            "<div class='card'><a href='/discuss/new'>返回</a></div>", user))
             return self.send(303, "", headers=[("Location", f"/discuss/{new_id}")])
+
+        m = re.fullmatch(r"/discuss/(\d+)/edit", path)
+        if m:
+            if self.need_login(user):
+                return
+            pid = int(m.group(1))
+            post = core.get_post(pid)
+            if not post:
+                return self.send(404, page("404", "<div class='card'>讨论不存在</div>", user))
+            if not core.can_edit_post(user, post):
+                return self.send(403, page("403",
+                    "<div class='card'><h1>无权限</h1>"
+                    "<p>只有高级管理或超级管理员可以修改站务版帖子。</p>"
+                    f"<a class='btn grey' href='/discuss/{pid}'>返回帖子</a></div>", user))
+            p = self.params()
+            ok, err = core.update_post(pid, p.get("title", ""), p.get("content", ""), actor=user)
+            if not ok:
+                return self.send(200, page("修改失败", f"<div class='err'>{esc(err)}</div>"
+                                           f"<div class='card'><a href='/discuss/{pid}'>返回帖子</a></div>",
+                                           user))
+            return self.send(303, "", headers=[("Location", f"/discuss/{pid}")])
 
         m = re.fullmatch(r"/discuss/(\d+)/reply", path)
         if m:

@@ -230,6 +230,52 @@ def init_db():
         hack_fail_penalty INTEGER DEFAULT 50,
         hack_open INTEGER DEFAULT 0
     );
+    -- 团队：每个用户最多创建一个（owner_uid 唯一）；成员、题库、题单、比赛用关联表
+    CREATE TABLE IF NOT EXISTS teams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        description TEXT DEFAULT '',
+        owner_uid INTEGER NOT NULL UNIQUE,       -- 一个用户最多创建一个团队
+        join_mode TEXT DEFAULT 'open',           -- open 自由加入 / closed 仅管理员添加
+        created_at TEXT DEFAULT (datetime('now','localtime'))
+    );
+    CREATE TABLE IF NOT EXISTS team_members (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL,
+        uid INTEGER NOT NULL,
+        role TEXT DEFAULT 'member',              -- owner / admin / member
+        joined_at TEXT DEFAULT (datetime('now','localtime')),
+        UNIQUE(team_id, uid)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
+    CREATE INDEX IF NOT EXISTS idx_team_members_uid ON team_members(uid);
+    CREATE TABLE IF NOT EXISTS team_problems (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL,
+        problem_id INTEGER NOT NULL,
+        added_by INTEGER DEFAULT 0,
+        added_at TEXT DEFAULT (datetime('now','localtime')),
+        UNIQUE(team_id, problem_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_problems_team ON team_problems(team_id);
+    CREATE TABLE IF NOT EXISTS team_lists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL,
+        list_id INTEGER NOT NULL,
+        added_by INTEGER DEFAULT 0,
+        added_at TEXT DEFAULT (datetime('now','localtime')),
+        UNIQUE(team_id, list_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_lists_team ON team_lists(team_id);
+    CREATE TABLE IF NOT EXISTS team_contests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER NOT NULL,
+        contest_id INTEGER NOT NULL,
+        added_by INTEGER DEFAULT 0,
+        added_at TEXT DEFAULT (datetime('now','localtime')),
+        UNIQUE(team_id, contest_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_contests_team ON team_contests(team_id);
     CREATE TABLE IF NOT EXISTS submissions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         uid INTEGER NOT NULL,
@@ -311,7 +357,8 @@ def init_db():
         content TEXT NOT NULL,
         status TEXT DEFAULT 'open',
         created_at TEXT DEFAULT (datetime('now','localtime')),
-        updated_at TEXT DEFAULT (datetime('now','localtime'))
+        updated_at TEXT DEFAULT (datetime('now','localtime')),
+        author_edited_at TEXT DEFAULT ''          -- 发布者最近一次自行修改的时间（每天限一次）
     );
     CREATE TABLE IF NOT EXISTS ticket_replies (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -494,6 +541,7 @@ def init_db():
                      ("improve_item", "TEXT DEFAULT ''"),     # 题目完善工单：完善事项类别
                      ("article_id", "INTEGER DEFAULT 0"),     # 专栏/题解审核工单：文章号
                      ("mute_days", "INTEGER DEFAULT 0"),      # 自请禁言工单：禁言天数（0=永久）
+                     ("author_edited_at", "TEXT DEFAULT ''"),  # 发布者最近一次自行修改的时间
                      ("parent_id", "INTEGER DEFAULT 0")):     # 子工单：所属母工单号（0=无）
         if col not in tkcols:
             c.execute(f"ALTER TABLE tickets ADD COLUMN {col} {ddl}")

@@ -42,6 +42,43 @@ _WRITE_TIMEOUT = _env_float("HYWOJ_WRITE_TIMEOUT", 30)
 _REQUEST_HARD_TIMEOUT = _env_float("HYWOJ_REQUEST_HARD_TIMEOUT", 300, minimum=0)
 
 
+# ---------- 每 IP 限流 ----------
+# 用户要求：同一来源每秒最多 10 个请求。用令牌桶而不是「固定 1 秒窗口」，
+# 避免整秒边界被卡点刷两倍；静态资源与健康检查不计数，否则一个正常页面
+# 首次加载会瞬间打出十来个 /static/ 请求而被误伤。
+# HYWOJ_RATE_LIMIT = 每秒补充的令牌数（0 表示关闭），HYWOJ_RATE_BURST = 瞬时桶容量。
+_RATE_LIMIT = max(0, int(os.environ.get("HYWOJ_RATE_LIMIT", "10") or 0))
+_RATE_BURST = max(1, int(os.environ.get("HYWOJ_RATE_BURST", str(_RATE_LIMIT or 1)) or 1))
+
+
+class _RateLimiter:
+    """线程安全的每 key（这里用 IP）令牌桶。"""
+
+    def __init__(self, rate, burst):
+        self.rate = float(rate)
+        self.burst = float(max(1, burst))
+        self._lock = threading.Lock()
+        self._buckets = {}          # key -> (tokens, last_monotonic)
+        self._calls = 0
+        self._sweep_every = 512
+
+    def allow(self, key):
+        now = time.monotonic()
+        with self._lock:
+            self._calls += 1
+            tokens, last = self._buckets.get(key, (self.burst, now))
+            tokens = min(self.burst, tokens + (now - last) * self.rate)
+            allowed = tokens >= 1.0
+            self._buckets[key] = (tokens - 1.0 if allowed else tokens, now)
+            if self._calls >= self._sweep_every:
+                self._calls = 0
+                stale = now - max(60.0, 2.0 * self.burst / max(self.rate, 0.001))
+                for k, (_, ts) in list(self._buckets.items()):
+                    if ts < stale:
+                        self._buckets.pop(k, None)
+            return allowed
+
+
 # ---------- 响应压缩 ----------
 _GZIP_MIN_BYTES = 1024
 _GZIP_TYPES = ("text/", "application/json", "application/javascript", "image/svg+xml")
@@ -121,6 +158,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         self._ip_conns = {}               # ip -> 当前连接数
         self._active_lock = threading.Lock()
         self._active = {}                 # id(handler) -> (started, handler)
+        self.rate_limiter = _RateLimiter(_RATE_LIMIT, _RATE_BURST) if _RATE_LIMIT > 0 else None
         self._hard_timeout = _REQUEST_HARD_TIMEOUT
         super().__init__(*args, **kwargs)
         if self._hard_timeout > 0:
@@ -637,6 +675,29 @@ class HandlerBase(BaseHTTPRequestHandler):
             '<p><a class="btn" href="/">返回首页</a> '
             '<a class="btn grey" href="/login">登录</a></p></div>', None))
 
+    def _rate_limited(self, path):
+        """同一 IP 超过限流阈值时返回 True。
+
+        静态资源（一次正常页面加载会并发抓十几个文件）和 /healthz 不计入，
+        避免误伤正常浏览与监控；其余 GET/POST/HEAD 共用同一个令牌桶。
+        """
+        srv = getattr(self, "server", None)
+        lim = getattr(srv, "rate_limiter", None)
+        if lim is None:
+            return False
+        if path.startswith("/static/") or path in ("/healthz", "/health"):
+            return False
+        # 分片上传是「一个文件 = 很多个小请求」，大文件在快网络上很容易超过 10 次/秒；
+        # 这里按协议整体放行，仍然受单片 4MB 与总大小上限约束。
+        if path.startswith("/upload/"):
+            return False
+        return not lim.allow(self.client_ip() or "?")
+
+    def _rate_limited_page(self):
+        return self.send(429, "请求过于频繁：每个 IP 每秒最多 10 个请求，请稍后再试。\n",
+                         "text/plain; charset=utf-8",
+                         headers=[("Retry-After", "1"), ("Cache-Control", "no-store")])
+
     def _health(self):
         """健康检查：不碰数据库、不触发 Rating 结算，只证明进程还能接请求。
 
@@ -651,6 +712,8 @@ class HandlerBase(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path in ("/healthz", "/health"):
             return self._health()
+        if self._rate_limited(path):
+            return self._rate_limited_page()
         if core.IMPORT_FLAG.is_set():
             # 数据导入进行中：数据库/目录可能正被整体换掉，只放行进度查询与静态资源
             if path == "/admin/import_status":
@@ -677,6 +740,8 @@ class HandlerBase(BaseHTTPRequestHandler):
     def do_POST(self):
         import traceback
         path = urllib.parse.urlparse(self.path).path
+        if self._rate_limited(path):
+            return self._rate_limited_page()
         if core.IMPORT_FLAG.is_set():
             return self._import_wait_page()      # 导入期间不接受任何写操作
         _auto_rating_tick()
@@ -714,6 +779,8 @@ class HandlerBase(BaseHTTPRequestHandler):
         import traceback
         self._head_only = True
         path = urllib.parse.urlparse(self.path).path
+        if self._rate_limited(path):
+            return self._rate_limited_page()
         try:
             self.route_get(path)
         except Exception:
