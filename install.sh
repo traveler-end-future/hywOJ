@@ -7,6 +7,33 @@ cd "$(dirname "$0")"
 say() { printf '\033[1;36m[hywOJ]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[hywOJ]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# ---------- 0. Mirror configuration ----------
+# China mirrors are enabled by default for faster downloads.
+# Pass --official or set HYWOJ_MIRROR=0 to use the official sources instead.
+# Individual endpoints can be overridden with HYWOJ_NODE_DIST / HYWOJ_NPM_REGISTRY /
+# HYWOJ_RUSTUP_BASE / HYWOJ_CARGO_INDEX.
+MIRROR="${HYWOJ_MIRROR:-1}"
+for arg in "$@"; do
+  case "$arg" in
+    --mirror|-m) MIRROR=1 ;;
+    --official|-o) MIRROR=0 ;;
+  esac
+done
+if [ "$MIRROR" = "1" ]; then
+  NODE_DIST_BASE="${HYWOJ_NODE_DIST:-https://registry.npmmirror.com/-/binary/node}"
+  NPM_REGISTRY="${HYWOJ_NPM_REGISTRY:-https://registry.npmmirror.com}"
+  RUSTUP_BASE="${HYWOJ_RUSTUP_BASE:-https://rsproxy.cn/rustup/dist}"
+  CARGO_MIRROR_INDEX="${HYWOJ_CARGO_INDEX:-sparse+https://rsproxy.cn/index/}"
+  export RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-https://rsproxy.cn}"
+  export RUSTUP_UPDATE_ROOT="${RUSTUP_UPDATE_ROOT:-https://rsproxy.cn/rustup}"
+  say "已启用国内镜像（Node/npm: npmmirror，Rust: rsproxy）"
+else
+  NODE_DIST_BASE="${HYWOJ_NODE_DIST:-https://nodejs.org/dist}"
+  NPM_REGISTRY=""
+  RUSTUP_BASE="${HYWOJ_RUSTUP_BASE:-https://static.rust-lang.org/rustup/dist}"
+  CARGO_MIRROR_INDEX=""
+fi
+
 # ---------- 1. Ensure Node.js 22 LTS ----------
 need_node=0
 if command -v node >/dev/null 2>&1; then
@@ -19,7 +46,7 @@ fi
 LOCAL_NODE="$PWD/.node"
 if [ "$need_node" = "1" ]; then
   say "正在获取 Node.js 22 LTS 版本号…"
-  ver="$(curl -fsSL --max-time 30 https://nodejs.org/dist/index.json \
+  ver="$(curl -fsSL --max-time 30 "$NODE_DIST_BASE/index.json" \
     | grep -o '"version":"v22\.[^"]*"' | head -n1 | cut -d'"' -f4 || true)"
   [ -n "${ver:-}" ] || ver="v22.16.0"
   say "安装 Node.js ${ver} 到 $LOCAL_NODE（无需管理员权限）"
@@ -30,7 +57,7 @@ if [ "$need_node" = "1" ]; then
     *) pkg="linux-x64.tar.xz"; [ "$(uname -m)" = "aarch64" ] && pkg="linux-arm64.tar.xz";;
   esac
   archive="$LOCAL_NODE/$pkg"
-  curl -fSL --retry 3 --max-time 600 "https://nodejs.org/dist/${ver}/node-${ver}-${pkg}" -o "$archive"
+  curl -fSL --retry 3 --max-time 600 "$NODE_DIST_BASE/${ver}/node-${ver}-${pkg}" -o "$archive"
   tar -xf "$archive" -C "$LOCAL_NODE" --strip-components=1
   rm -f "$archive"
   export PATH="$LOCAL_NODE/bin:$LOCAL_NODE:$PATH"
@@ -50,16 +77,30 @@ if ! "$CARGO_HOME/bin/cargo" --version >/dev/null 2>&1; then
   mkdir -p "$PWD/.rust"
   host="$(uname -s)"
   case "$host" in
-    MINGW*|MSYS*|CYGWIN*) rustup_bin="rustup-init.exe"; rustup_url="https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe";;
-    Darwin) rustup_bin="rustup-init"; rustup_url="https://sh.rustup.rs";;
-    *) rustup_bin="rustup-init"; rustup_url="https://sh.rustup.rs";;
+    MINGW*|MSYS*|CYGWIN*) rustup_bin="rustup-init.exe"; rustup_target="x86_64-pc-windows-gnu";;
+    Darwin) rustup_bin="rustup-init"; rustup_target="x86_64-apple-darwin"; [ "$(uname -m)" = "arm64" ] && rustup_target="aarch64-apple-darwin";;
+    *) rustup_bin="rustup-init"; rustup_target="x86_64-unknown-linux-gnu"; [ "$(uname -m)" = "aarch64" ] && rustup_target="aarch64-unknown-linux-gnu";;
   esac
+  rustup_url="$RUSTUP_BASE/$rustup_target/$rustup_bin"
   curl -fSL --retry 5 --max-time 600 "$rustup_url" -o "$PWD/.rust/$rustup_bin"
   chmod +x "$PWD/.rust/$rustup_bin" 2>/dev/null || true
   MSYS2_ARG_CONV_EXCL='*' RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
+    RUSTUP_DIST_SERVER="${RUSTUP_DIST_SERVER:-https://static.rust-lang.org}" \
     "$PWD/.rust/$rustup_bin" -y --profile minimal --default-toolchain stable --no-modify-path
 fi
+# Configure crates.io mirror for Cargo (sparse index) when mirror mode is on.
 export PATH="$CARGO_HOME/bin:$PATH"
+if [ -n "${CARGO_MIRROR_INDEX:-}" ]; then
+  mkdir -p "$CARGO_HOME"
+  cat > "$CARGO_HOME/config.toml" <<EOF
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "$CARGO_MIRROR_INDEX"
+EOF
+  say "已配置 Cargo 镜像：$CARGO_MIRROR_INDEX"
+fi
 # Prefer a modern MinGW gcc (Dev-C++ 4.9.x is too old for Rust's linker flags).
 if [ -d "$HOME/scoop/apps/gcc/current/bin" ]; then
   export PATH="$HOME/scoop/apps/gcc/current/bin:$PATH"
@@ -79,10 +120,12 @@ fi
 say "Rust $(rustc --version 2>/dev/null || echo ready) 就绪"
 
 # ---------- 3. Install dependencies ----------
+NPM_ARGS=(--no-audit --no-fund)
+[ -n "${NPM_REGISTRY:-}" ] && NPM_ARGS+=(--registry "$NPM_REGISTRY")
 say "安装后端依赖…"
-(cd server && npm install --no-audit --no-fund)
+(cd server && npm install "${NPM_ARGS[@]}")
 say "安装前端依赖…"
-(cd web && npm install --no-audit --no-fund)
+(cd web && npm install "${NPM_ARGS[@]}")
 
 # ---------- 4. Build frontend and paintboard ----------
 say "构建前端 SPA…"

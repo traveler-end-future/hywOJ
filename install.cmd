@@ -4,6 +4,30 @@ cd /d "%~dp0"
 
 echo [hywOJ] 一键安装 - Node.js 22 LTS
 
+REM ---------- 0. Mirror configuration ----------
+REM China mirrors are enabled by default for faster downloads.
+REM Pass --official or set HYWOJ_MIRROR=0 to use the official sources instead.
+set "MIRROR=%HYWOJ_MIRROR%"
+if "%MIRROR%"=="" set "MIRROR=1"
+for %%a in (%*) do (
+  if /i "%%a"=="--mirror" set "MIRROR=1"
+  if /i "%%a"=="-m" set "MIRROR=1"
+  if /i "%%a"=="--official" set "MIRROR=0"
+  if /i "%%a"=="-o" set "MIRROR=0"
+)
+if "%MIRROR%"=="1" (
+  set "NODE_DIST_BASE=https://registry.npmmirror.com/-/binary/node"
+  set "NPM_REGISTRY_FLAG=--registry=https://registry.npmmirror.com"
+  set "RUSTUP_BASE=https://rsproxy.cn/rustup/dist"
+  set "RUSTUP_DIST_SERVER=https://rsproxy.cn"
+  set "RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup"
+  echo [hywOJ] 已启用国内镜像（Node/npm: npmmirror，Rust: rsproxy）
+) else (
+  set "NODE_DIST_BASE=https://nodejs.org/dist"
+  set "NPM_REGISTRY_FLAG="
+  set "RUSTUP_BASE=https://static.rust-lang.org/rustup/dist"
+)
+
 REM ---------- 1. Ensure Node.js 22 LTS ----------
 set "NEED_NODE=1"
 where node >nul 2>&1
@@ -20,12 +44,12 @@ set "LOCAL_NODE=%~dp0.node"
 if "%NEED_NODE%"=="1" (
   echo [hywOJ] 正在获取 Node.js 22 LTS 版本号…
   set "NODE_VER="
-  for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { (Invoke-RestMethod -TimeoutSec 30 'https://nodejs.org/dist/index.json' ^| Where-Object { $_.version -like 'v22.*' } ^| Select-Object -First 1).version } catch { 'v22.16.0' }"`) do set "NODE_VER=%%v"
+  for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { (Invoke-RestMethod -TimeoutSec 30 '!NODE_DIST_BASE!/index.json' ^| Where-Object { $_.version -like 'v22.*' } ^| Select-Object -First 1).version } catch { 'v22.16.0' }"`) do set "NODE_VER=%%v"
   if "!NODE_VER!"=="" set "NODE_VER=v22.16.0"
   echo [hywOJ] 安装 Node.js !NODE_VER! 到 .node 目录（无需管理员权限）
   if not exist "%LOCAL_NODE%" mkdir "%LOCAL_NODE%"
   set "ARCHIVE=%LOCAL_NODE%\node.zip"
-  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Invoke-WebRequest -TimeoutSec 600 -Uri 'https://nodejs.org/dist/!NODE_VER!/node-!NODE_VER!-win-x64.zip' -OutFile '%ARCHIVE%'"
+  powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Invoke-WebRequest -TimeoutSec 600 -Uri '!NODE_DIST_BASE!/!NODE_VER!/node-!NODE_VER!-win-x64.zip' -OutFile '%ARCHIVE%'"
   if errorlevel 1 (
     echo [hywOJ] 下载失败，请检查网络后重试
     exit /b 1
@@ -51,13 +75,13 @@ echo [hywOJ] Node.js !NODE_VER_NOW! / npm !NPM_VER_NOW! 就绪
 REM ---------- 2. Install dependencies ----------
 echo [hywOJ] 安装后端依赖…
 pushd "%~dp0server"
-call npm install --no-audit --no-fund
+call npm install --no-audit --no-fund !NPM_REGISTRY_FLAG!
 if errorlevel 1 ( popd & echo [hywOJ] 后端依赖安装失败 & exit /b 1 )
 popd
 
 echo [hywOJ] 安装前端依赖…
 pushd "%~dp0web"
-call npm install --no-audit --no-fund
+call npm install --no-audit --no-fund !NPM_REGISTRY_FLAG!
 if errorlevel 1 ( popd & echo [hywOJ] 前端依赖安装失败 & exit /b 1 )
 
 REM ---------- 3. Ensure Rust toolchain ----------
@@ -66,12 +90,22 @@ set "RUSTUP_HOME=%~dp0.rust\rustup"
 set "CARGO_HOME=%~dp0.rust\cargo"
 if not exist "%CARGO_HOME%\bin\cargo.exe" (
   if not exist "%~dp0.rust" mkdir "%~dp0.rust"
-  curl -fSL --retry 5 --max-time 600 https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe -o "%~dp0.rust\rustup-init.exe"
+  curl -fSL --retry 5 --max-time 600 !RUSTUP_BASE!/x86_64-pc-windows-gnu/rustup-init.exe -o "%~dp0.rust\rustup-init.exe"
   if errorlevel 1 ( echo [hywOJ] Rust 下载失败 & exit /b 1 )
   "%~dp0.rust\rustup-init.exe" -y --profile minimal --default-toolchain stable --default-host x86_64-pc-windows-gnu --no-modify-path
   if errorlevel 1 ( echo [hywOJ] Rust 安装失败 & exit /b 1 )
 )
 set "PATH=%CARGO_HOME%\bin;%PATH%"
+REM Configure crates.io mirror (sparse index) when mirror mode is on.
+if "%MIRROR%"=="1" (
+  if not exist "%CARGO_HOME%" mkdir "%CARGO_HOME%"
+  > "%CARGO_HOME%\config.toml" echo [source.crates-io]
+  >> "%CARGO_HOME%\config.toml" echo replace-with = "rsproxy-sparse"
+  >> "%CARGO_HOME%\config.toml" echo.
+  >> "%CARGO_HOME%\config.toml" echo [source.rsproxy-sparse]
+  >> "%CARGO_HOME%\config.toml" echo registry = "sparse+https://rsproxy.cn/index/"
+  echo [hywOJ] 已配置 Cargo 镜像
+)
 echo [hywOJ] Rust 就绪
 REM ---------- 3. Build frontend ----------
 echo [hywOJ] 构建前端 SPA…

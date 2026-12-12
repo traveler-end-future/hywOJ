@@ -31,6 +31,18 @@ bash start.sh
 3. 在 `server/` 与 `web/` 执行 `npm install`；
 4. 构建前端到 `web/dist/`，并以 `--release` 编译冬日绘版后端到 `paintboard/target/release/`。
 
+**下载镜像**：安装脚本默认使用国内镜像加速（Node/npm 走 npmmirror，Rust 工具链与 crates.io 走 rsproxy），无需额外配置。如需改用官方源，运行时加 `--official` 参数或设置环境变量 `HYWOJ_MIRROR=0`：
+
+```bat
+install.cmd --official
+```
+
+```bash
+HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
+```
+
+也可单独覆盖某个源：`HYWOJ_NODE_DIST`、`HYWOJ_NPM_REGISTRY`、`HYWOJ_RUSTUP_BASE`、`HYWOJ_CARGO_INDEX`。
+
 `start.*` 同时启动 Rust 画板（默认 8775 端口）与 Node 服务；`npm run dev` 可用于开发模式。
 
 > 首次注册的账号（UID 1）自动成为超级管理员，存储掩码为 `1`（bit0），无需标记其余权限位即拥有全部管理权限。
