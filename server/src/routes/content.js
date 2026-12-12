@@ -1,9 +1,10 @@
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import {
   listDiscussions, getDiscussion, createDiscussion, replyDiscussion, pinDiscussion,
-  moveDiscussion, deleteDiscussion, deleteReply,
+  moveDiscussion, deleteDiscussion, deleteReply, updatePost,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
   listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
+  ticketAuthorEditAvailable, updateTicketByAuthor,
   linkChildTicket, unlinkChildTicket,
   listProblemLists, getProblemList, createProblemList,
 } from '../core/content.js';
@@ -20,6 +21,7 @@ export function registerContentRoutes(r) {
   r.post('/api/discussions/:id/pin', ctx => { needPerm(ctx, 'discuss'); pinDiscussion(ctx.user, parseId(ctx, 'id'), ctx.body.pinned !== false); return ok({ ok: true }); });
   r.post('/api/discussions/:id/move', ctx => { needPerm(ctx, 'discuss'); moveDiscussion(ctx.user, parseId(ctx, 'id'), ctx.body.board, ctx.body.problem_id); return ok({ ok: true }); });
   r.del('/api/discussions/:id', ctx => { const u = needLogin(ctx); deleteDiscussion(u, parseId(ctx, 'id')); return ok({ ok: true }); });
+  r.put('/api/discussions/:id', ctx => { const u = needLogin(ctx); updatePost(u, parseId(ctx, 'id'), ctx.body); return ok({ ok: true }); });
   r.del('/api/replies/:id', ctx => { const u = needLogin(ctx); deleteReply(u, parseId(ctx, 'id')); return ok({ ok: true }); });
 
   // Columns
@@ -49,8 +51,13 @@ export function registerContentRoutes(r) {
 
   // Tickets
   r.get('/api/tickets', ctx => { const u = needLogin(ctx); return ok(listTickets(u, { status: ctx.query.status, page: ctx.query.page, size: ctx.query.size, mine: ctx.query.mine === '1' })); });
-  r.get('/api/tickets/:id', ctx => { const u = needLogin(ctx); return ok(getTicket(u, parseId(ctx, 'id'))); });
+  r.get('/api/tickets/:id', ctx => {
+    const u = needLogin(ctx); const d = getTicket(u, parseId(ctx, 'id'));
+    d.can_author_edit = Number(u.uid) === Number(d.ticket.uid) && ticketAuthorEditAvailable(d.ticket);
+    return ok(d);
+  });
   r.post('/api/tickets', ctx => { const u = needLogin(ctx); return ok({ id: createTicket(u, ctx.body) }, { status: 201 }); });
+  r.put('/api/tickets/:id', ctx => { const u = needLogin(ctx); updateTicketByAuthor(u, parseId(ctx, 'id'), ctx.body); return ok({ ok: true }); });
   r.post('/api/tickets/:id/reply', ctx => { const u = needLogin(ctx); replyTicket(u, parseId(ctx, 'id'), ctx.body.content); return ok({ ok: true }); });
   r.post('/api/tickets/:id/status', ctx => { needPerm(ctx, 'ticket'); setTicketStatus(ctx.user, parseId(ctx, 'id'), ctx.body.status); return ok({ ok: true }); });
   r.post('/api/tickets/:id/close', ctx => { needPerm(ctx, 'ticket'); closeTicketTree(ctx.user, parseId(ctx, 'id'), ctx.body.note); return ok({ ok: true }); });

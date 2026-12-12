@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
-import { hasPerm, canManage, notify, userRow, manageGuard } from '../auth.js';
+import { hasPerm, canManage, notify, userRow, manageGuard, userLevel } from '../auth.js';
 
 const MENTION_RE = /@([A-Za-z0-9_\-\u4e00-\u9fa5]{2,24})/g;
 
@@ -85,9 +85,38 @@ export function deleteDiscussion(user, id) {
 export function deleteReply(user, id) {
   const r = db.prepare('SELECT * FROM discussion_replies WHERE id=?').get(intOr(id));
   if (!r) throw new ValueError('评论不存在');
-  const ok = Number(r.uid) === Number(user.uid) || Number(user.uid) === 1 || hasPerm(user, 'discuss');
-  if (!ok) throw new ValueError('没有权限删除该评论');
-  db.prepare('DELETE FROM discussion_replies WHERE id=?').run(r.id);
+  const mine = Number(r.uid) === Number(user.uid);
+  if (mine || Number(user.uid) === 1) {
+    db.prepare('DELETE FROM discussion_replies WHERE id=?').run(r.id);
+    return true;
+  }
+  // Senior admins and superadmins bypass the management chain for replies.
+  const level = userLevel(user);
+  if (level === 'senior' && hasPerm(user, 'discuss')) {
+    db.prepare('DELETE FROM discussion_replies WHERE id=?').run(r.id);
+    return true;
+  }
+  if (hasPerm(user, 'discuss') && canManage(user, r.uid)) {
+    db.prepare('DELETE FROM discussion_replies WHERE id=?').run(r.id);
+    return true;
+  }
+  throw new ValueError('没有权限删除该评论');
+}
+
+// Notice-board posts can be edited by senior/super admins only.
+export function canEditPost(user, post) {
+  if (!user || !post || post.board !== 'notice') return false;
+  return ['senior', 'super'].includes(userLevel(user));
+}
+
+export function updatePost(user, id, data) {
+  const post = db.prepare('SELECT * FROM discussions WHERE id=?').get(intOr(id));
+  if (!post) throw new ValueError('帖子不存在');
+  if (!canEditPost(user, post)) throw new ValueError('只有高级管理或超级管理员可以修改站务版帖子');
+  const title = String(data.title || '').trim().slice(0, 200);
+  const content = String(data.content || '').trim().slice(0, 100000);
+  if (!title || !content) throw new ValueError('标题和内容不能为空');
+  db.prepare('UPDATE discussions SET title=?,content=? WHERE id=?').run(title, content, post.id);
   return true;
 }
 
@@ -176,6 +205,28 @@ export function getTicket(user, id) {
   const children = db.prepare('SELECT id,title,status FROM tickets WHERE parent_id=? ORDER BY id').all(t.id);
   const parent = intOr(t.parent_id) ? db.prepare('SELECT id,title,status FROM tickets WHERE id=?').get(t.parent_id) : null;
   return { ticket: t, replies, children, parent };
+}
+
+// The author may edit title/content of their own ticket once per calendar day.
+// Admin status/reply changes do not consume this quota (author_edited_at only).
+export function ticketAuthorEditAvailable(t) {
+  if (!t) return false;
+  const last = String(t.author_edited_at || '').trim();
+  return last.slice(0, 10) !== nowStr().slice(0, 10);
+}
+
+export function updateTicketByAuthor(user, id, data) {
+  const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
+  if (!t) throw new ValueError('工单不存在');
+  if (Number(user.uid) !== Number(t.uid)) throw new ValueError('只能修改自己发布的工单');
+  const title = String(data.title || '').trim().slice(0, 200);
+  const content = String(data.content || '').trim().slice(0, 100000);
+  if (!title || !content) throw new ValueError('标题和内容不能为空');
+  const info = db.prepare(`UPDATE tickets SET title=?,content=?,author_edited_at=?,updated_at=?
+    WHERE id=? AND uid=? AND (COALESCE(author_edited_at,'')='' OR date(author_edited_at)<>date('now','localtime'))`)
+    .run(title, content, nowStr(), nowStr(), t.id, user.uid);
+  if (!info.changes) throw new ValueError('每张工单每天只能修改一次，请明天再来');
+  return true;
 }
 
 export function createTicket(user, data) {

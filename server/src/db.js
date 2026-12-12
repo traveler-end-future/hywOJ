@@ -242,6 +242,44 @@ CREATE TABLE IF NOT EXISTS paint_access_keys (
 );
 CREATE INDEX IF NOT EXISTS idx_paint_key ON paint_access_keys(access_key);
 CREATE INDEX IF NOT EXISTS idx_paint_uid ON paint_access_keys(uid, revoked);
+CREATE TABLE IF NOT EXISTS teams (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  description TEXT DEFAULT '',
+  owner_uid INTEGER NOT NULL UNIQUE,
+  join_mode TEXT DEFAULT 'open',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL, uid INTEGER NOT NULL,
+  role TEXT DEFAULT 'member',
+  joined_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(team_id, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
+CREATE INDEX IF NOT EXISTS idx_team_members_uid ON team_members(uid);
+CREATE TABLE IF NOT EXISTS team_problems (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL, problem_id INTEGER NOT NULL,
+  added_by INTEGER DEFAULT 0, added_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(team_id, problem_id)
+);
+CREATE INDEX IF NOT EXISTS idx_team_problems_team ON team_problems(team_id);
+CREATE TABLE IF NOT EXISTS team_lists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL, list_id INTEGER NOT NULL,
+  added_by INTEGER DEFAULT 0, added_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(team_id, list_id)
+);
+CREATE INDEX IF NOT EXISTS idx_team_lists_team ON team_lists(team_id);
+CREATE TABLE IF NOT EXISTS team_contests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL, contest_id INTEGER NOT NULL,
+  added_by INTEGER DEFAULT 0, added_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(team_id, contest_id)
+);
+CREATE INDEX IF NOT EXISTS idx_team_contests_team ON team_contests(team_id);
 `;
 
 const MIGRATIONS = {
@@ -250,7 +288,7 @@ const MIGRATIONS = {
   submissions: [['hacked', 'INTEGER DEFAULT 0'], ['locked', 'INTEGER DEFAULT 0'], ['vp', 'INTEGER DEFAULT 0']],
   users: [['perm_mask', 'INTEGER DEFAULT 0'], ['is_banned', 'INTEGER DEFAULT 0'], ['banned_at', "TEXT DEFAULT ''"], ['self_banned', 'INTEGER DEFAULT 0'], ['home_text', "TEXT DEFAULT ''"], ['perm_problem', 'INTEGER DEFAULT 0'], ['perm_contest', 'INTEGER DEFAULT 0'], ['perm_discuss', 'INTEGER DEFAULT 0'], ['perm_user', 'INTEGER DEFAULT 0'], ['perm_submit', 'INTEGER DEFAULT 0'], ['perm_ticket', 'INTEGER DEFAULT 0'], ['perm_solution', 'INTEGER DEFAULT 0'], ['perm_rejudge', 'INTEGER DEFAULT 0'], ['perm_backup', 'INTEGER DEFAULT 0'], ['perm_grant', 'INTEGER DEFAULT 0'], ['is_muted', 'INTEGER DEFAULT 0'], ['muted_at', "TEXT DEFAULT ''"], ['mute_until', "TEXT DEFAULT ''"], ['mute_reason', "TEXT DEFAULT ''"], ['rating', 'INTEGER DEFAULT 1500'], ['rating_max', 'INTEGER DEFAULT 1500'], ['guzhi', 'INTEGER DEFAULT 0'], ['guzhi_detail', "TEXT DEFAULT ''"], ['guzhi_updated', "TEXT DEFAULT ''"], ['credit', 'INTEGER DEFAULT 100'], ['is_cheater', 'INTEGER DEFAULT 0'], ['cheat_reason', "TEXT DEFAULT ''"], ['cheated_at', "TEXT DEFAULT ''"], ['cheat_count', 'INTEGER DEFAULT 0'], ['last_ip', "TEXT DEFAULT ''"], ['last_ip_lan', 'INTEGER DEFAULT 0'], ['last_login_at', "TEXT DEFAULT ''"], ['last_ua', "TEXT DEFAULT ''"], ['is_senior', 'INTEGER DEFAULT 0'], ['username_changed_at', "TEXT DEFAULT ''"]],
   articles: [['views', 'INTEGER DEFAULT 0'], ['audit_status', "TEXT DEFAULT ''"], ['audit_uid', 'INTEGER DEFAULT 0'], ['audit_note', "TEXT DEFAULT ''"], ['audited_at', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"]],
-  tickets: [['perm_target', "TEXT DEFAULT ''"], ['perm_action', "TEXT DEFAULT ''"], ['perm_items', "TEXT DEFAULT ''"], ['improve_item', "TEXT DEFAULT ''"], ['article_id', 'INTEGER DEFAULT 0'], ['mute_days', 'INTEGER DEFAULT 0'], ['parent_id', 'INTEGER DEFAULT 0']],
+  tickets: [['perm_target', "TEXT DEFAULT ''"], ['perm_action', "TEXT DEFAULT ''"], ['perm_items', "TEXT DEFAULT ''"], ['improve_item', "TEXT DEFAULT ''"], ['article_id', 'INTEGER DEFAULT 0'], ['mute_days', 'INTEGER DEFAULT 0'], ['parent_id', 'INTEGER DEFAULT 0'], ['author_edited_at', "TEXT DEFAULT ''"]],
   discussions: [['pinned', 'INTEGER DEFAULT 0'], ['pinned_at', "TEXT DEFAULT ''"]],
   sessions: [['expires_at', "TEXT DEFAULT ''"]],
 };

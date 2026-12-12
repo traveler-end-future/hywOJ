@@ -23,10 +23,13 @@ import Messages from './pages/Messages.jsx';
 import UserPage from './pages/User.jsx';
 import Admin from './pages/Admin.jsx';
 import Paintboard from './pages/Paintboard.jsx';
+import Teams from './pages/Teams.jsx';
+import Team from './pages/Team.jsx';
+import Search from './pages/Search.jsx';
 import NotFound from './pages/NotFound.jsx';
 
 const NAV = [
-  ['/', '首页'], ['/problems', '题库'], ['/contests', '比赛'], ['/submissions', '提交记录'],
+  ['/', '首页'], ['/problems', '题库'], ['/contests', '比赛'], ['/teams', '团队'], ['/search', '搜索'], ['/submissions', '提交记录'],
   ['/ranking', '排名'], ['/discuss', '讨论区'], ['/articles', '专栏'], ['/tickets', '工单'],
   ['/paintboard', '❄ 冬日绘版'],
 ];
@@ -165,6 +168,11 @@ export default function App() {
                 <Route path="/article/:id" element={<Article />} />
                 <Route path="/tickets" element={<Tickets />} />
                 <Route path="/ticket/:id" element={<Ticket />} />
+                <Route path="/search" element={<Search />} />
+                <Route path="/teams" element={<Teams />} />
+                <Route path="/teams/new" element={<Teams />} />
+                <Route path="/team/:id" element={<Team />} />
+                <Route path="/team/:id/:tab" element={<Team />} />
                 <Route path="/messages" element={<Messages />} />
                 <Route path="/messages/:uid" element={<Messages />} />
                 <Route path="/user/:uid" element={<UserPage />} />

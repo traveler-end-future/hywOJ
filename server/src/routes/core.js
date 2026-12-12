@@ -7,8 +7,10 @@ import { ratingRanking } from '../core/contests.js';
 import { autoSettleRatings } from '../core/contests.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { unreadCount, conversations } from '../core/messages.js';
+import { globalSearch } from '../core/search.js';
 
 export function registerCoreRoutes(r) {
+  r.get('/api/search', ctx => ok(globalSearch(ctx.user, ctx.query.q)));
   r.get('/api/site', ctx => {
     const counts = {
       users: db.prepare('SELECT COUNT(*) n FROM users').get().n,

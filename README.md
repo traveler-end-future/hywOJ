@@ -2,7 +2,7 @@
 
 一个完整的在线评测系统（OJ）。**后端是 Node.js 22 LTS，前端是 Vite + React 单页应用**，前后端分离但单端口部署，页面切换带淡入 / 滑动 / 模糊转场动画。
 
-系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、私信与拉黑、通知、完整管理面板（站点设置与友情链接可后台配置）、bubblewrap 评测沙箱、数据快照导入导出、在线更新与重启、编号前移，以及基于 ikapb 的「❄ 冬日绘版」像素画板等完整功能。
+系统包含：题库与测试数据、7 种比赛赛制、Virtual Participant（VP）、Hack、Rating 与咕值、讨论区、专栏与题解审核、工单体系、团队、全局搜索、私信与拉黑、通知、完整管理面板（站点设置与友情链接可后台配置）、评测沙箱、数据快照导入导出、在线更新与重启、编号前移，以及基于 ikapb 的「❄ 冬日绘版」像素画板等完整功能。
 
 ---
 
@@ -155,9 +155,12 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 - 讨论区：学术版 / 题目版 / 站务版；站务版仅管理员可发帖、默认不置顶、需手动置顶；作者可删自己的帖子与评论，讨论管理员可删任意帖子/评论并改版（改到题目版填题号），操作后留在管理面板
 - `@用户名` 通知：正文中提及的用户按等级 / Rating 上色并链接到个人主页
 - 专栏：题解 / 游记 / 其他，审核状态、访问统计、域名控制；列表长文预览在截断处渐隐并给出「查看完整文章」
-- 工单：权限变更（可一次多项）、题目完善、公开申请、文章审核、自请禁言、注销、母/子工单；母工单列出全部子工单、子工单回链母工单，整棵树的状态与关单留言同步，关联/解除时双方作者收到提醒
+- 工单：权限变更（可一次多项）、题目完善、公开申请、文章审核、自请禁言、注销、母/子工单；母工单列出全部子工单、子工单回链母工单，整棵树的状态与关单留言同步，关联/解除时双方作者收到提醒；发布者每天可修改自己工单的标题/正文一次（管理员改状态/回复不占额度）
+- 站务版帖子可由高级管理 / 超级管理员编辑（普通管理员不可改，避免低级别改写高级公告）；高级管理 / 超级管理员删评论不受管理链限制
 - 权限工单审批直接写入位掩码；公开工单审批把题目转为 public
 - 题单：创建 / 修改 / 删除 / 条目增删与排序 / 公开或私有
+- 团队：每个用户最多创建一个，开放加入或仅限邀请；团长 / 团队管理员维护成员（设为管理员 / 移除），关联团队题库、题单、比赛；团队比赛可一键提交工单申请成为公开赛，关联资源与题目/比赛各自的三档可见性保持一致
+- 全局搜索：按用户名 / 昵称 / UID、专栏标题与正文、题号 / 标题 / 标签、比赛、讨论关键字检索，结果按可见性过滤
 - 私信：会话、未读数、拉黑关系、发送权限校验、通知
 
 ### 4.5 管理与运维
@@ -170,6 +173,7 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 - 全站编号前移：用户 / 题目 / 比赛 / 提交 / 讨论 / 文章 / 工单 / 标签 / 题单 ID 压紧为 1..N，并同步引用与磁盘目录
 - 沙箱基准与自检、评测队列状态、异常日志
 - 分片上传（4 MB/片）、Markdown 预览接口
+- 每 IP 令牌桶限流：默认 10 请求/秒，超出返回 429 与 `Retry-After: 1`；静态资源、健康检查、上传与绘版代理不计入。可用 `HYWOJ_RATE_LIMIT`（0 关闭）与 `HYWOJ_RATE_BURST` 调整
 
 ### 4.6 ❄ 冬日绘版（ikapb 像素画板）
 
@@ -216,6 +220,8 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 | 提交与评测 | `POST /api/submit`、`GET /api/submissions/:sid`、`POST /api/admin/rejudge/*` |
 | 比赛 | `GET/POST /api/contests`、`/:cid/standings`、VP、Hack |
 | 内容 | `/api/discussions`、`/api/articles`、`/api/tickets`、`/api/problem-lists` |
+| 团队 | `GET/POST /api/teams`、`/api/teams/:id/{join,leave,members,problems,lists,contests}`、`/api/teams/:id/contests/:cid/apply-public` |
+| 搜索 | `GET /api/search?q=关键字` |
 | 私信 | `/api/messages`、`/api/blocks` |
 | 维护 | `/api/admin/snapshots*`、`/api/admin/update*`、`/api/admin/shift-ids`、`/api/admin/sandbox*` |
 | 新增功能 | `/api/me/guzhi`、`/api/guzhi`、`/api/me/rating-history`、`/api/admin/users/uid-bulk` |

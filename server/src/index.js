@@ -17,6 +17,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerUploadRoutes } from './routes/upload.js';
 import { registerExtraRoutes } from './routes/extra.js';
 import { registerPaintRoutes } from './routes/paint.js';
+import { registerTeamRoutes } from './routes/teams.js';
 import { proxyPaintRequest, proxyPaintUpgrade } from './proxy.js';
 import { paintEnabled, startPaint, stopPaint } from './core/paint-process.js';
 import { failStalePending, pump, judgeQueueStatus } from './core/judge.js';
@@ -42,6 +43,7 @@ registerAdminRoutes(router);
 registerUploadRoutes(router);
 registerExtraRoutes(router);
 registerPaintRoutes(router);
+registerTeamRoutes(router);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -49,6 +51,29 @@ const MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json',
 };
+
+// Per-IP token bucket. Static assets, health checks and the paintboard proxy are
+// exempt so a normal page load or a WebSocket session is not throttled.
+const RATE_LIMIT = Math.max(0, parseInt(process.env.HYWOJ_RATE_LIMIT || '10', 10) || 0);
+const RATE_BURST = Math.max(1, parseInt(process.env.HYWOJ_RATE_BURST || String(RATE_LIMIT || 1), 10) || 1);
+const rateBuckets = new Map();
+let rateCalls = 0;
+
+function rateAllowed(ip) {
+  if (!RATE_LIMIT) return true;
+  const key = String(ip || '?');
+  const now = Date.now();
+  const [tokens, last] = rateBuckets.get(key) || [RATE_BURST, now];
+  const refill = Math.min(RATE_BURST, tokens + ((now - last) / 1000) * RATE_LIMIT);
+  const allowed = refill >= 1;
+  rateBuckets.set(key, [allowed ? refill - 1 : refill, now]);
+  if (++rateCalls >= 512) {
+    rateCalls = 0;
+    const stale = now - Math.max(60000, (2 * RATE_BURST / RATE_LIMIT) * 1000);
+    for (const [k, [, ts]] of rateBuckets) if (ts < stale) rateBuckets.delete(k);
+  }
+  return allowed;
+}
 
 const gzipCache = new Map();
 
@@ -157,6 +182,13 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/healthz' || pathname === '/health') {
     return send(res, 200, 'ok\n', { 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8');
+  }
+
+  if (RATE_LIMIT && !pathname.startsWith('/assets/') && !pathname.startsWith('/static/') &&
+      !pathname.startsWith('/katex/') && !pathname.startsWith('/codemirror/') &&
+      !pathname.startsWith('/paint-api/') && !pathname.startsWith('/upload/') && !rateAllowed(ip)) {
+    return send(res, 429, '请求过于频繁：每个 IP 每秒最多 10 个请求，请稍后再试。\n',
+      { 'Retry-After': '1', 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
   }
 
   // Proxy the Rust paintboard so the SPA can use same-origin endpoints.
