@@ -44,8 +44,8 @@ set "LOCAL_NODE=%~dp0.node"
 if "%NEED_NODE%"=="1" (
   echo [hywOJ] 正在获取 Node.js 22 LTS 版本号…
   set "NODE_VER="
-  for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { (Invoke-RestMethod -TimeoutSec 30 '!NODE_DIST_BASE!/index.json' ^| Where-Object { $_.version -like 'v22.*' } ^| Select-Object -First 1).version } catch { 'v22.16.0' }"`) do set "NODE_VER=%%v"
-  if "!NODE_VER!"=="" set "NODE_VER=v22.16.0"
+  for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { $r = Invoke-RestMethod -TimeoutSec 30 '!NODE_DIST_BASE!/index.json'; ($r ^| Where-Object { $_.version -like 'v22.*' } ^| Select-Object -First 1).version } catch { 'v22.16.0' }"`) do set "NODE_VER=%%v"
+  if not "!NODE_VER:~0,3!"=="v22" set "NODE_VER=v22.16.0"
   echo [hywOJ] 安装 Node.js !NODE_VER! 到 .node 目录（无需管理员权限）
   if not exist "%LOCAL_NODE%" mkdir "%LOCAL_NODE%"
   set "ARCHIVE=%LOCAL_NODE%\node.zip"
@@ -96,6 +96,14 @@ if not exist "%CARGO_HOME%\bin\cargo.exe" (
   if errorlevel 1 ( echo [hywOJ] Rust 安装失败 & exit /b 1 )
 )
 set "PATH=%CARGO_HOME%\bin;%PATH%"
+REM Prefer a modern MinGW GCC; old Dev-Cpp GCC does not support --high-entropy-va.
+set "GCC_BIN=%USERPROFILE%\scoop\apps\gcc\current\bin\gcc.exe"
+if exist "%GCC_BIN%" (
+  set "PATH=%USERPROFILE%\scoop\apps\gcc\current\bin;%PATH%"
+  set "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=%GCC_BIN%"
+  set "SELF_CONTAINED=%RUSTUP_HOME%\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained"
+  if exist "!SELF_CONTAINED!" set "RUSTFLAGS=!RUSTFLAGS! -L native=!SELF_CONTAINED!"
+)
 REM Configure crates.io mirror (sparse index) when mirror mode is on.
 if "%MIRROR%"=="1" (
   if not exist "%CARGO_HOME%" mkdir "%CARGO_HOME%"
