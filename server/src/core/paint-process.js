@@ -14,9 +14,10 @@ const LOG_FILE = path.join(DATA, 'paintboard.log');
 const ENABLED_KEY = 'paint_enabled';
 const INIT_KEY = 'paint_initialized';
 
-const BOARD_W = 500;
-const BOARD_H = 2500;
+const BOARD_W = 2500;
+const BOARD_H = 500;
 const WS_PACKET_LIMIT = 128 * 1024;
+const BOARD_SIZE_KEY = 'paint_board_size';
 
 function binaryPath() {
   const name = process.platform === 'win32' ? 'paintboard.exe' : 'paintboard';
@@ -82,6 +83,22 @@ function ensureFreshFirstInit() {
   if (initializedOnce()) return;
   try { fs.rmSync(PAINT_DATA_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
   setSetting(INIT_KEY, '1');
+}
+
+// Snapshots store raw RGB24 without a dimension header. When the board is
+// rotated, stale files have the same byte length but a different layout, so
+// drop them and let the backend paint a fresh board with the starter image.
+export function ensureBoardSize() {
+  const size = `${BOARD_W}x${BOARD_H}`;
+  if (setting(BOARD_SIZE_KEY, '') === size) return;
+  try {
+    for (const name of fs.readdirSync(PAINT_DATA_DIR)) {
+      if (/^(snapshot-|wal-).*\.bin$/.test(name)) {
+        fs.unlinkSync(path.join(PAINT_DATA_DIR, name));
+      }
+    }
+  } catch { /* ignore */ }
+  setSetting(BOARD_SIZE_KEY, size);
 }
 
 export async function paintStatus() {
@@ -187,6 +204,7 @@ export async function startPaint() {
   }
 
   ensureFreshFirstInit();
+  ensureBoardSize();
   fs.mkdirSync(DATA, { recursive: true });
 
   // A just-stopped process may leave the listening socket in a transient state

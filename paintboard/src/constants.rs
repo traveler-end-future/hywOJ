@@ -1,5 +1,5 @@
-pub const BOARD_WIDTH: u32 = 500;
-pub const BOARD_HEIGHT: u32 = 2500;
+pub const BOARD_WIDTH: u32 = 2500;
+pub const BOARD_HEIGHT: u32 = 500;
 
 pub const OP_S2C_PING: u8 = 0xFC;
 pub const OP_C2S_PONG: u8 = 0xFB;

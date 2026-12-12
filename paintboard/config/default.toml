@@ -21,8 +21,8 @@ access_key_verify_token = "hywoj-paint-local"
 # Default board background color (hex RGB)
 background_color = "#FFFFFF"
 
-# Optional starter image painted into the vertical center of a fresh board.
-# It is scaled to the board width while preserving aspect ratio.
+# Optional starter image painted into the center of a fresh board.
+# It is scaled to fit the board while preserving aspect ratio.
 default_image = "paintboard/static/default-logo.png"
 
 # Data storage root directory (isolated from the OJ's own database).

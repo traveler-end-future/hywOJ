@@ -3,8 +3,8 @@ import { Card } from '../components/Common.jsx';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 
-const BOARD_W = 500;
-const BOARD_H = 2500;
+const BOARD_W = 2500;
+const BOARD_H = 500;
 const OP_PAINT = 0xFE;
 const OP_EVENT = 0xFA;
 const OP_RESULT = 0xFF;
@@ -49,6 +49,13 @@ export default function Paintboard() {
     const h = color.replace('#', '');
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }, [color]);
+
+  const fitZoom = useCallback(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return 0.4;
+    return Math.min(1, Math.max(0.08, Math.round(((wrap.clientWidth - 48) / BOARD_W) * 1000) / 1000));
+  }, []);
+  useEffect(() => { setZoom(fitZoom()); }, [fitZoom]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -217,7 +224,7 @@ export default function Paintboard() {
         <div className="row" style={{ gap: 8 }}>
           <span className="meta">状态：{status}</span>
           <button className="btn sm" onClick={() => { loadBoard(); }}>刷新</button>
-          <button className="btn sm" onClick={() => { setZoom(1); setOffset({ x: 0, y: 0 }); }}>复位</button>
+          <button className="btn sm" onClick={() => { setZoom(fitZoom()); setOffset({ x: 0, y: 0 }); }}>适应宽度</button>
           {me && <button className="btn sm" onClick={async () => {
             try { const k = await get('/paint/my-key'); setAccessKey(k.access_key); setShowKey(true); }
             catch (e) { toast(e.message, 'error'); }
@@ -245,7 +252,7 @@ export default function Paintboard() {
           冬日绘版当前已关闭，请联系超级管理员在管理面板启用。
         </div>}
         <div className="paint-hint meta">
-          画布 500 × 2500 · 默认图案在正中且可被覆盖 · 点击像素即可绘画（需登录，每人一个 Access Key）
+          画布 2500 × 500 · 默认图案在正中且可被覆盖 · 点击像素即可绘画（需登录，每人一个 Access Key）
           {hover && <span> · 坐标 ({hover.x}, {hover.y})</span>}
         </div>
       </Card>

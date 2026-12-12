@@ -75,8 +75,8 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 | `server/src/permissions.js` | **2^n 位掩码权限定义** |
 | `web/src/` | Vite + React 19 SPA、Framer Motion 转场 |
 | `web/src/pages/Paintboard.jsx` | ❄ 冬日绘版前端（Canvas + WebSocket + Access Key） |
-| `paintboard/` | ikapb Rust 画板后端（画布 500 × 2500、像素协议、快照） |
-| `paintboard/static/default-logo.png` | 画板初始图案（500 × 100，缩放铺满宽度并垂直居中） |
+| `paintboard/` | ikapb Rust 画板后端（画布 2500 × 500、像素协议、快照） |
+| `paintboard/static/default-logo.png` | 画板初始图案（500 × 100，等比缩放铺满画布并居中） |
 | `server/src/routes/paint.js` | Access Key 签发 / 本地校验、画板启停 / 清零 / 状态接口 |
 | `server/src/core/paint-process.js` | 画板子进程管理（pid、启停、清零、内存估算） |
 | `toolchain/` | 评测用的 ++C 编译器源码与预编译 exe、ojruns 沙箱入口 |
@@ -175,7 +175,7 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 
 侧边栏「❄ 冬日绘版」进入，是基于 [ikapb](https://github.com/Ikaleio/ikapb/tree/2026) 的 Rust + Tokio 高性能像素画板，已完整部署在本项目内：
 
-- 画布尺寸 **500 × 2500**，全新初始化时把 `paintboard/static/default-logo.png` 等比放大铺满画布宽度、垂直居中绘制；该图案只是初始像素，任何人都可以在上面覆盖绘画。恢复已有数据时**不会**重绘初始图案，避免覆盖用户作品。
+- 画布尺寸 **2500 × 500**（横版），全新初始化时把 `paintboard/static/default-logo.png` 等比缩放铺满画布、水平与垂直居中绘制；该图案只是初始像素，任何人都可以在上面覆盖绘画。恢复已有数据时**不会**重绘初始图案，避免覆盖用户作品。画布方向变更时会自动丢弃旧快照 / WAL（保留 Access Key 数据），重新绘制初始图案。
 - 二进制协议实时同步：点击像素后由 WebSocket 广播给所有在线用户；前端支持调色板、自定义颜色、缩放（8% ~ 1200%）与 Shift + 拖拽平移。**单条 WebSocket 消息上限 128 KB**（`config/default.toml` 的 `websocket.max_message_bytes = 131072`），超限连接以 1009 关闭。
 - **长期运行与生命周期管理**：画板无开放时间限制（event 起止均为 0），数据持久化到独立目录 `data/paintboard/`（快照 + WAL + tokens.db），与主库 `data/oj.db` 隔离。默认**关闭**，由超级管理员在管理面板 → 「冬日绘版 → 运行状态」中启用 / 关闭 / 清零：
   - **启用**：首次启用会初始化画板数据库并绘制初始图案；Node 拉起 Rust 子进程，端口就绪后开放访问。
@@ -191,12 +191,12 @@ HYWOJ_MIRROR=0 bash install.sh    # 或 bash install.sh --official
 
 | 部分 | 计算 | 大小 |
 | --- | --- | --- |
-| 服务端像素缓冲 `Vec<AtomicU32>` | 500 × 2500 × 4 B | ≈ 4.8 MiB |
-| 服务端 RGB24 影子缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB |
-| 取图 / 快照临时缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB（每次请求） |
+| 服务端像素缓冲 `Vec<AtomicU32>` | 2500 × 500 × 4 B | ≈ 4.8 MiB |
+| 服务端 RGB24 影子缓冲 | 2500 × 500 × 3 B | ≈ 3.6 MiB |
+| 取图 / 快照临时缓冲 | 2500 × 500 × 3 B | ≈ 3.6 MiB（每次请求） |
 | 服务端常驻合计 | 上面两项 + 运行时 / 分片 / 缓存 | **约 20 MiB** |
-| 浏览器画板缓冲 | 500 × 2500 × 3 B | ≈ 3.6 MiB |
-| 浏览器 ImageData / 画布 | 500 × 2500 × 4 B | ≈ 4.8 MiB |
+| 浏览器画板缓冲 | 2500 × 500 × 3 B | ≈ 3.6 MiB |
+| 浏览器 ImageData / 画布 | 2500 × 500 × 4 B | ≈ 4.8 MiB |
 | 浏览器每个标签页合计 | 上面两项 | **约 9 MiB** |
 | 磁盘快照 | 8 份 × 3.6 MiB | ≈ 29 MiB（WAL 与 tokens.db 另计） |
 

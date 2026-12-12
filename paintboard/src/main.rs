@@ -261,12 +261,13 @@ fn paint_default_image(board: &paintboard::board::memory::BoardHandle, path: &st
     if src_w == 0 || src_h == 0 {
         return Ok(0);
     }
-    let target_w = BOARD_WIDTH;
-    let target_h = ((src_h as u64 * target_w as u64) / src_w as u64)
-        .min(BOARD_HEIGHT as u64)
-        .max(1) as u32;
+    let scale = (BOARD_WIDTH as f64 / src_w as f64)
+        .min(BOARD_HEIGHT as f64 / src_h as f64);
+    let target_w = ((src_w as f64 * scale).floor() as u32).clamp(1, BOARD_WIDTH);
+    let target_h = ((src_h as f64 * scale).floor() as u32).clamp(1, BOARD_HEIGHT);
     let resized = img.resize_exact(target_w, target_h, FilterType::Lanczos3).to_rgba8();
-    let offset_y = (BOARD_HEIGHT.saturating_sub(target_h)) / 2;
+    let offset_x = (BOARD_WIDTH - target_w) / 2;
+    let offset_y = (BOARD_HEIGHT - target_h) / 2;
 
     let mut written = 0u32;
     for y in 0..target_h {
@@ -274,7 +275,10 @@ fn paint_default_image(board: &paintboard::board::memory::BoardHandle, path: &st
             let px = *resized.get_pixel(x, y);
             if px[3] < 8 { continue; }
             let color = Rgba(((px[0] as u32) << 16) | ((px[1] as u32) << 8) | (px[2] as u32));
-            if let Some(idx) = PixelIndex::from_coords(x as u16, (y + offset_y) as u16) {
+            if let Some(idx) = PixelIndex::from_coords(
+                (x + offset_x) as u16,
+                (y + offset_y) as u16,
+            ) {
                 board.store(idx, color);
                 written += 1;
             }
