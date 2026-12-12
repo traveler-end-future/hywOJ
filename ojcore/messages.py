@@ -12,6 +12,57 @@ MAX_MESSAGE_LEN = 2000
 
 ERR_BLOCKED_BY_OTHER = "对方已拉黑你，无法发送私信（消息未写入、未送达）"
 ERR_BLOCKED_SELF = "你已拉黑对方，请先解除拉黑后再发送私信"
+ERR_PM_OFF = "对方已关闭私信接收（设置为「不接收私信」），消息未写入、未送达"
+
+
+def _admin_can_bypass_pm(sender_uid):
+    """管理员（超管 / 任意管理员 / 工单&用户管理）仍可给关闭私信的用户发消息。
+
+    这里直接查库，不走 get_user（在 ojcore.common 里拿不到 users 模块的函数）。
+    """
+    uid = _uid(sender_uid)
+    if not uid:
+        return False
+    conn = db()
+    try:
+        row = conn.execute("SELECT uid,is_admin,perm_ticket FROM users WHERE uid=?",
+                           (uid,)).fetchone()
+    except Exception:
+        return False
+    finally:
+        conn.close()
+    if not row:
+        return False
+    return bool(int(row["uid"] or 0) == 1 or int(row["is_admin"] or 0) == 1
+                or int(row["perm_ticket"] or 0) == 1)
+
+
+def set_pm_off(uid, off):
+    """设置「不接收私信」。返回 (是否成功, 提示)。"""
+    uid = _uid(uid)
+    if not uid:
+        return False, "用户不存在"
+    conn = db()
+    try:
+        conn.execute("UPDATE users SET pm_off=? WHERE uid=?", (1 if off else 0, uid))
+        conn.commit()
+        return True, ("已关闭私信：除管理员外，其他人无法再给你发送私信。"
+                      if off else "已重新接收私信。")
+    finally:
+        conn.close()
+
+
+def pm_off_of(uid):
+    """该用户是否关闭了私信接收。"""
+    uid = _uid(uid)
+    if not uid:
+        return False
+    conn = db()
+    try:
+        row = conn.execute("SELECT pm_off FROM users WHERE uid=?", (uid,)).fetchone()
+        return bool(row and row["pm_off"])
+    finally:
+        conn.close()
 
 
 def _uid(v):
@@ -124,6 +175,9 @@ def can_send_to(sender_uid, receiver_uid):
             return False, ERR_BLOCKED_BY_OTHER
         if i_blocked:
             return False, ERR_BLOCKED_SELF
+        rrow = conn.execute("SELECT pm_off FROM users WHERE uid=?", (receiver,)).fetchone()
+        if rrow and rrow["pm_off"] and not _admin_can_bypass_pm(sender):
+            return False, ERR_PM_OFF
         return True, ""
     finally:
         conn.close()
@@ -184,6 +238,8 @@ def send_private_message(sender_uid, receiver_uid, content):
         return 0, "消息内容不能为空"
     if len(text) > MAX_MESSAGE_LEN:
         return 0, "消息不能超过 %d 字" % MAX_MESSAGE_LEN
+    # 权限判定必须在事务外做：事务里再开一条连接读库会撞锁
+    pm_bypass = _admin_can_bypass_pm(sender)
 
     conn = db()
     cid, mid = 0, 0
@@ -196,6 +252,10 @@ def send_private_message(sender_uid, receiver_uid, content):
             return 0, ERR_BLOCKED_BY_OTHER
         if i_blocked:
             return 0, ERR_BLOCKED_SELF
+        rrow = conn.execute("SELECT pm_off FROM users WHERE uid=?", (receiver,)).fetchone()
+        if rrow and rrow["pm_off"] and not pm_bypass:
+            conn.rollback()
+            return 0, ERR_PM_OFF
         srow = conn.execute("SELECT username FROM users WHERE uid=?", (sender,)).fetchone()
         sname = srow["username"] if srow else ""
         a, b = _pair(sender, receiver)

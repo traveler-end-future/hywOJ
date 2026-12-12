@@ -315,7 +315,7 @@ class GetAdminRoutesMixin:
                 for l_ in l_list:
                     lrows += f"""<tr><td>{l_['id']}</td>
 <td><a href="/list/{l_['id']}">{esc(l_['title'])}</a></td>
-<td class="meta">{esc(l_['owner_name'] or l_['owner_uid'])}</td><td>{l_['n_items']}</td>
+<td class="meta">{self.owner_span(l_)}</td><td>{l_['n_items']}</td>
 <td>{self.domain_badge(l_['domain'])}</td>
 <td><form class="inline" method="post" action="/list/{l_['id']}/delete"
  onsubmit="return confirm('删除题单 #{l_['id']}？只删题单，不删题目本身。')">

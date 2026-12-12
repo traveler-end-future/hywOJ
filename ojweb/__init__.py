@@ -4,7 +4,7 @@ import types as _types
 
 from . import (state, assets, jobs, base, helpers, uploads, dataimport, routes_get, routes_post,
                routes_site, routes_content, routes_user, routes_problem, routes_contest, routes_admin,
-               routes_messages, routes_team)
+               routes_messages)
 
 from .base import HandlerBase
 from .helpers import HelperMixin
@@ -18,19 +18,18 @@ from .routes_contest import GetContestRoutesMixin
 from .routes_admin import GetAdminRoutesMixin
 from .routes_post import PostRoutesMixin
 from .routes_messages import GetMessageRoutesMixin, PostMessageRoutesMixin
-from .routes_team import GetTeamRoutesMixin, PostTeamRoutesMixin
 
 
 class Handler(GetRoutesMixin, GetSiteRoutesMixin, GetContentRoutesMixin, GetUserRoutesMixin,
              GetProblemRoutesMixin, GetContestRoutesMixin, GetAdminRoutesMixin,
-             GetMessageRoutesMixin, GetTeamRoutesMixin, PostRoutesMixin, PostMessageRoutesMixin,
-             PostTeamRoutesMixin, UploadMixin, HelperMixin, HandlerBase):
+             GetMessageRoutesMixin, PostRoutesMixin, PostMessageRoutesMixin,
+             UploadMixin, HelperMixin, HandlerBase):
     pass
 
 
 for _m in (state, assets, jobs, base, helpers, uploads, dataimport, routes_get, routes_post,
            routes_site, routes_content, routes_user, routes_problem, routes_contest, routes_admin,
-           routes_messages, routes_team):
+           routes_messages):
     for _n in dir(_m):
         if _n.startswith("__") or _n == "Handler":
             continue

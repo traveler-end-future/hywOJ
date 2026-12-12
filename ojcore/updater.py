@@ -68,6 +68,55 @@ def _tail(text, limit=1200):
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
+def _uptodate(old, log):
+    return {"state": "uptodate", "old": old[:10], "new": old[:10],
+            "files": 0, "stat": "", "log": log, "reloaded": False}
+
+
+def _smoke_test():
+    """更新落盘后、热重载前的冒烟检查：语法编译 + 冷启动导入。
+
+    前端的「拉取并合并」是在**正在运行的服务里**把代码换掉的，如果新代码本身是坏的，
+    一旦 execv 重载就会让整个站点起不来（systemd 会一直重启失败），只能靠 SSH 救。
+    所以这里先在一个子进程里把所有 .py 编译一遍，再 `import oj_core`，
+    任何一步失败就返回错误文本，由调用方回滚到更新前的提交、**不重载**。
+    返回空字符串表示通过。
+    """
+    py_files = []
+    # 只检查站点自己的源码（顶层 .py + ojcore/ + ojweb/ + tests/），
+    # data_backup_*、run/、data/ 里的东西一律不碰。
+    for root, dirs, files in os.walk(str(BASE)):
+        dirs[:] = [d for d in dirs
+                   if d in ("ojcore", "ojweb", "tests")]
+        for fn in sorted(files):
+            if fn.endswith(".py"):
+                py_files.append(os.path.join(root, fn))
+    for fn in sorted(os.listdir(str(BASE))):
+        p = os.path.join(str(BASE), fn)
+        if fn.endswith(".py") and os.path.isfile(p):
+            py_files.append(p)
+    py_files = sorted(set(py_files))
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        p = subprocess.run([sys.executable, "-m", "py_compile"] + py_files,
+                           cwd=str(BASE), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=180, env=env)
+        if p.returncode != 0:
+            return "语法检查未通过：\n" + _tail((p.stderr or p.stdout), 900)
+    except Exception as e:
+        return "语法检查执行失败：%s" % e
+    try:
+        p = subprocess.run([sys.executable, "-c", "import oj_core"],
+                           cwd=str(BASE), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120, env=env)
+        if p.returncode != 0:
+            return "新代码导入失败（服务会起不来）：\n" + _tail((p.stderr or p.stdout), 900)
+    except Exception as e:
+        return "导入检查执行失败：%s" % e
+    return ""
+
+
 def repo_info():
     """站点目录的 git 状态（给面板展示，任何一步失败都不抛异常）。"""
     info = {"git": bool(_GIT), "git_path": git_path(), "repo": UPDATE_REPO,
@@ -173,8 +222,7 @@ def run_update(progress=None, repo=""):
 
     if remote == old:
         step(100, "已是最新，无需更新")
-        return {"state": "uptodate", "old": old[:10], "new": remote[:10],
-                "files": 0, "stat": "", "log": log, "reloaded": False}
+        return _uptodate(old, log)
 
     # 强制同步：直接把工作区和 HEAD 都对齐到远端提交。
     # --hard 只影响已跟踪文件；data/、run/ 这些运行时目录在 .gitignore 里，不受影响。
@@ -182,6 +230,15 @@ def run_update(progress=None, repo=""):
     rc, out, err = _git("reset", "--hard", remote)
     if rc != 0:
         raise RuntimeError("强制同步失败（工作区未被改动）：\n%s" % _tail(err or out))
+
+    # 冒烟检查：新代码必须能编译、能 import，否则回滚且绝不热重载
+    step(70, "检查新代码能否正常启动（语法 + 导入）…")
+    smoke = _smoke_test()
+    if smoke:
+        _git("reset", "--hard", old, timeout=120)
+        step(100, "新代码未通过启动检查，已回滚到 %s，服务未改动" % old[:10])
+        raise RuntimeError("远端代码未通过启动检查，已回滚到更新前的提交 %s，服务保持原样（没有重载）。\n\n%s"
+                           % (old[:10], smoke))
 
     rc, new, err = _git("rev-parse", "HEAD", timeout=30)
     new = (new or "").strip()

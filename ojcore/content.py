@@ -27,6 +27,54 @@ def _link_html(text, url):
             % (_safe_url(url), text))
 
 
+# 站内快捷链接 ?[type](id)：type → (中文名，URL 前缀，取标题的 SQL)
+_QUICK_LINK = {
+    "problem": ("题目", "/problem/%d", "SELECT title AS t FROM problems WHERE id=?"),
+    "user": ("用户", "/user/%d", "SELECT username AS t FROM users WHERE uid=?"),
+    "ticket": ("工单", "/ticket/%d", "SELECT title AS t FROM tickets WHERE id=?"),
+    "record": ("提交", "/result/%d", "SELECT ('#' || id) AS t FROM submissions WHERE id=?"),
+    "discuss": ("帖子", "/discuss/%d", "SELECT title AS t FROM discussions WHERE id=?"),
+    "article": ("文章", "/article/%d", "SELECT title AS t FROM articles WHERE id=?"),
+    "list": ("题单", "/list/%d", "SELECT title AS t FROM problem_lists WHERE id=?"),
+    "contest": ("比赛", "/contest/%d", "SELECT title AS t FROM contests WHERE id=?"),
+}
+_QUICK_LINK_CACHE = {}
+
+
+def _quick_link_html(kind, oid):
+    """把 ?[problem](1) 渲染成「题目 #1 A+B 问题」的链接；目标不存在时返回空串。"""
+    spec = _QUICK_LINK.get(kind or "")
+    if not spec or oid <= 0:
+        return ""
+    key = (kind, oid)
+    if key in _QUICK_LINK_CACHE:
+        return _QUICK_LINK_CACHE[key]
+    label, url_fmt, sql = spec
+    title = ""
+    try:
+        conn = db()
+        try:
+            row = conn.execute(sql, (oid,)).fetchone()
+        finally:
+            conn.close()
+        title = (row["t"] if row else "") or ""
+    except Exception:
+        title = ""
+    if not title:
+        html = ""
+    else:
+        if kind == "record":
+            text = "%s #%d" % (label, oid)
+        else:
+            text = "%s #%d %s" % (label, oid, title.strip())
+        html = ('<a href="%s" rel="nofollow noopener">%s</a>'
+                % (url_fmt % oid, _esc(text)))
+    if len(_QUICK_LINK_CACHE) > 800:
+        _QUICK_LINK_CACHE.clear()
+    _QUICK_LINK_CACHE[key] = html
+    return html
+
+
 # Markdown 内联图片：允许 http/https/相对路径，以及栅格图的 base64 data URI。
 # 不允许 svg+xml（可内嵌脚本）、javascript/data 非图片等 XSS 载体；单张上限按 data URI 字符数算。
 MAX_MD_IMAGE_CHARS = 2_000_000
@@ -86,6 +134,9 @@ def _inline_md(s, mention=None):
     p = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", p)
     p = re.sub(r"~~(.+?)~~", r"<del>\1</del>", p)
     p = re.sub(r"(?<![\w*])\*([^*\n]+?)\*(?![\w*])", r"<em>\1</em>", p)
+    # 3.2) 站内快捷链接：?[type](id) —— 自动取标题，数据前移后链接自动跟着变
+    p = re.sub(r"\?\[([A-Za-z]+)\]\((\d+)\)",
+               lambda m: _stash(_quick_link_html(m.group(1).lower(), int(m.group(2)))), p)
     # 图片必须在链接之前处理：![alt](url) 否则会被拆成「!」+ 普通链接
     p = re.sub(r"!\[([^\]\n]*)\]\(([^)\s]+)\)",
                lambda m: _stash(_img_html(m.group(1), m.group(2))), p)
@@ -722,42 +773,6 @@ def can_delete_post(actor, post):
     return can_manage(actor, post["uid"])
 
 
-def can_edit_post(actor, post):
-    """修改站务版帖子内容的权限。
-
-    站务公告发布后可能需要更新（补充通知、修正笔误）。高级管理与超级管理员
-    可以修改任意站务版帖子（包括他人发布的）；普通管理员、讨论管理以及普通
-    用户都不能改，避免出现「低级别管理员改写高级管理公告」的越权。
-    """
-    if not actor or not post:
-        return False
-    if post["board"] != "notice":
-        return False
-    return user_level(actor) in ("senior", "super")
-
-
-def update_post(pid, title, content, actor=None):
-    """修改站务版帖子标题/正文（仅高级管理/超管可调用）。"""
-    post = get_post(pid)
-    if not post:
-        return False, "讨论不存在"
-    if actor is not None and not can_edit_post(actor, post):
-        return False, "无权限修改该帖子"
-    title, content = (title or "").strip(), (content or "").strip()
-    if not title or not content:
-        return False, "标题和内容不能为空"
-    if len(title) > MAX_TITLE_LEN:
-        return False, "标题不能超过 %d 个字符" % MAX_TITLE_LEN
-    if len(content) > MAX_BODY_LEN:
-        return False, "正文不能超过 %d 个字符" % MAX_BODY_LEN
-    conn = db()
-    conn.execute("UPDATE discussions SET title=?,content=? WHERE id=?",
-                 (title, content, int(pid)))
-    conn.commit()
-    conn.close()
-    return True, ""
-
-
 def can_change_post_board(actor, post):
     """修改版块（学术/题目/站务）的权限，与置顶一致：讨论管理，或站务版上的任意管理员。"""
     if not actor or not post:
@@ -820,16 +835,13 @@ def get_reply(rid):
 def can_delete_reply(actor, reply, post=None):
     """删评论：评论作者本人恒可删自己的评论；讨论管理员可删任意评论。
 
-    高级管理与超级管理员不受管理链限制，可删除任意评论。
-    限制：普通管理员不能删比自己级别高的用户的评论（管理链规则）。
-    「提交管理」不涉及讨论区。
+    限制：管理级别的管理员不能删比自己级别高的用户的评论（管理链规则），
+    超级管理员不受限。「提交管理」不涉及讨论区。
     """
     if not actor or not reply:
         return False
     auid = int(actor.get("uid") or 0)
     if auid == 1 or auid == int(reply["uid"] or 0):
-        return True
-    if user_level(actor) in ("senior", "super"):
         return True
     if not has_perm(actor, "discuss"):
         return False
@@ -1604,54 +1616,6 @@ def get_ticket(tid):
     return row
 
 
-def ticket_author_edit_available(t):
-    """发布者今天是否还能修改这张工单：每张工单每天限改一次。
-
-    以工单上的 author_edited_at 为准（管理员改状态/回复不会占用这个额度）。
-    旧库刚迁移时该列为空，视为今天尚未修改。
-    """
-    if not t:
-        return False
-    try:
-        last = (t["author_edited_at"] or "").strip()
-    except (KeyError, IndexError, TypeError):
-        last = ""
-    return last[:10] != _now_str()[:10]
-
-
-def update_ticket_by_author(tid, uid, title, content):
-    """发布者修改自己的工单标题/正文，每张工单每天最多一次。"""
-    tid, uid = int(tid or 0), int(uid or 0)
-    title, content = (title or "").strip(), (content or "").strip()
-    if not title or not content:
-        return False, "标题和内容不能为空"
-    if len(title) > MAX_TITLE_LEN:
-        return False, "标题不能超过 %d 个字符" % MAX_TITLE_LEN
-    if len(content) > MAX_BODY_LEN:
-        return False, "正文不能超过 %d 个字符" % MAX_BODY_LEN
-    conn = db()
-    t = conn.execute("SELECT uid,author_edited_at FROM tickets WHERE id=?", (tid,)).fetchone()
-    if not t:
-        conn.close()
-        return False, "工单不存在"
-    if int(t["uid"] or 0) != uid:
-        conn.close()
-        return False, "只能修改自己发布的工单"
-    # 用带条件的 UPDATE 保证并发下也只能成功一次：跨天或从未编辑过才放行。
-    cur = conn.execute("""UPDATE tickets SET title=?,content=?,
-            author_edited_at=datetime('now','localtime'),
-            updated_at=datetime('now','localtime')
-        WHERE id=? AND uid=?
-          AND (COALESCE(author_edited_at,'')=''
-               OR date(author_edited_at) <> date('now','localtime'))""",
-                       (title, content, tid, uid))
-    conn.commit()
-    conn.close()
-    if cur.rowcount == 0:
-        return False, "每张工单每天只能修改一次，请明天再来"
-    return True, ""
-
-
 def _ticket_root_id(conn, tid):
     """沿 parent_id 找到工单所在树的根工单号（防环）。"""
     cur = int(tid or 0)
@@ -1685,10 +1649,33 @@ def _ticket_family_ids(conn, tid):
     return out
 
 
+def _ticket_subtree_ids(conn, tid):
+    """以 tid 为根的子树：自身 + 所有层级的子工单（不含母工单与兄弟）。"""
+    out, seen, stack = [], set(), [int(tid or 0)]
+    while stack:
+        cur = stack.pop()
+        if not cur or cur in seen:
+            continue
+        seen.add(cur)
+        out.append(cur)
+        stack.extend(int(r["id"]) for r in
+                     conn.execute("SELECT id FROM tickets WHERE parent_id=?", (cur,)).fetchall())
+    return out
+
+
 def ticket_family_ids(tid):
     conn = db()
     try:
         return _ticket_family_ids(conn, tid)
+    finally:
+        conn.close()
+
+
+def ticket_subtree_ids(tid):
+    """工单自身 + 其全部子工单（不含母工单）。状态只向下同步，不向上。"""
+    conn = db()
+    try:
+        return _ticket_subtree_ids(conn, tid)
     finally:
         conn.close()
 
@@ -1731,9 +1718,9 @@ def link_child_ticket(parent_tid, child_tid, actor=None):
         return False, "不能把母工单关联到它自己的子工单下"
     conn.execute("UPDATE tickets SET parent_id=?, updated_at=datetime('now','localtime') WHERE id=?",
                  (parent_tid, child_tid))
-    # 关联后整棵树统一使用母工单当前的状态
+    # 关联后子工单跟随母工单当前的状态（只向下同步，不动母工单自己的上级）
     status = p["status"] or "open"
-    family = _ticket_family_ids(conn, parent_tid)
+    family = _ticket_subtree_ids(conn, parent_tid)
     conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"
                  % ",".join("?" * len(family)), [status] + family)
     conn.commit()
@@ -1742,7 +1729,8 @@ def link_child_ticket(parent_tid, child_tid, actor=None):
     actor_uid = int(actor["uid"]) if actor else 0
     for row, other in ((p, child_tid), (c, parent_tid)):
         notify(row["uid"], "ticket", f"工单 #{row['id']} 已与工单 #{other} 关联",
-               body=f"{who} 将两个工单关联为母/子工单，状态与关单留言会保持同步。",
+               body=f"{who} 将两个工单关联为母/子工单：母工单结束时子工单会一起结束，"
+                    f"关单留言也会同步到子工单（处理子工单不会自动结束母工单）。",
                link=f"/ticket/{row['id']}", actor_uid=actor_uid, actor_name=who)
     return True, ""
 
@@ -1780,11 +1768,11 @@ def add_ticket_reply(tid, uid, username, content, is_admin=False):
         VALUES (?,?,?,?,?)""", (tid, uid, username, 1 if is_admin else 0, content))
     t = conn.execute("SELECT status,uid,title FROM tickets WHERE id=?", (tid,)).fetchone()
     # 管理员回复待处理工单 → 自动转为「处理中」；已结束的工单不自动重开。
-    # 母/子工单属于同一棵树，状态一起同步。
+    # 只向下同步：动一个子工单不会改母工单的状态。
     new_status = t["status"] if t else "open"
     if t and is_admin and t["status"] == "open":
         new_status = "processing"
-    sync_ids = _ticket_family_ids(conn, tid) if (t and is_admin and t["status"] == "open") else [tid]
+    sync_ids = _ticket_subtree_ids(conn, tid) if (t and is_admin and t["status"] == "open") else [tid]
     conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"
                  % ",".join("?" * len(sync_ids)), [new_status] + sync_ids)
     conn.commit()
@@ -1799,7 +1787,12 @@ def add_ticket_reply(tid, uid, username, content, is_admin=False):
 
 
 def set_ticket_status(tid, status, actor=None, note=""):
-    """设定工单状态；母/子工单整棵树同步状态，关单留言同步写到每个工单。"""
+    """设定工单状态。
+
+    状态只**向下**同步：结束/变更母工单会连带它所有层级的子工单；
+    但处理单个子工单不会改动母工单（母工单要等自己的进度被确认才结束）。
+    关单留言随之写到自己与所有子工单上。
+    """
     if status not in TICKET_STATUS_LABELS:
         status = "open"
     note = (note or "").strip()
@@ -1810,7 +1803,7 @@ def set_ticket_status(tid, status, actor=None, note=""):
     if not t:
         conn.close()
         return False, "工单不存在"
-    family = _ticket_family_ids(conn, tid)
+    family = _ticket_subtree_ids(conn, tid)
     rows = conn.execute("SELECT id,uid,title,status FROM tickets WHERE id IN (%s) ORDER BY id"
                         % ",".join("?" * len(family)), family).fetchall()
     conn.execute("UPDATE tickets SET status=?, updated_at=datetime('now','localtime') WHERE id IN (%s)"

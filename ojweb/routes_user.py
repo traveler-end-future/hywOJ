@@ -44,6 +44,7 @@ class GetUserRoutesMixin:
                 day = last_change[:10] if last_change else "最近"
                 rename_box = (f'<p class="err">你在 {esc(day)} 改过一次用户名，还需 <b>{need_days}</b> 天才能再次修改。</p>'
                               '<p class="meta">如确有需要，可联系管理员强制改名：管理员不受 30 天限制，且不会让你退出登录。</p>')
+            pm_checked = "checked" if user.get("pm_off") else ""
             body = f"""<h1>账号设置</h1>{flash}
 <div class="detail-grid"><div class="detail-main">
 <div class="card"><h2>修改昵称</h2>
@@ -59,6 +60,14 @@ class GetUserRoutesMixin:
 <label>确认新密码</label><input type="password" name="confirm_password" required autocomplete="new-password">
 <p class="meta" style="margin-top:6px">修改成功后，其它设备上的登录状态会全部失效，当前浏览器保持登录。</p>
 <div style="margin-top:12px"><button class="btn" type="submit">修改密码</button></div></form></div>
+<div class="card"><h2>私信</h2>
+<form method="post" action="/settings/pm">
+<label class="tagopt" style="display:flex;align-items:center;gap:8px">
+<input type="checkbox" name="pm_off" value="1" {pm_checked}>
+<span>不接收私信（管理员仍可发送）</span></label>
+<p class="meta" style="margin-top:6px">开启后其他人无法给你发送私信，已有会话与历史消息保留；
+只是想屏蔽某个人，请改用<a href="/blocks">黑名单</a>。</p>
+<div style="margin-top:12px"><button class="btn" type="submit">保存私信设置</button></div></form></div>
 </div><aside class="detail-side"><div class="card"><h3>账号信息</h3><dl class="info-list">
 <dt>用户名</dt><dd>{esc(user['username'])}</dd><dt>UID</dt><dd>{user['uid']}</dd>
 <dt>Rating</dt><dd>{self.rating_badge(user.get('rating'))}</dd></dl>

@@ -372,40 +372,6 @@ ticketKind(document.getElementById('kindSel').value);
             conn.close()
             return self.send(200, page("提交工单", body, user, "tickets"))
 
-        m = re.fullmatch(r"/ticket/(\d+)/edit", path)
-        if m:
-            if self.need_login(user):
-                conn.close()
-                return
-            tid = int(m.group(1))
-            t = core.get_ticket(tid)
-            if not t:
-                conn.close()
-                return self.send(404, page("404", "<div class='card'>工单不存在</div>", user))
-            if int(user["uid"] or 0) != int(t["uid"] or 0):
-                conn.close()
-                return self.send(403, page("403",
-                    "<div class='card'><h1>无权限</h1>"
-                    "<p>只有工单发布者本人可以修改。</p>"
-                    f"<a class='btn grey' href='/ticket/{tid}'>返回工单</a></div>", user))
-            if not core.ticket_author_edit_available(t):
-                conn.close()
-                return self.send(403, page("403",
-                    "<div class='card'><h1>今天已经修改过</h1>"
-                    "<p>每张工单每天只能修改一次，请明天再来。</p>"
-                    f"<a class='btn grey' href='/ticket/{tid}'>返回工单</a></div>", user))
-            label = core.TICKET_TYPE_LABELS.get(t["kind"], t["kind"])
-            body = f"""<div class="tabs"><a class="tab" href="/ticket/{tid}">← 返回工单</a></div>
-<div class="card"><h1>修改工单</h1>
-<p class="meta">类型：{esc(label)} · 每张工单每天只能修改一次；这里只修改标题和正文，类型与关联项保持不变。</p>
-<form method="post" action="/ticket/{tid}/edit">
-<label>标题</label><input name="title" value="{esc(t['title'])}" required maxlength="{core.MAX_TITLE_LEN}">
-<label>正文（支持 Markdown）</label><textarea name="content" rows="12" required data-md-mentions data-md-preview>{esc(t['content'])}</textarea>
-<div style="margin-top:14px"><button class="btn" type="submit">保存修改</button>
-<a href="/ticket/{tid}" class="btn grey">取消</a></div></form></div>"""
-            conn.close()
-            return self.send(200, page("修改工单", body, user, "tickets"))
-
         m = re.fullmatch(r"/ticket/(\d+)", path)
         if m:
             tid = int(m.group(1))
@@ -543,26 +509,14 @@ ticketKind(document.getElementById('kindSel').value);
 <form method="post" action="/ticket/{tid}/link_child" class="row" style="align-items:end;margin-top:6px">
 <div><label>子工单号</label><input name="child_id" type="number" min="1" placeholder="输入要关联的工单号" required></div>
 <div style="flex:0 0 auto"><button class="btn sm" type="submit">关联</button></div></form>
-<p class="meta">关联后母工单会列出全部子工单；整棵工单树的状态与关单留言会同步，双方作者都会收到提醒。</p></div>'''
-            edit_box = ""
-            if user and int(user["uid"] or 0) == int(t["uid"] or 0):
-                if core.ticket_author_edit_available(t):
-                    edit_box = (f'<div class="btnline" style="margin-top:10px">'
-                                f'<a class="btn sm" href="/ticket/{tid}/edit">修改工单</a>'
-                                f'<span class="meta">每张工单每天可修改一次</span></div>')
-                else:
-                    edit_box = ('<p class="meta" style="margin-top:8px">'
-                                '本工单今天已修改过，明天可再次修改。</p>')
-            edited_txt = ""
-            if "author_edited_at" in t.keys() and (t["author_edited_at"] or "").strip():
-                edited_txt = f" · 发布者修改于 {esc(t['author_edited_at'])}"
+<p class="meta">关联后母工单会列出全部子工单；<b>结束母工单会连带结束它所有的子工单</b>，关单留言也会写到子工单上；但处理单个子工单不会改变母工单的状态。双方作者都会收到提醒。</p></div>'''
             body = f"""<div class="tabs"><a class="tab sel" href="/ticket/{tid}">工单 #{tid}</a>
 <a class="tab" href="/tickets">返回列表</a></div>
 <div class="card"><h1>{esc(t['title'])}</h1>
 <p class="meta"><span class="tag">{esc(label)}</span> <span class="tag {'hide' if vis=='隐藏' else ''}">{vis}</span>
  <span class="tstat {core.ticket_status_badge(st)}">{esc(core.ticket_status_label(st))}</span>
- · <a href="/user/{t['uid']}">{self.shown(t)}</a> · {esc(t['created_at'])}{edited_txt}</p>
-{perm_info}{rel_info}<div class="post-body">{self.md_mentions(t['content'])}</div>{edit_box}{family_info}</div>
+ · <a href="/user/{t['uid']}">{self.shown(t)}</a> · {esc(t['created_at'])}</p>
+{perm_info}{rel_info}<div class="post-body">{self.md_mentions(t['content'])}</div>{family_info}</div>
 {admin_box}<div class="card"><h2>回复</h2>{replies_html or '<p class="meta">暂无回复</p>'}</div>{reply_box}"""
             conn.close()
             return self.send(200, page(t["title"], body, user, "tickets"))

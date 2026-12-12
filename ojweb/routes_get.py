@@ -165,7 +165,7 @@ class GetRoutesMixin:
         try:
             for _seg in (self._get_site, self._get_content, self._get_user,
                          self._get_problem, self._get_contest, self._get_admin,
-                         self._get_team, self._get_messages):
+                         self._get_messages):
                 _seg(path, user, conn, c)
                 if self._resp_sent:
                     return

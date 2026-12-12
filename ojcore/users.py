@@ -138,7 +138,7 @@ def get_user(uid):
                      "perm_problem,perm_contest,perm_discuss,perm_user,perm_submit,perm_ticket,perm_solution,"
                      "perm_rejudge,perm_backup,perm_grant,"
                      "is_muted,muted_at,mute_until,mute_reason,rating,rating_max,"
-                     "credit,is_cheater,cheat_reason,cheated_at,cheat_count,created_at "
+                     "credit,is_cheater,cheat_reason,cheated_at,cheat_count,pm_off,created_at "
                      "FROM users WHERE uid=?", (uid,)).fetchone()
     conn.close()
     return dict(u) if u else None
@@ -162,7 +162,7 @@ def get_session(token):
         u.perm_problem,u.perm_contest,
         u.perm_discuss,u.perm_user,u.perm_submit,u.perm_ticket,u.perm_solution,u.perm_rejudge,
         u.perm_backup,u.perm_grant,
-        u.is_muted,u.muted_at,u.mute_until,u.mute_reason,u.rating,u.rating_max FROM sessions s
+        u.is_muted,u.muted_at,u.mute_until,u.mute_reason,u.rating,u.rating_max,u.pm_off FROM sessions s
         JOIN users u ON s.uid=u.uid WHERE s.token=? AND u.is_banned=0
         AND s.expires_at >= datetime('now','localtime')""", (token,)).fetchone()
     conn.close()
