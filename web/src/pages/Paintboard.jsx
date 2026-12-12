@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card } from '../components/Common.jsx';
+import { Card, Markdown } from '../components/Common.jsx';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
+import protocolText from '../docs/paintboard-protocol.md?raw';
 
 const BOARD_W = 2500;
 const BOARD_H = 500;
@@ -42,6 +43,7 @@ export default function Paintboard() {
   const [status, setStatus] = useState('未连接');
   const [accessKey, setAccessKey] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [showProtocol, setShowProtocol] = useState(false);
   const [hover, setHover] = useState(null);
   const [pan, setPan] = useState(null);
 
@@ -225,6 +227,7 @@ export default function Paintboard() {
           <span className="meta">状态：{status}</span>
           <button className="btn sm" onClick={() => { loadBoard(); }}>刷新</button>
           <button className="btn sm" onClick={() => { setZoom(fitZoom()); setOffset({ x: 0, y: 0 }); }}>适应宽度</button>
+          <button className="btn sm" onClick={() => setShowProtocol(true)}>协议文档</button>
           {me && <button className="btn sm" onClick={async () => {
             try { const k = await get('/paint/my-key'); setAccessKey(k.access_key); setShowKey(true); }
             catch (e) { toast(e.message, 'error'); }
@@ -270,6 +273,13 @@ export default function Paintboard() {
           <div className="paint-api-item"><code>WS /paint-api/api/paintboard/ws</code><span className="meta">实时绘画与像素推送（二进制协议，单包上限 128 KB；同源代理至 Rust 画板）</span></div>
         </div>
       </Card>
+      {showProtocol && <div className="modal-mask" onClick={() => setShowProtocol(false)}>
+        <div className="modal modal-wide" onClick={e => e.stopPropagation()}>
+          <div className="card-head"><h3 className="card-title">冬日绘版 · 协议文档</h3>
+            <button className="btn sm" onClick={() => setShowProtocol(false)}>关闭</button></div>
+          <div className="protocol-doc"><Markdown text={protocolText} /></div>
+        </div>
+      </div>}
       {showKey && <div className="modal-mask" onClick={() => setShowKey(false)}>
         <div className="modal" onClick={e => e.stopPropagation()}>
           <div className="card-head"><h3 className="card-title">我的 Access Key</h3>
