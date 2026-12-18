@@ -39,8 +39,22 @@ function connect() {
 
 function scheduleReconnect() {
   clearTimeout(timer);
-  const delay = Math.min(30000, 1000 * 2 ** retries++);
+  // Cap the backoff at 5s so a brief server restart recovers promptly.
+  const delay = Math.min(5000, 500 * 2 ** retries++);
   timer = setTimeout(connect, delay);
+}
+
+if (typeof window !== 'undefined') {
+  // Background tabs throttle timers; reconnect right away when the tab becomes
+  // visible or the network comes back.
+  const wake = () => {
+    if (!stopped && document.visibilityState !== 'hidden' && !socket) {
+      clearTimeout(timer);
+      connect();
+    }
+  };
+  window.addEventListener('online', wake);
+  document.addEventListener('visibilitychange', wake);
 }
 
 export function startWebSocket() {

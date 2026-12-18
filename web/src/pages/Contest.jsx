@@ -34,12 +34,12 @@ export default function Contest() {
   const [tagColors, setTagColors] = useState({});
 
   const reloadMgr = useCallback(() => {
-    if (data?.signup?.is_manager) {
+    if (data?.signup?.can_manage) {
       get(`/contests/${cid}/managers`)
         .then(r => { setMgrData(r); setMgrInviteCode(r.invite_code || ''); })
         .catch(() => {});
     }
-  }, [cid, data?.signup?.is_manager]);
+  }, [cid, data?.signup?.can_manage]);
   useEffect(() => { reloadMgr(); }, [reloadMgr]);
   useEffect(() => {
     get('/contests/rules').then(r => setRules(r.rules || [])).catch(() => {});
@@ -81,7 +81,7 @@ export default function Contest() {
   if (!data) return <Card>加载中…</Card>;
   const ct = data.contest;
   const phase = data.phase;
-  const canManage = !!data.signup?.is_manager;
+  const canManage = !!data.signup?.can_manage;
   const problems = data.problems || [];
   const hideMeta = !!data.hide_problem_meta;
   const pids = data.settings?.pids || [];

@@ -5,9 +5,13 @@ import { useApp } from '../context.jsx';
 
 const BOARD_W = 2500;
 const BOARD_H = 500;
+const OP_PAINT = 0xfe;
 const OP_EVENT = 0xfa;
+const OP_RESULT = 0xff;
 const OP_PING = 0xfc;
 const OP_PONG = 0xfb;
+const ACK_OK = 0xef;
+const ACK_INVALID = 0xed;
 
 const PALETTE = [
   '#ffffff', '#000000', '#ff0000', '#ff7f00', '#ffff00', '#00ff00', '#00ffff', '#0000ff',
@@ -20,8 +24,8 @@ function hexToRgb(hex) {
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
 
-// Embedded in the admin panel's paintboard tab: cooldown-free painting and
-// batch Access Key lookup. Painting still waits for the server's WS echo.
+// Embedded in the admin panel's paintboard tab: cooldown-free painting over the
+// paintboard WebSocket plus batch Access Key lookup.
 export default function PaintAdminTools({ enabled }) {
   const { toast } = useApp();
   const canvasRef = useRef(null);
@@ -32,6 +36,14 @@ export default function PaintAdminTools({ enabled }) {
   const reconnectRef = useRef(null);
   const stoppedRef = useRef(false);
   const hadConnRef = useRef(false);
+  const reqIdRef = useRef(1);
+  const lastErrAtRef = useRef(0);
+  const drawRafRef = useRef(0);
+  const paintQueueRef = useRef([]);
+  const flushRafRef = useRef(0);
+  const retriesRef = useRef(0);
+  const connectRef = useRef(null);
+  const lastPixRef = useRef(null);
 
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -63,6 +75,16 @@ export default function PaintAdminTools({ enabled }) {
     ctx.putImageData(imageDataRef.current, 0, 0);
   }, []);
 
+  // Re-rendering the whole 2500x500 canvas costs several milliseconds per
+  // frame, so coalesce bursts of pixel events into one animation frame.
+  const scheduleDraw = useCallback(() => {
+    if (drawRafRef.current) return;
+    drawRafRef.current = requestAnimationFrame(() => {
+      drawRafRef.current = 0;
+      draw();
+    });
+  }, [draw]);
+
   const loadBoard = useCallback(async () => {
     try {
       const res = await fetch('/paint-api/api/paintboard/getboard', { cache: 'no-store' });
@@ -88,6 +110,7 @@ export default function PaintAdminTools({ enabled }) {
     if (typeof ev.data === 'string') return;
     const b = new Uint8Array(ev.data);
     let i = 0;
+    let dirty = false;
     while (i < b.length) {
       const op = b[i];
       if (op === OP_EVENT && i + 7 <= b.length) {
@@ -98,15 +121,28 @@ export default function PaintAdminTools({ enabled }) {
           boardRef.current[idx] = b[i + 4];
           boardRef.current[idx + 1] = b[i + 5];
           boardRef.current[idx + 2] = b[i + 6];
-          draw();
+          dirty = true;
         }
         i += 7;
+      } else if (op === OP_RESULT && i + 3 <= b.length) {
+        const status = b[i + 2];
+        if (status !== ACK_OK) {
+          const now = Date.now();
+          if (now - lastErrAtRef.current > 1500) {
+            lastErrAtRef.current = now;
+            toast(status === ACK_INVALID
+              ? '无绘版管理权限或登录已失效，请刷新页面后重试'
+              : `绘制失败（${status.toString(16)}）`, 'error');
+          }
+        }
+        i += 3;
       } else if (op === OP_PING) {
         if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(new Uint8Array([OP_PONG]));
         i += 1;
       } else break;
     }
-  }, [draw]);
+    if (dirty) scheduleDraw();
+  }, [scheduleDraw, toast]);
 
   const connect = useCallback(() => {
     if (stoppedRef.current) return;
@@ -119,7 +155,8 @@ export default function PaintAdminTools({ enabled }) {
     wsRef.current = ws;
     setConn('连接中…');
     ws.onopen = () => {
-      setConn('已连接（实时同步）');
+      retriesRef.current = 0;
+      setConn('已连接（可绘制 · 实时同步）');
       if (hadConnRef.current) loadBoard();
       hadConnRef.current = true;
     };
@@ -129,11 +166,13 @@ export default function PaintAdminTools({ enabled }) {
       if (stoppedRef.current) { setConn('已断开'); return; }
       setConn('连接已断开，正在重连…');
       clearTimeout(reconnectRef.current);
-      reconnectRef.current = setTimeout(connect, 2000);
+      const delay = Math.min(5000, 500 * 2 ** retriesRef.current++);
+      reconnectRef.current = setTimeout(() => connectRef.current?.(), delay);
     };
     ws.onerror = () => {};
     ws.onmessage = handleMessage;
   }, [handleMessage, loadBoard]);
+  connectRef.current = connect;
 
   const fitZoom = useCallback(() => {
     const wrap = wrapRef.current;
@@ -148,11 +187,30 @@ export default function PaintAdminTools({ enabled }) {
       return;
     }
     stoppedRef.current = false;
+    retriesRef.current = 0;
     loadBoard();
     connect();
+    // Background tabs throttle timers; retry as soon as the tab is visible or
+    // the network comes back instead of waiting for the backoff timer.
+    const wake = () => {
+      if (stoppedRef.current || document.visibilityState === 'hidden') return;
+      if (!wsRef.current) {
+        clearTimeout(reconnectRef.current);
+        connectRef.current?.();
+      }
+    };
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
       stoppedRef.current = true;
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
       clearTimeout(reconnectRef.current);
+      cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = 0;
+      cancelAnimationFrame(flushRafRef.current);
+      flushRafRef.current = 0;
+      paintQueueRef.current = [];
       const ws = wsRef.current;
       wsRef.current = null;
       try { ws?.close(); } catch { /* ignore */ }
@@ -167,15 +225,38 @@ export default function PaintAdminTools({ enabled }) {
     return { x: Math.floor((ev.clientX - rect.left) * scaleX), y: Math.floor((ev.clientY - rect.top) * scaleY) };
   }
 
-  // Send pixels straight to the admin HTTP endpoint (no token, no cooldown).
-  // The server broadcasts 0xFA back to this socket, which updates the canvas.
-  async function paintPixels(pixels) {
-    if (!enabledRef.current) { toast('请先启用画板', 'error'); return; }
-    try {
-      await post('/admin/paint/pixels', { pixels });
-    } catch (e) {
-      toast(e.message, 'error');
+  // Coalesce queued 0xFE paint frames into one WebSocket message per animation
+  // frame. The server recognizes the admin session cookie at upgrade time, so
+  // these need no token and bypass the 1-second cooldown; the broadcast 0xFA
+  // echo updates the canvas.
+  function flushPaints() {
+    flushRafRef.current = 0;
+    const pixels = paintQueueRef.current;
+    paintQueueRef.current = [];
+    if (!pixels.length) return;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) { toast('连接尚未就绪，请稍后再试', 'error'); return; }
+    const buf = new Uint8Array(pixels.length * 8);
+    for (let i = 0; i < pixels.length; i++) {
+      const [x, y, r, g, b] = pixels[i];
+      const packed = ((y << 12) | x) >>> 0;
+      const o = i * 8;
+      buf[o] = OP_PAINT;
+      buf[o + 1] = packed & 0xff;
+      buf[o + 2] = (packed >>> 8) & 0xff;
+      buf[o + 3] = (packed >>> 16) & 0xff;
+      buf[o + 4] = r; buf[o + 5] = g; buf[o + 6] = b;
+      buf[o + 7] = reqIdRef.current++ & 0xff;
     }
+    try { ws.send(buf); } catch { toast('发送失败，请检查连接', 'error'); }
+  }
+
+  function paintPixels(pixels) {
+    if (!enabledRef.current) { toast('请先启用画板', 'error'); return; }
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) { toast('连接尚未就绪，请稍后再试', 'error'); return; }
+    paintQueueRef.current.push(...pixels);
+    if (!flushRafRef.current) flushRafRef.current = requestAnimationFrame(flushPaints);
   }
 
   function onCanvasDown(ev) {
@@ -186,6 +267,7 @@ export default function PaintAdminTools({ enabled }) {
     if (p.x < 0 || p.y < 0 || p.x >= BOARD_W || p.y >= BOARD_H) return;
     canvasRef.current.setPointerCapture?.(ev.pointerId);
     setPan({ x: p.x, y: p.y });
+    lastPixRef.current = p;
     paintPixels([[p.x, p.y, ...colorRgb]]);
   }
 
@@ -193,14 +275,15 @@ export default function PaintAdminTools({ enabled }) {
     const p = toBoardCoords(ev);
     setHover(p.x >= 0 && p.y >= 0 && p.x < BOARD_W && p.y < BOARD_H ? p : null);
     if (!pan || panMode) return;
-    // Only paint when crossing into a new pixel, to limit request volume.
-    if (p.x === pan.x && p.y === pan.y) return;
+    // Only paint when crossing into a new pixel. Keep the last painted pixel
+    // in a ref so dragging does not trigger a React render per pixel.
+    if (lastPixRef.current && p.x === lastPixRef.current.x && p.y === lastPixRef.current.y) return;
     if (p.x < 0 || p.y < 0 || p.x >= BOARD_W || p.y >= BOARD_H) return;
-    setPan({ x: p.x, y: p.y });
+    lastPixRef.current = p;
     paintPixels([[p.x, p.y, ...colorRgb]]);
   }
 
-  function onCanvasUp() { setPan(null); }
+  function onCanvasUp() { setPan(null); lastPixRef.current = null; }
 
   function onViewportDown(ev) {
     if (panMode && ev.target === wrapRef.current) {
@@ -241,7 +324,7 @@ export default function PaintAdminTools({ enabled }) {
 
   return (
     <>
-      <Card title="无冷却绘制" extra={<span className="meta">绘版管理权限 · 不受 1 秒冷却限制 · WS：{conn}</span>}>
+      <Card title="无冷却绘制" extra={<span className="meta">绘版管理权限 · WebSocket 直绘，免 Token 无冷却 · WS：{conn}</span>}>
         <div className="paint-toolbar">
           <div className="row wrap" style={{ gap: 6 }}>
             {PALETTE.map(c => <button key={c} title={c} onClick={() => setColor(c)}
@@ -260,7 +343,7 @@ export default function PaintAdminTools({ enabled }) {
           </div>
         </div>
         <div className="paint-hint meta">
-          点击或拖动画布绘画（免冷却、免 Token，写入后由服务端广播回显）· 平移模式下拖拽移动画布
+          点击或拖动画布绘画（经 WebSocket 发送绘画帧，免冷却、免 Token，写入后由服务端广播回显）· 平移模式下拖拽移动画布
           {hover && <span> · 坐标 ({hover.x}, {hover.y})</span>}
         </div>
       </Card>

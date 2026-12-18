@@ -226,9 +226,24 @@ export function hasToken(tokenHex, uid) {
 
 // ---- Paint frame processing (pure-ish: mutates board/tick, returns frames) -
 // A single binary WS message may contain several packets back to back.
-// `conn` holds per-socket auth state: { tokenHex, uid, lastPaintAt }. The token
-// is bound once by an 0xFD auth frame; paint frames carry only x/y/rgb/id.
-export function newConnState() { return { tokenHex: '', uid: 0 }; }
+// `conn` holds per-socket auth state: { tokenHex, uid, admin }. The token is
+// bound once by an 0xFD auth frame; paint frames carry only x/y/rgb/id. An
+// admin connection is authenticated by its session cookie at WS upgrade and
+// may paint without a token or cooldown.
+export function newConnState(admin = false) { return { tokenHex: '', uid: 0, admin: !!admin }; }
+
+function applyPixel(x, y, r, g, b) {
+  const d = (y * BOARD_W + x) * 3;
+  board[d] = r; board[d + 1] = g; board[d + 2] = b;
+  tick += 1;
+  // Event 0xFA (7 bytes): opcode + packed x/y (3) + r/g/b.
+  const packed = ((y << 12) | x) >>> 0;
+  const event = Buffer.alloc(7);
+  event[0] = OP_EVENT;
+  event[1] = packed & 0xff; event[2] = (packed >>> 8) & 0xff; event[3] = (packed >>> 16) & 0xff;
+  event[4] = r; event[5] = g; event[6] = b;
+  return event;
+}
 
 export function processPaintBytes(buf, conn = newConnState()) {
   const acks = [];
@@ -269,22 +284,19 @@ export function processPaintBytes(buf, conn = newConnState()) {
 
     let status = ACK_OK;
     const info = conn.tokenHex ? tokens.get(conn.tokenHex) : null;
-    if (!info || info.uid !== conn.uid) status = ACK_INVALID;
-    else if (x >= BOARD_W || y >= BOARD_H) status = ACK_BADREQ;
+    const inRange = x < BOARD_W && y < BOARD_H;
+    if (conn.admin) {
+      // Admin console: session-authenticated at upgrade, no token/cooldown.
+      if (!inRange) status = ACK_BADREQ;
+      else events.push(applyPixel(x, y, r, g, b));
+    } else if (!info || info.uid !== conn.uid) status = ACK_INVALID;
+    else if (!inRange) status = ACK_BADREQ;
     else {
       const now = Date.now();
       if (info.lastPaintAt && now - info.lastPaintAt < COOLDOWN_MS) status = ACK_COOLING;
       else {
         info.lastPaintAt = now;
-        const d = (y * BOARD_W + x) * 3;
-        board[d] = r; board[d + 1] = g; board[d + 2] = b;
-        tick += 1;
-        // Event 0xFA (7 bytes): opcode + packed x/y (3) + r/g/b.
-        const event = Buffer.alloc(7);
-        event[0] = OP_EVENT;
-        event[1] = packed & 0xff; event[2] = (packed >>> 8) & 0xff; event[3] = (packed >>> 16) & 0xff;
-        event[4] = r; event[5] = g; event[6] = b;
-        events.push(event);
+        events.push(applyPixel(x, y, r, g, b));
       }
     }
     // Result 0xFF (3 bytes): opcode + id(1) + status(1).
@@ -297,8 +309,12 @@ export function processPaintBytes(buf, conn = newConnState()) {
 // Broadcast paint events to every open paint socket. Shared by the normal WS
 // paint path and the admin console so remote viewers see identical frames.
 export function broadcastPaintEvents(events) {
-  for (const frame of events) for (const peer of sockets) {
-    if (peer.readyState === WebSocket.OPEN) { try { peer.send(frame); } catch { /* ignore */ } }
+  if (!events.length) return;
+  // Batch multi-pixel messages into one WS frame per peer so receivers parse
+  // the whole burst in a single onmessage call.
+  const payload = events.length === 1 ? events[0] : Buffer.concat(events);
+  for (const peer of sockets) {
+    if (peer.readyState === WebSocket.OPEN) { try { peer.send(payload); } catch { /* ignore */ } }
   }
 }
 
@@ -314,15 +330,7 @@ export function adminPaintPixels(pixels) {
     if (![x, y, r, g, b].every(Number.isInteger)) continue;
     if (x < 0 || y < 0 || x >= BOARD_W || y >= BOARD_H) continue;
     if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) continue;
-    const d = (y * BOARD_W + x) * 3;
-    board[d] = r; board[d + 1] = g; board[d + 2] = b;
-    tick += 1;
-    const packed = ((y << 12) | x) >>> 0;
-    const event = Buffer.alloc(7);
-    event[0] = OP_EVENT;
-    event[1] = packed & 0xff; event[2] = (packed >>> 8) & 0xff; event[3] = (packed >>> 16) & 0xff;
-    event[4] = r; event[5] = g; event[6] = b;
-    events.push(event);
+    events.push(applyPixel(x, y, r, g, b));
   }
   broadcastPaintEvents(events);
   return events.length;
@@ -337,24 +345,44 @@ export function boardPixel(x, y) {
 // ---- WebSocket -----------------------------------------------------------
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
 
-export function handlePaintboardUpgrade(req, socket, head, url) {
+export function handlePaintboardUpgrade(req, socket, head, url, opts = {}) {
+  // An admin connection is authenticated by the session cookie carried in the
+  // handshake, so mirror the POST Origin check to block cross-site hijacking.
+  const origin = String(req.headers.origin || '');
+  if (origin) {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    try {
+      if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    } catch {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+  }
   if (!paintEnabled()) {
     socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     socket.destroy();
     return;
   }
-  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
+  const admin = !!opts.admin;
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, admin));
 }
 
-wss.on('connection', ws => {
+wss.on('connection', (ws, req, admin) => {
   sockets.add(ws);
-  const conn = newConnState();
+  const conn = newConnState(admin);
   ws.on('message', data => {
     try {
       const { acks, events } = processPaintBytes(data, conn);
       broadcastPaintEvents(events);
-      for (const frame of acks) {
-        if (ws.readyState === WebSocket.OPEN) { try { ws.send(frame); } catch { /* ignore */ } }
+      // Concatenate results into one WS frame: a 10000-pixel batch would
+      // otherwise trigger 10000 separate ws.send calls.
+      if (acks.length && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(acks.length === 1 ? acks[0] : Buffer.concat(acks)); } catch { /* ignore */ }
       }
     } catch { /* A malformed frame must never crash the process. */ }
   });

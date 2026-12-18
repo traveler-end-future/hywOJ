@@ -248,6 +248,30 @@ test('adminPaintPixels writes consecutive pixels with no token or cooldown', () 
   }
 });
 
+test('admin WS connection paints without token or cooldown', () => {
+  const dir = tmpDir();
+  try {
+    initPaintboard({ dataDir: dir, tokenDbPath: path.join(dir, 'tokens.db'), skipTokenDb: true, logoPath: path.join(dir, 'missing.png') });
+    const conn = newConnState(true);
+    const first = processPaintBytes(paintFrame(20, 30, 1, 2, 3, 1), conn);
+    const second = processPaintBytes(paintFrame(21, 30, 4, 5, 6, 2), conn);
+    assert.equal(first.acks[0][2], ACK_OK);
+    assert.equal(first.events.length, 1);
+    assert.equal(second.acks[0][2], ACK_OK, 'second immediate paint bypasses cooldown');
+    assert.equal(second.events.length, 1);
+    assert.deepEqual(boardPixel(20, 30), [1, 2, 3]);
+    assert.deepEqual(boardPixel(21, 30), [4, 5, 6]);
+    const oob = processPaintBytes(paintFrame(0, BOARD_H + 5, 1, 2, 3, 3), conn);
+    assert.equal(oob.acks[0][2], ACK_BADREQ, 'admin still validates coordinates');
+    // A non-admin connection created without a token must stay rejected.
+    const plain = newConnState(false);
+    assert.equal(processPaintBytes(paintFrame(22, 30, 7, 8, 9, 4), plain).acks[0][2], ACK_INVALID);
+  } finally {
+    shutdownPaintboard();
+    removeDir(dir);
+  }
+});
+
 test('new access keys are UUID strings', () => {
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   for (let i = 0; i < 5; i++) assert.match(newAccessKey(), uuidRe);

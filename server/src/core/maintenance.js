@@ -7,6 +7,7 @@ import { db, initDb } from '../db.js';
 import { BASE, DATA, PROBLEMS_DIR, USERS_DIR, SNAPSHOT_DIR } from '../config.js';
 import { nowStr, intOr, randomToken, ValueError } from '../util.js';
 import { rejudge, judgeQueueStatus, failStalePending } from './judge.js';
+import { clearQuickLinkCache } from './links.js';
 import { sandboxInfo, selftest, anomalies } from '../sandbox.js';
 
 // ---------- Background job status ----------
@@ -305,9 +306,12 @@ const SHIFT_REFS = {
     ['punishments', 'uid'], ['punishments', 'by_uid'], ['hacks', 'hacker_uid'],
     ['vp_sessions', 'uid'], ['rating_history', 'uid'],
     ['private_conversations', 'user_a'], ['private_conversations', 'user_b'],
+    ['private_conversations', 'last_sender_uid'],
     ['private_messages', 'sender_uid'], ['private_messages', 'receiver_uid'],
     ['user_blocks', 'uid'], ['user_blocks', 'blocked_uid'], ['problem_files', 'uploaded_by'],
-    ['ip_bans', 'by_uid'], ['uid_bans', 'by_uid'], ['problems', 'owner_uid'], ['problems', 'locked_by'],
+    ['problem_votes', 'uid'], ['ip_bans', 'by_uid'],
+    ['uid_bans', 'by_uid'], ['uid_bans', 'start_uid'], ['uid_bans', 'end_uid'],
+    ['problems', 'owner_uid'], ['problems', 'locked_by'],
     ['contests', 'owner_uid'], ['contest_signups', 'uid'], ['contest_managers', 'uid'],
     ['contest_managers', 'by_uid'], ['contest_cheats', 'uid'], ['contest_cheats', 'by_uid'],
     ['paint_access_keys', 'uid'], ['paint_access_keys', 'owner_uid'], ['teams', 'owner_uid'],
@@ -318,7 +322,7 @@ const SHIFT_REFS = {
   problems: [
     ['testcases', 'problem_id'], ['problem_files', 'problem_id'], ['submissions', 'problem_id'],
     ['articles', 'problem_id'], ['discussions', 'problem_id'], ['problem_list_items', 'problem_id'],
-    ['hacks', 'problem_id'], ['tickets', 'problem_id'], ['team_problems', 'problem_id'],
+    ['problem_votes', 'problem_id'], ['hacks', 'problem_id'], ['tickets', 'problem_id'], ['team_problems', 'problem_id'],
   ],
   contests: [
     ['submissions', 'contest_id'], ['rating_history', 'contest_id'], ['hacks', 'contest_id'],
@@ -360,6 +364,117 @@ function remapContestProblems(mapping) {
   }
 }
 
+// ---------- Text references (inline quick links + notification links) ----------
+// 内容里的 `?[type](id)` 快捷链接（题目/用户/工单/提交/讨论/文章/题单/比赛）与前移后的编号同步。
+const QUICK_LINK_TYPES = {
+  problem: 'problems', user: 'users', ticket: 'tickets', record: 'submissions',
+  discuss: 'discussions', article: 'articles', list: 'problem_lists', contest: 'contests',
+};
+
+const QUICK_LINK_TEXT_TABLES = [
+  ['discussions', 'id', ['title', 'content']],
+  ['discussion_replies', 'id', ['content']],
+  ['articles', 'id', ['title', 'content']],
+  ['tickets', 'id', ['title', 'content']],
+  ['ticket_replies', 'id', ['content']],
+  ['problems', 'id', ['title', 'description', 'input_desc', 'output_desc', 'data_range', 'hint', 'sample_in', 'sample_out']],
+  ['problem_lists', 'id', ['title', 'description']],
+  ['problem_list_items', 'id', ['note']],
+  ['polls', 'id', ['title', 'content']],
+  ['poll_options', 'id', ['text']],
+  ['users', 'uid', ['home_text']],
+  ['private_messages', 'id', ['content']],
+  ['contests', 'id', ['title', 'description']],
+];
+
+export function rewriteQuickLinksText(text, maps) {
+  if (typeof text !== 'string' || !text.includes('?[')) return text;
+  return text.replace(/\?\[([A-Za-z]+)\]\((\d+)\)/g, (whole, type, idStr) => {
+    const key = QUICK_LINK_TYPES[String(type).toLowerCase()];
+    const mapping = key && maps[key];
+    if (!mapping || !mapping.size) return whole;
+    const old = Number(idStr);
+    if (!mapping.has(old)) return whole;
+    const next = mapping.get(old);
+    return next === old ? whole : `?[${type}](${next})`;
+  });
+}
+
+function remapQuickLinks(maps) {
+  const active = Object.values(QUICK_LINK_TYPES).some(k => maps[k] && maps[k].size);
+  if (!active) return 0;
+  let changed = 0;
+  for (const [table, pk, cols] of QUICK_LINK_TEXT_TABLES) {
+    for (const col of cols) {
+      if (!tableHasColumn(table, col) || !tableHasColumn(table, pk)) continue;
+      const rows = db.prepare(`SELECT ${pk} AS _pk, ${col} AS _v FROM ${table} WHERE ${col} LIKE '%?[%'`).all();
+      for (const row of rows) {
+        const next = rewriteQuickLinksText(String(row._v ?? ''), maps);
+        if (next !== row._v) {
+          db.prepare(`UPDATE ${table} SET ${col}=? WHERE ${pk}=?`).run(next, row._pk);
+          changed++;
+        }
+      }
+    }
+  }
+  // 站点文档等 settings 文本里也可能有快捷链接。
+  try {
+    const rows = db.prepare("SELECT key,value FROM settings WHERE value LIKE '%?[%'").all();
+    for (const row of rows) {
+      const next = rewriteQuickLinksText(String(row.value ?? ''), maps);
+      if (next !== row.value) {
+        db.prepare('UPDATE settings SET value=? WHERE key=?').run(next, row.key);
+        changed++;
+      }
+    }
+  } catch { /* 旧库没有 settings 表时忽略 */ }
+  return changed;
+}
+
+const NOTIF_LINK_RE = /^(\/(problem|user|ticket|result|discuss|discussion|article|list|contest)\/)(\d+)(.*)$/;
+const NOTIF_LINK_KIND = {
+  problem: 'problems', user: 'users', ticket: 'tickets', result: 'submissions',
+  discuss: 'discussions', discussion: 'discussions', article: 'articles',
+  list: 'problem_lists', contest: 'contests',
+};
+const NOTIF_TITLE_REF_RE = /(新工单|工单|提交|题目|比赛|讨论|帖子|文章|题单) ?#(\d+)/g;
+const NOTIF_TITLE_KIND = {
+  工单: 'tickets', 新工单: 'tickets', 提交: 'submissions', 题目: 'problems', 比赛: 'contests',
+  讨论: 'discussions', 帖子: 'discussions', 文章: 'articles', 题单: 'problem_lists',
+};
+
+function remapNotifications(maps) {
+  if (!tableHasColumn('notifications', 'link')) return 0;
+  let changed = 0;
+  const rows = db.prepare("SELECT id,title,body,link FROM notifications WHERE link LIKE '/%' OR title LIKE '%#%' OR title LIKE '%?[%' OR body LIKE '%?[%'").all();
+  for (const row of rows) {
+    let link = String(row.link || '');
+    const m = NOTIF_LINK_RE.exec(link);
+    if (m) {
+      const mapping = maps[NOTIF_LINK_KIND[m[2]]];
+      const old = Number(m[3]);
+      if (mapping && mapping.has(old) && mapping.get(old) !== old) link = `${m[1]}${mapping.get(old)}${m[4]}`;
+    }
+    let title = String(row.title || '');
+    if (title.includes('#')) {
+      title = title.replace(NOTIF_TITLE_REF_RE, (whole, label, idStr) => {
+        const mapping = maps[NOTIF_TITLE_KIND[label]];
+        const old = Number(idStr);
+        if (!mapping || !mapping.has(old)) return whole;
+        const next = mapping.get(old);
+        return next === old ? whole : `${label} #${next}`;
+      });
+    }
+    title = rewriteQuickLinksText(title, maps);
+    const body = rewriteQuickLinksText(String(row.body || ''), maps);
+    if (link !== row.link || title !== row.title || body !== row.body) {
+      db.prepare('UPDATE notifications SET title=?, body=?, link=? WHERE id=?').run(title, body, link, row.id);
+      changed++;
+    }
+  }
+  return changed;
+}
+
 export function shiftOptions() {
   return SHIFT_KINDS.map(([key, label, table]) => {
     let count = 0;
@@ -397,6 +512,9 @@ export function renumberSelected(kinds) {
       }
       if (key === 'problems') { try { remapContestProblems(mapping); } catch { /* ignore */ } }
     }
+    // 同步正文中的 `?[type](id)` 快捷链接与通知里的站内链接/编号。
+    remapQuickLinks(maps);
+    remapNotifications(maps);
     // 2) 主键重排：先 +1000000 暂存，再写回 1..N。
     for (const key of keys) {
       const [, , table, pk] = SHIFT_KIND_MAP.get(key);
@@ -416,6 +534,7 @@ export function renumberSelected(kinds) {
       } catch { /* ignore */ }
     }
   })();
+  clearQuickLinkCache();
   renameDataDirs(maps.users || new Map(), maps.problems || new Map(), maps.submissions || new Map());
   return shifted;
 }

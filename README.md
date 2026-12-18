@@ -199,7 +199,7 @@ HYWOJ_NPM_REGISTRY=https://registry.npmmirror.com bash install.sh
 - 全站编号前移：用户 / 题目 / 比赛 / 提交 / 讨论 / 文章 / 工单 / 标签 / 题单 ID 压紧为 1..N，并同步引用与磁盘目录
 - 沙箱基准与自检、评测队列状态、异常日志
 - 分片上传（4 MB/片）、Markdown 预览接口
-- 每 IP 令牌桶限流：默认 10 请求/秒，超出返回 429 与 `Retry-After: 1`；静态资源、健康检查、上传、绘版代理与人机验证代理（`/cap-api/*`、`/api/cap/*`）不计入。可用 `HYWOJ_RATE_LIMIT`（0 关闭）与 `HYWOJ_RATE_BURST` 调整
+- 每 IP 令牌桶限流：默认 10 请求/秒，超出返回 429 与 `Retry-After: 1`；静态资源、健康检查、上传、绘版代理与人机验证代理（`/cap-api/*`、`/api/cap/*`）不计入，已登录的管理员（超管 / 高管 / 任意管理权限）也不受限。可用 `HYWOJ_RATE_LIMIT`（0 关闭）与 `HYWOJ_RATE_BURST` 调整
 
 ### 4.6 ❄ 冬日绘版（Node 像素画板）
 
@@ -217,7 +217,7 @@ HYWOJ_NPM_REGISTRY=https://registry.npmmirror.com bash install.sh
 - Access Key 为**本地签发**，不再依赖洛谷接口，格式统一为 **UUID**；早期库中的 base64url Key 在服务启动时**自动作废并换发 UUID**（旧 Key 立即失效）：
   - 普通用户：在画板页点击「我的 Access Key」申请，**每人仅一个**，同一 UID 重复申请返回原值；前端自动复制到剪贴板。
   - 绘版管理员：管理面板 → 「冬日绘版」分页可为任意 UID 签发**多个** Access Key，签发后自动复制到剪贴板，并支持撤销 / 复制。
-  - 管理面板「冬日绘版」页签还提供画板开关与清零、**无冷却/免 Token 绘制**（走管理接口 `/api/admin/paint/pixels`，不受 1 秒冷却限制）、以及按 UID **批量获取/签发 Access Key**（最多 200 个，已有 Key 复用）。入口在用户菜单「绘版管理」及画板页「管理台」，均指向管理面板绘版页签。
+  - 管理面板「冬日绘版」页签还提供画板开关与清零、**无冷却/免 Token 绘制**（管理面板经 WebSocket 管理连接直接发送 `0xFE` 绘画帧，不受 1 秒冷却限制；批量接口 `/api/admin/paint/pixels` 仍保留）、以及按 UID **批量获取/签发 Access Key**（最多 200 个，已有 Key 复用）。入口在用户菜单「绘版管理」及画板页「管理台」，均指向管理面板绘版页签。
   - Node 后端直接用 Access Key 查询主库 `data/oj.db` 的 `paint_access_keys` 表校验 UID，无需内部回环调用或共享令牌。协议帧与状态码见画板页「协议文档」弹窗。
 
 #### 内存占用估算
@@ -266,6 +266,7 @@ HYWOJ_NPM_REGISTRY=https://registry.npmmirror.com bash install.sh
 | --- | --- | --- |
 | `HYWOJ_HOST` | `0.0.0.0` | 监听地址（放在 nginx 后面时设为 `127.0.0.1`） |
 | `HYWOJ_PORT` | `8000` | 监听端口 |
+| `HYWOJ_TRUST_PROXY` | 空 | 可信反向代理 IP / IPv4 CIDR（逗号分隔）；默认不信任 `X-Forwarded-For` / `X-Real-IP` |
 | `HYWOJ_PUBLIC` | `0` | 公共模式 |
 | `HYWOJ_ALLOW_UNSANDBOXED` | `0` | 无沙箱评测（仅本地开发，勿用于公网） |
 | `HYWOJ_JUDGE_WORKERS` | CPU 核数一半 | 评测并发数 |

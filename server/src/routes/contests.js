@@ -1,5 +1,5 @@
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestProblems } from '../core/contests.js';
+import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, isContestManagementMember, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestProblems, publicContest } from '../core/contests.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { db } from '../db.js';
 import { contestMetaHidden } from '../core/contestHide.js';
@@ -26,8 +26,10 @@ export function registerContestRoutes(r) {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
     const s = contestSettings(ct);
     const vp = ctx.user ? activeVp(ct.id, ctx.user.uid) : null;
-    const mgr = isContestManagerView(ctx.user, ct);
-    const isMgr = isContestManagerView(ctx.user, ct);
+    const canManage = isContestManagerView(ctx.user, ct);
+    // is_manager 仅表示本场管理组成员（举办者 / 管理组名单），用于限制报名；
+    // 全局管理员即使拥有管理权限，只要不在管理组里也可以报名参赛。
+    const isMgr = ctx.user ? isContestManagementMember(ct, ctx.user.uid) : false;
     const signed = ctx.user ? isSignedUp(ct.id, ctx.user.uid) : false;
     const signupInfo = {
       required: contestSignupRequired(ct),
@@ -35,7 +37,7 @@ export function registerContestRoutes(r) {
       signed,
       count: signupCount(ct.id),
       is_manager: !!isMgr,
-      can_manage: !!mgr,
+      can_manage: !!canManage,
     };
     const owner = db.prepare('SELECT username FROM users WHERE uid=?').get(ct.owner_uid);
     // 赛时对选手隐藏难度、算法标签等题面元信息（管理成员仍可见）。
@@ -44,7 +46,7 @@ export function registerContestRoutes(r) {
     // 可编辑比赛：比赛管理员（contest 权限）、超管、或举办者本人（与 updateContest 的权限判定一致）。
     const editable = !!(ctx.user && (isSuperUser(ctx.user) || hasPerm(ctx.user, 'contest') || Number(ctx.user.uid) === Number(ct.owner_uid)));
     return ok({
-      contest: ct, settings: s, problems, owner_name: owner?.username || '', hide_problem_meta: hideMeta,
+      contest: publicContest(ct), settings: s, problems, owner_name: owner?.username || '', hide_problem_meta: hideMeta,
       phase: contestPhase(ct), vp: vp ? { id: vp.id, start_at: vp.start_at, end_at: vp.end_at } : null,
       editable, signup: signupInfo,
     });
@@ -59,7 +61,15 @@ export function registerContestRoutes(r) {
 
   r.get('/api/contests/:cid/standings', ctx => {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
-    return ok(standings(ct, ctx.user, { forceFull: ctx.query.full === '1', vpMode: ctx.query.vp === '1' }));
+    const mgr = isContestManagerView(ctx.user, ct);
+    const wantVp = ctx.query.vp === '1';
+    const ownVp = wantVp && !mgr && !!ctx.user && !!activeVp(ct.id, ctx.user.uid);
+    return ok(standings(ct, ctx.user, {
+      // full / 全量 VP 榜单仅管理成员可用；普通用户只能看自己的 VP 提交并沿用隐藏/封榜规则。
+      forceFull: mgr && ctx.query.full === '1',
+      vpMode: wantVp && (mgr || ownVp),
+      vpUid: ownVp ? ctx.user.uid : 0,
+    }));
   });
 
   r.post('/api/contests/:cid/vp/start', ctx => {

@@ -55,6 +55,7 @@ export default function Paintboard() {
   const stoppedRef = useRef(false);
   const hadConnectionRef = useRef(false);
   const connectRef = useRef(null);
+  const drawRafRef = useRef(0);
 
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -96,10 +97,21 @@ export default function Paintboard() {
     ctx.putImageData(imageDataRef.current, 0, 0);
   }, []);
 
+  // Coalesce bursts of pixel events into one animation frame: each redraw
+  // rewrites all 3.75M board bytes, so per-event draws make rapid painting lag.
+  const scheduleDraw = useCallback(() => {
+    if (drawRafRef.current) return;
+    drawRafRef.current = requestAnimationFrame(() => {
+      drawRafRef.current = 0;
+      draw();
+    });
+  }, [draw]);
+
   const handleMessage = useCallback(ev => {
     if (typeof ev.data === 'string') return;
     const b = new Uint8Array(ev.data);
     let i = 0;
+    let dirty = false;
     while (i < b.length) {
       const op = b[i];
       if (op === OP_EVENT && i + 7 <= b.length) {
@@ -114,7 +126,7 @@ export default function Paintboard() {
           boardRef.current[idx + 2] = b[i + 6];
           // Stamp this pixel so an in-flight snapshot cannot roll it back.
           pixelGenRef.current[y * BOARD_W + x] = ++genRef.current;
-          draw();
+          dirty = true;
         }
         i += 7;
       } else if (op === OP_RESULT && i + 3 <= b.length) {
@@ -128,7 +140,8 @@ export default function Paintboard() {
         i += 1;
       } else break;
     }
-  }, [draw]);
+    if (dirty) scheduleDraw();
+  }, [scheduleDraw]);
 
   // Bind the paint token to this socket once (21 bytes) so every later paint
   // packet can omit the 16-byte token and 3-byte uid. Re-send after each
@@ -178,11 +191,11 @@ export default function Paintboard() {
     }
   }, [draw, toast]);
 
-  // Exponential backoff for the paint socket, matching the global WS client.
+  // Exponential backoff for the paint socket, capped so recovery stays quick.
   // connectRef keeps the timer pointed at the latest connect closure.
   const scheduleReconnect = useCallback(() => {
     if (stoppedRef.current || reconnectTimerRef.current) return;
-    const delay = Math.min(30000, 1000 * 2 ** retriesRef.current++);
+    const delay = Math.min(5000, 500 * 2 ** retriesRef.current++);
     reconnectTimerRef.current = setTimeout(() => {
       reconnectTimerRef.current = null;
       connectRef.current?.();
@@ -226,12 +239,29 @@ export default function Paintboard() {
 
   useEffect(() => {
     stoppedRef.current = false;
+    retriesRef.current = 0;
     loadBoard();
     connect();
+    // Background tabs throttle timers; retry as soon as the tab is visible or
+    // the network returns rather than waiting out the backoff delay.
+    const wake = () => {
+      if (stoppedRef.current || document.visibilityState === 'hidden') return;
+      if (!wsRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+        connectRef.current?.();
+      }
+    };
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
       stoppedRef.current = true;
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
+      cancelAnimationFrame(drawRafRef.current);
+      drawRafRef.current = 0;
       const ws = wsRef.current;
       wsRef.current = null;
       try { ws?.close(); } catch { /* ignore */ }

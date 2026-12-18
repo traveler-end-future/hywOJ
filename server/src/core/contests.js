@@ -33,11 +33,20 @@ export function isContestManager(cid, uid) {
 }
 
 // Management view for a contest: super/contest-perm admins, owner, and contest managers.
+// 注意：全局管理员拥有管理视图权限，但不属于本场管理组，仍可报名参赛。
 export function isContestManagerView(user, ct) {
   if (!user) return false;
   if (isSuperUser(user) || hasPerm(user, 'contest')) return true;
   if (ct && Number(user.uid) === Number(ct.owner_uid)) return true;
   return ct ? isContestManager(ct.id, user.uid) : false;
+}
+
+// 是否属于本场管理成员（举办者或管理组名单成员）：只有这类用户不能报名参赛。
+export function isContestManagementMember(ct, uid) {
+  if (!ct) return false;
+  const u = intOr(uid);
+  if (u <= 0) return false;
+  return Number(ct.owner_uid) === u || isContestManager(ct.id, u);
 }
 
 // ---------- Signup / invite-only contest ----------
@@ -86,7 +95,7 @@ export function signupContest(cid, user, code = '') {
   const uid = intOr(user.uid);
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
   if (!ct) return [false, '比赛不存在'];
-  if (Number(ct.owner_uid) === uid || isContestManager(cid, uid)) return [false, '你是本场比赛的管理成员，不能报名参赛'];
+  if (isContestManagementMember(ct, uid)) return [false, '你是本场比赛的管理成员，不能报名参赛'];
   if (isSignedUp(cid, uid)) return [false, '你已经报名本场比赛了'];
   if (intOr(ct.invite_only)) {
     let want = String(ct.invite_code || '').trim().toLowerCase();
@@ -208,6 +217,26 @@ export function contestScores(ct) {
   pids.forEach((pid, i) => { const n = parseInt(raw[i], 10); out[pid] = Number.isFinite(n) ? Math.max(0, Math.min(100000, n)) : 100; });
   return out;
 }
+// 公开比赛对象的白名单字段：绝不包含邀请码等管理侧秘密。
+// 邀请码只通过 /api/contests/:cid/managers（管理成员）返回。
+const CONTEST_PUBLIC_FIELDS = [
+  'id', 'owner_uid', 'title', 'description', 'start_time', 'end_time', 'problem_ids',
+  'created_at', 'domain', 'rule', 'problem_scores', 'freeze_time', 'penalty_min',
+  'leduo_decay', 'leduo_floor', 'cf_submit_penalty', 'cf_time_penalty', 'cf_min_ratio',
+  'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
+  'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup',
+];
+
+export function publicContest(ct) {
+  if (!ct) return ct;
+  const out = {};
+  for (const k of CONTEST_PUBLIC_FIELDS) if (ct[k] !== undefined) out[k] = ct[k];
+  // listContests 会附带 owner_name / phase 等展示字段，按需保留。
+  if (ct.owner_name !== undefined) out.owner_name = ct.owner_name;
+  if (ct.phase !== undefined) out.phase = ct.phase;
+  return out;
+}
+
 export function contestSettings(ct) {
   const clampF = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
   return {
@@ -270,19 +299,34 @@ export function strictBest(subs, full) {
   return Math.min(full, Math.round(sum));
 }
 
-export function standings(ct, user, { forceFull = false, vpMode = false } = {}) {
+export function standings(ct, user, { forceFull = false, vpMode = false, vpUid = 0 } = {}) {
   const s = contestSettings(ct);
   const now = nowStr();
+  const ownVpUid = vpMode ? (Number(vpUid) || 0) : 0;
   let [mode, note] = forceFull ? ['full', ''] : contestBoardMode(ct, user, now);
   const hidden = mode === 'hidden';
   const starts = {};
-  const allRows = db.prepare('SELECT * FROM submissions WHERE contest_id=? AND COALESCE(vp,0)>0 ORDER BY id').all(ct.id)
-    .concat(db.prepare('SELECT * FROM submissions WHERE contest_id=? AND COALESCE(vp,0)=0 ORDER BY id').all(ct.id));
+  const allRows = ownVpUid
+    ? (() => {
+        const ids = db.prepare('SELECT id FROM vp_sessions WHERE contest_id=? AND uid=?').all(ct.id, ownVpUid).map(r => Number(r.id));
+        if (!ids.length) return [];
+        return db.prepare(`SELECT * FROM submissions WHERE contest_id=? AND COALESCE(vp,0) IN (${ids.map(() => '?').join(',')}) ORDER BY id`).all(ct.id, ...ids);
+      })()
+    : db.prepare('SELECT * FROM submissions WHERE contest_id=? AND COALESCE(vp,0)>0 ORDER BY id').all(ct.id)
+      .concat(db.prepare('SELECT * FROM submissions WHERE contest_id=? AND COALESCE(vp,0)=0 ORDER BY id').all(ct.id));
   let rows = allRows; const pending = new Set();
   if (vpMode) {
-    const sess = new Map(db.prepare('SELECT * FROM vp_sessions WHERE contest_id=?').all(ct.id).map(r => [r.id, r]));
+    const sessRows = ownVpUid
+      ? db.prepare('SELECT * FROM vp_sessions WHERE contest_id=? AND uid=?').all(ct.id, ownVpUid)
+      : db.prepare('SELECT * FROM vp_sessions WHERE contest_id=?').all(ct.id);
+    const sess = new Map(sessRows.map(r => [Number(r.id), r]));
     for (const r of allRows) { const ss = sess.get(Number(r.vp) || 0); if (ss && !starts[r.uid]) starts[r.uid] = ss.start_at; }
-    mode = 'full'; note = '';
+    if (ownVpUid) {
+      // 普通用户的 VP 榜单只含自己的 VP 提交，并沿用同一隐藏/封榜规则。
+      if (mode === 'frozen') rows = rows.filter(r => String(r.created_at || '') <= s.freeze_time);
+    } else {
+      mode = 'full'; note = '';
+    }
   } else {
     rows = allRows.filter(r => !r.vp);
     if (mode === 'frozen') {
@@ -372,7 +416,7 @@ export function listContests(user, { page = 1, size = 20 } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   let rows = db.prepare(`SELECT c.*, u.username AS owner_name FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid ORDER BY c.start_time DESC,c.id DESC`).all();
   if (!user || !hasPerm(user, 'contest')) rows = rows.filter(c => (c.domain || 'public') === 'public');
-  return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => ({ ...c, phase: contestPhase(c) })) };
+  return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c) })) };
 }
 
 export function getContest(user, cid) {

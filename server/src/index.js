@@ -5,7 +5,7 @@ import zlib from 'node:zlib';
 import { db, initDb } from './db.js';
 import { HOST, PORT, WEB_DIST, MAX_SMALL_BODY, MAX_CHUNK_BODY, MAX_LOGIN_BODY } from './config.js';
 import { parseCookies, nowStr, esc, ValueError } from './util.js';
-import { currentUser, clientIp, ipBanned, isSenior, hasAnyPerm, userLevel, cookieHeader } from './auth.js';
+import { currentUser, clientIp, ipBanned, isSenior, hasAnyPerm, userLevel, cookieHeader, hasPerm } from './auth.js';
 import { Router, HttpError, ok, fail } from './routes/router.js';
 import { registerCoreRoutes } from './routes/core.js';
 import { registerProblemRoutes } from './routes/problems.js';
@@ -318,9 +318,14 @@ const server = http.createServer(async (req, res) => {
   if (RATE_LIMIT && !pathname.startsWith('/assets/') && !pathname.startsWith('/static/') &&
       !pathname.startsWith('/katex/') && !pathname.startsWith('/codemirror/') &&
       !pathname.startsWith('/paint-api/') && !pathname.startsWith('/cap-api/') &&
-      !pathname.startsWith('/api/cap/') && !pathname.startsWith('/upload/') && !rateAllowed(ip)) {
-    return send(res, 429, '请求过于频繁：每个 IP 每秒最多 10 个请求，请稍后再试。\n',
-      { 'Retry-After': '1', 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
+      !pathname.startsWith('/api/cap/') && !pathname.startsWith('/upload/')) {
+    // 管理员（超管 / 高管 / 任意管理权限）不受每 IP 限流约束。
+    const rateUser = currentUser(req);
+    const isAdminUser = !!rateUser && ['admin', 'senior', 'super'].includes(userLevel(rateUser));
+    if (!isAdminUser && !rateAllowed(ip)) {
+      return send(res, 429, '请求过于频繁：每个 IP 每秒最多 10 个请求，请稍后再试。\n',
+        { 'Retry-After': '1', 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
+    }
   }
 
   // Node paintboard: served in-process under the same-origin /paint-api prefix.
@@ -443,8 +448,14 @@ server.on('upgrade', (req, socket, head) => {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
   catch { socket.destroy(); return; }
-  if (url.pathname === '/paint-api/api/paintboard/ws') handlePaintboardUpgrade(req, socket, head, url);
-  else if (url.pathname === '/api/ws') wsHub.handleUpgrade(req, socket, head);
+  if (url.pathname === '/paint-api/api/paintboard/ws') {
+    let admin = false;
+    try {
+      const user = currentUser(req);
+      admin = !!(user && hasPerm(user, 'paint'));
+    } catch { admin = false; }
+    handlePaintboardUpgrade(req, socket, head, url, { admin });
+  } else if (url.pathname === '/api/ws') wsHub.handleUpgrade(req, socket, head);
   else socket.destroy();
 });
 

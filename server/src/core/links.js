@@ -15,6 +15,8 @@ const QUICK_LINK = {
 
 const cache = new Map();
 
+export function clearQuickLinkCache() { cache.clear(); }
+
 // Returns { label, text, url } or null when the target does not exist.
 export function resolveQuickLink(type, id) {
   const spec = QUICK_LINK[String(type || '').toLowerCase()];

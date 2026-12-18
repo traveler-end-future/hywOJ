@@ -80,14 +80,14 @@ hywOJ 主站接口（非代理），需登录。返回 `{ "access_key": "...", "
 | `POST /api/admin/paint/enable` / `disable` | 启用 / 关闭画板（数据保留） |
 | `POST /api/admin/paint/reset` | 清零画布与 Token 并重建默认图案 |
 | `POST /api/admin/paint/keys/batch` | `{ "uids": [1,2,3] }` 批量获取/签发 Access Key，最多 200 个；已有有效 Key 原样复用，新签发的为 UUID |
-| `POST /api/admin/paint/pixels` | `{ "pixels": [[x,y,r,g,b], ...] }` 管理端绘制，**无 Token、无冷却**，一次最多 10000 像素；写入后同样向所有连接广播 `0xFA` |
+| `POST /api/admin/paint/pixels` | `{ "pixels": [[x,y,r,g,b], ...] }` 管理端批量绘制接口，**无 Token、无冷却**，一次最多 10000 像素；写入后同样向所有连接广播 `0xFA`（管理面板页面改用 WS 管理连接直接发送 `0xFE` 帧） |
 
 ## 4. WebSocket 协议
 
 ### 4.1 连接
 
 - 地址：`ws(s)://<host>/paint-api/api/paintboard/ws`
-- 无查询参数。连接建立后服务端周期性发送 `0xFC` Ping，客户端须回复 `0xFB` Pong。
+- 无查询参数。连接建立后服务端周期性发送 `0xFC` Ping，客户端须回复 `0xFB` Pong。跨站 `Origin` 的握手会被拒绝（`403`）。
 - 同一连接可连续发送多个包（字节流顺序拼接），服务端逐包解析。
 - **单包大小上限 128 KB（131072 字节）**：服务端按此值限制单条 WebSocket 消息，超过时以关闭码 `1009` 断开连接。实际协议包远小于此上限（认证 21 字节、绘画 8 字节、事件 7 字节、结果 3 字节）。
 - 为节省带宽，协议采用**连接级鉴权**：Token 只发送一次并绑定到连接，之后每个绘画包**不再重复携带 Token 和 UID**。绘画包 8 字节、事件 7 字节、结果 3 字节。
@@ -103,6 +103,8 @@ hywOJ 主站接口（非代理），需登录。返回 `{ "access_key": "...", "
 | 5 | 16 | bytes | Token（UUID 原始 16 字节） |
 
 认证成功前发送的绘画包返回 `0xED`（INVALID_TOKEN）。
+
+> 管理员连接：若 WebSocket 握手携带的同源会话 Cookie 拥有「绘版管理」权限（`bit11`），该连接会被直接标记为管理员连接，可跳过 `0xFD` 认证帧直接发送 `0xFE` 绘画包，且不受 1 秒冷却限制（仍返回 `0xFF` 结果帧并广播 `0xFA`）。握手会校验 `Origin`，跨站连接返回 `403`。
 
 **绘画 `0xFE`**（共 8 字节）
 
