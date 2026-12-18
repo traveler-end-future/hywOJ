@@ -55,10 +55,31 @@ export default function PaintAdminTools({ enabled }) {
   const [uidText, setUidText] = useState('');
   const [batch, setBatch] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [imgFile, setImgFile] = useState(null);
+  const [imgMeta, setImgMeta] = useState(null);
+  const [imgPreview, setImgPreview] = useState('');
+  const [imgScale, setImgScale] = useState('100');
+  const [imgX, setImgX] = useState('');
+  const [imgY, setImgY] = useState('');
+  const [imgImporting, setImgImporting] = useState(false);
+  const [imgProgress, setImgProgress] = useState('');
+  const imgAbortRef = useRef(false);
 
   const colorRgb = useMemo(() => hexToRgb(color), [color]);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const imgTarget = useMemo(() => {
+    if (!imgMeta) return null;
+    const scale = Math.max(1, Math.min(400, parseFloat(imgScale) || 100)) / 100;
+    let width = Math.max(1, Math.round(imgMeta.width * scale));
+    let height = Math.max(1, Math.round(imgMeta.height * scale));
+    const fit = Math.min(1, BOARD_W / width, BOARD_H / height);
+    width = Math.max(1, Math.floor(width * fit));
+    height = Math.max(1, Math.floor(height * fit));
+    return { width, height, shrunk: fit < 1 };
+  }, [imgMeta, imgScale]);
+
+  useEffect(() => () => { if (imgPreview) URL.revokeObjectURL(imgPreview); }, [imgPreview]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -211,6 +232,7 @@ export default function PaintAdminTools({ enabled }) {
       cancelAnimationFrame(flushRafRef.current);
       flushRafRef.current = 0;
       paintQueueRef.current = [];
+      imgAbortRef.current = true;
       const ws = wsRef.current;
       wsRef.current = null;
       try { ws?.close(); } catch { /* ignore */ }
@@ -260,6 +282,7 @@ export default function PaintAdminTools({ enabled }) {
   }
 
   function onCanvasDown(ev) {
+    if (imgImporting) return;
     if (panMode) return;
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     ev.preventDefault();
@@ -274,7 +297,7 @@ export default function PaintAdminTools({ enabled }) {
   function onCanvasMove(ev) {
     const p = toBoardCoords(ev);
     setHover(p.x >= 0 && p.y >= 0 && p.x < BOARD_W && p.y < BOARD_H ? p : null);
-    if (!pan || panMode) return;
+    if (imgImporting || !pan || panMode) return;
     // Only paint when crossing into a new pixel. Keep the last painted pixel
     // in a ref so dragging does not trigger a React render per pixel.
     if (lastPixRef.current && p.x === lastPixRef.current.x && p.y === lastPixRef.current.y) return;
@@ -294,6 +317,171 @@ export default function PaintAdminTools({ enabled }) {
   function onViewportMove(ev) {
     if (!pan?.viewport) return;
     setOffset({ x: pan.ox + (ev.clientX - pan.px), y: pan.oy + (ev.clientY - pan.py) });
+  }
+
+  async function onPickImage(e) {
+    const f = e.target.files?.[0] || null;
+    if (imgImporting) { e.target.value = ''; return; }
+    setImgProgress('');
+    if (!f) { setImgFile(null); setImgMeta(null); setImgPreview(''); return; }
+    if (!/^image\//.test(f.type) && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)) {
+      toast('请选择 PNG / JPEG / WebP / GIF / BMP 图片文件', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (f.size > 20 * 1024 * 1024) {
+      toast('图片过大（最多 20MB）', 'error');
+      e.target.value = '';
+      return;
+    }
+    const url = URL.createObjectURL(f);
+    try {
+      const im = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('图片无法解码'));
+        el.src = url;
+      });
+      if (!im.naturalWidth || !im.naturalHeight) throw new Error('图片尺寸无效');
+      if (im.naturalWidth > 12000 || im.naturalHeight > 12000) throw new Error('图片尺寸过大（每边最多 12000 像素）');
+      setImgFile(f);
+      setImgMeta({ name: f.name, width: im.naturalWidth, height: im.naturalHeight });
+      setImgPreview(url);
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      setImgFile(null); setImgMeta(null); setImgPreview('');
+      e.target.value = '';
+      toast('读取图片失败：' + err.message, 'error');
+    }
+  }
+
+  async function decodeLocalImage(file, tw, th) {
+    const off = document.createElement('canvas');
+    off.width = tw; off.height = th;
+    const ctx = off.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    let bitmap = null;
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(file, { resizeWidth: tw, resizeHeight: th, resizeQuality: 'high' });
+        ctx.drawImage(bitmap, 0, 0, tw, th);
+      } catch { bitmap = null; }
+    }
+    if (bitmap) { bitmap.close?.(); return ctx.getImageData(0, 0, tw, th).data; }
+    const url = URL.createObjectURL(file);
+    try {
+      const el = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('图片解码失败'));
+        img.src = url;
+      });
+      ctx.drawImage(el, 0, 0, tw, th);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return ctx.getImageData(0, 0, tw, th).data;
+  }
+
+  function waitWsDrain(ws) {
+    return new Promise(resolve => {
+      const check = () => {
+        if (imgAbortRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return resolve();
+        if (ws.bufferedAmount <= 512 * 1024) return resolve();
+        setTimeout(check, 20);
+      };
+      check();
+    });
+  }
+
+  async function importLocalImage() {
+    if (!imgFile || !imgMeta || !imgTarget) { toast('请先选择本地图片', 'error'); return; }
+    if (!enabledRef.current) { toast('请先启用画板', 'error'); return; }
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) { toast('连接尚未就绪，请稍后再试', 'error'); return; }
+    const { width: tw, height: th } = imgTarget;
+    const rawX = imgX === '' ? NaN : Number(imgX);
+    const rawY = imgY === '' ? NaN : Number(imgY);
+    let ox = Number.isFinite(rawX) ? Math.round(rawX) : Math.floor((BOARD_W - tw) / 2);
+    let oy = Number.isFinite(rawY) ? Math.round(rawY) : Math.floor((BOARD_H - th) / 2);
+    ox = Math.max(0, Math.min(BOARD_W - tw, ox));
+    oy = Math.max(0, Math.min(BOARD_H - th, oy));
+    const total = tw * th;
+    const CHUNK = 2000; // 2000 × 8B = 16KB，远低于服务端 128KB 单帧上限
+    let buf = new Uint8Array(CHUNK * 8);
+    let bufPixels = 0;
+    let changed = 0;
+    let processed = 0;
+    imgAbortRef.current = false;
+    setImgImporting(true);
+    setImgProgress(`正在解码图片：${tw}×${th}…`);
+    try {
+      const rgba = await decodeLocalImage(imgFile, tw, th);
+      if (imgAbortRef.current) throw new Error('已取消');
+      const board = boardRef.current;
+      const flushChunk = async () => {
+        if (!bufPixels) return;
+        if (imgAbortRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) throw new Error('连接已断开或已取消');
+        const payload = buf.subarray(0, bufPixels * 8);
+        buf = new Uint8Array(CHUNK * 8);
+        const count = bufPixels;
+        bufPixels = 0;
+        try { ws.send(payload); } catch { throw new Error('发送失败，请检查连接'); }
+        changed += count;
+        setImgProgress(`正在绘制：已处理 ${processed}/${total} 像素，已发送 ${changed} 像素（${Math.floor(100 * processed / Math.max(1, total))}%）`);
+        await waitWsDrain(ws);
+        await new Promise(r => setTimeout(r, 0));
+      };
+      for (let y = 0; y < th; y++) {
+        if (imgAbortRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) throw new Error('连接已断开或已取消');
+        const by = oy + y;
+        for (let x = 0; x < tw; x++) {
+          const bx = ox + x;
+          const si = (y * tw + x) * 4;
+          processed++;
+          const a = rgba[si + 3];
+          if (!a) continue;
+          let r = rgba[si], g = rgba[si + 1], b = rgba[si + 2];
+          const di = (by * BOARD_W + bx) * 3;
+          if (a !== 255) {
+            const inv = 255 - a;
+            r = Math.round((r * a + board[di] * inv) / 255);
+            g = Math.round((g * a + board[di + 1] * inv) / 255);
+            b = Math.round((b * a + board[di + 2] * inv) / 255);
+          }
+          if (board[di] === r && board[di + 1] === g && board[di + 2] === b) continue;
+          const o = bufPixels * 8;
+          const packed = ((by << 12) | bx) >>> 0;
+          buf[o] = OP_PAINT;
+          buf[o + 1] = packed & 0xff;
+          buf[o + 2] = (packed >>> 8) & 0xff;
+          buf[o + 3] = (packed >>> 16) & 0xff;
+          buf[o + 4] = r; buf[o + 5] = g; buf[o + 6] = b;
+          buf[o + 7] = reqIdRef.current++ & 0xff;
+          bufPixels++;
+          if (bufPixels >= CHUNK) await flushChunk();
+        }
+      }
+      await flushChunk();
+      if (changed) {
+        setImgProgress(`完成：位置 (${ox}, ${oy})，尺寸 ${tw}×${th}，共绘制 ${changed} 像素`);
+        toast(`已绘制到画板（${tw}×${th}）`, 'success');
+      } else {
+        setImgProgress(`完成：目标区域已与图片一致（${tw}×${th}，无需绘制）`);
+        toast('目标区域已与图片一致', 'success');
+      }
+    } catch (e) {
+      if (imgAbortRef.current) {
+        setImgProgress(`已停止导入：已发送 ${changed} 像素`);
+        toast('已停止导入', 'success');
+      } else {
+        setImgProgress('绘制失败：' + (e?.message || '未知错误'));
+        toast('绘制失败：' + (e?.message || '未知错误'), 'error');
+      }
+    } finally {
+      setImgImporting(false);
+    }
   }
 
   async function doBatch() {
@@ -355,6 +543,50 @@ export default function PaintAdminTools({ enabled }) {
           onPointerDown={onCanvasDown} onPointerMove={onCanvasMove}
           onPointerUp={onCanvasUp} onPointerLeave={onCanvasUp} />
       </div>
+
+      <Card title="导入本地图片" extra={<span className="meta">浏览器本地读取 · 经绘版 WebSocket 管理连接逐块绘制</span>}>
+        <div className="meta" style={{ marginBottom: 10 }}>
+          选择本地图片（PNG / JPEG / WebP / GIF / BMP，最多 20MB、每边最多 12000 像素），按缩放比例绘制到画板；超出画板时自动等比例缩小。
+          透明像素不绘制，半透明像素按当前画板颜色混合。位置留空则居中，填写左上角 X / Y 可指定位置；绘制期间请保持管理连接在线。
+        </div>
+        <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
+          <label className="field" style={{ margin: 0 }}>
+            <span>本地图片</span>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+              disabled={imgImporting} onChange={onPickImage} />
+          </label>
+          <label className="field" style={{ margin: 0, width: 130 }}>
+            <span>缩放（%）</span>
+            <input className="input" type="number" min="1" max="400" value={imgScale}
+              disabled={imgImporting} onChange={e => setImgScale(e.target.value)} />
+          </label>
+          <label className="field" style={{ margin: 0, width: 120 }}>
+            <span>左上角 X</span>
+            <input className="input" type="number" value={imgX} placeholder="居中"
+              disabled={imgImporting} onChange={e => setImgX(e.target.value)} />
+          </label>
+          <label className="field" style={{ margin: 0, width: 120 }}>
+            <span>左上角 Y</span>
+            <input className="input" type="number" value={imgY} placeholder="居中"
+              disabled={imgImporting} onChange={e => setImgY(e.target.value)} />
+          </label>
+          <button className="btn primary" disabled={!imgFile || !imgMeta || !imgTarget || imgImporting}
+            onClick={importLocalImage}>{imgImporting ? '绘制中…' : '绘制到画板'}</button>
+          {imgImporting
+            ? <button className="btn danger" onClick={() => { imgAbortRef.current = true; }}>停止</button>
+            : (imgFile && <button className="btn ghost" onClick={() => { setImgScale('100'); setImgX(''); setImgY(''); }}>重置参数</button>)}
+        </div>
+        {imgMeta && imgTarget && <div className="row wrap" style={{ gap: 12, marginTop: 10, alignItems: 'center' }}>
+          {imgPreview && <img src={imgPreview} alt="本地图片预览"
+            style={{ maxWidth: 180, maxHeight: 80, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface-2)', objectFit: 'contain' }} />}
+          <div className="meta">
+            {imgMeta.name} · 原图 {imgMeta.width}×{imgMeta.height} → 目标 {imgTarget.width}×{imgTarget.height}
+            {imgTarget.shrunk ? '（已按画板大小自动缩小）' : ''}
+            {imgTarget.width * imgTarget.height > 200000 ? ' · 像素较多，发送需要一些时间' : ''}
+          </div>
+        </div>}
+        {imgProgress && <div className="meta" style={{ marginTop: 8 }}>{imgProgress}</div>}
+      </Card>
 
       <Card title="批量获取 Access Key" extra={<button className="btn sm" onClick={copyAll}>复制全部</button>}>
         <div className="meta" style={{ marginBottom: 10 }}>
