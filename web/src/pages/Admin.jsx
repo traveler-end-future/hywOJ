@@ -761,7 +761,7 @@ export default function Admin() {
       {tab === 'cap' && <div>
         <Card title="Cap 人机验证" extra={<button className="btn sm" onClick={() => loadTab('cap')}>刷新状态</button>}>
           <p className="meta" style={{ marginTop: 0 }}>
-            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 1 小时通行证；已登录管理员免验证，Cap 服务不可用时自动放行。
+            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 1 小时通行证；登录/注册/发帖/工单/评论/题目/上传导入等写操作还要再点一次 Cap（10 分钟通行证）。已登录管理员免无感门，Cap 服务不可用时自动放行。
             widget 与 wasm 由本站自托管，challenge / redeem 由后端同源转发，Cap 端口无需对公网开放。
           </p>
           {capInfo ? <>

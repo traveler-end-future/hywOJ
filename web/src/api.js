@@ -1,3 +1,5 @@
+import { CAP_ACTION_CODE, ensureCapAction } from './capAction.js';
+
 const TOKEN_KEY = 'hywoj_token';
 let gateRedirecting = false;
 
@@ -24,6 +26,11 @@ export async function api(path, options = {}) {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // 敏感操作需要先点一下 Cap：弹出点击验证，成功后自动重放原请求。
+    if (data.code === CAP_ACTION_CODE && !options._capActionRetried) {
+      const passed = await ensureCapAction();
+      if (passed) return api(path, { ...options, _capActionRetried: true });
+    }
     // Carry the HTTP status so pages can show a precise state (e.g. 403 -> permission denied)
     // instead of an endless loading indicator.
     const err = new Error(data.error || `请求失败 (${res.status})`);

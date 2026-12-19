@@ -20,6 +20,7 @@ import { registerPaintRoutes } from './routes/paint.js';
 import { registerCapRoutes } from './routes/cap.js';
 import {
   capGateEnabled, capExempt, capdAvailable, proxyCapAction, gatePageHtml, capConfig, verifyPass,
+  needsCapAction, verifyActionPass,
 } from './capgate.js';
 import { migrateLegacyAccessKeys } from './core/paint.js';
 import { registerTeamRoutes } from './routes/teams.js';
@@ -315,6 +316,15 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // 敏感操作的点击 Cap：全站无感门之外再要一次「点一下确认是真人」的短期通行证。
+  // Cap 服务不可用时同样放行，避免服务抖动把登录/发帖等操作全卡死。
+  if (needsCapAction(req.method, pathname) && capGateEnabled() && await capdAvailable()) {
+    const cookies = parseCookies(req.headers.cookie);
+    if (!verifyActionPass(cookies.oj_cap_action, req.headers['user-agent'])) {
+      return sendJson(res, 403, { error: '请先完成点击人机验证', code: 'CAP_ACTION_REQUIRED' }, {}, req);
+    }
+  }
+
   if (RATE_LIMIT && !pathname.startsWith('/assets/') && !pathname.startsWith('/static/') &&
       !pathname.startsWith('/katex/') && !pathname.startsWith('/codemirror/') &&
       !pathname.startsWith('/paint-api/') && !pathname.startsWith('/cap-api/') &&
@@ -356,6 +366,19 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { code: 200, data: { token: issueToken(uid, clientIp(req)) } });
     }
     return send(res, 404, 'Not found', { 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
+  }
+
+  // 站点图标位于 dist 根目录，不在 /assets//static/ 前缀下；此前直接落到 SPA 回退，
+  // 浏览器拿到的是 index.html，导致非缓存页面标签页只显示默认地球图标。
+  if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/favicon.svg' || pathname === '/favicon.ico')) {
+    const icon = path.join(WEB_DIST, pathname === '/favicon.ico' ? 'favicon.ico' : 'favicon.svg');
+    if (fs.existsSync(icon)) {
+      if (serveFile(req, res, icon, undefined, 7 * 24 * 60 * 60)) return;
+    } else if (pathname === '/favicon.ico') {
+      res.writeHead(302, { Location: '/favicon.svg', 'Cache-Control': 'public, max-age=86400' });
+      res.end();
+      return;
+    }
   }
 
   // Static assets. The request path is percent-decoded above, but URL

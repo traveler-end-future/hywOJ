@@ -1235,3 +1235,46 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
   background: color-mix(in srgb, var(--primary) 10%, var(--glass-bg));
   border-color: color-mix(in srgb, var(--primary) 34%, var(--glass-border));
 }
+
+/* ---------- 点击 Cap 验证 ---------- */
+.cap-click {
+  min-height: 96px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.cap-click-widget {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 68px;
+}
+.cap-click-widget cap-widget { max-width: 100%; }
+.cap-click .err-text { color: var(--danger, #dc2626); }
+
+/* 本地图片预览：棋盘格底显示透明区域 */
+.img-preview-box {
+  width: 280px;
+  height: 104px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--surface-2);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--text) 10%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--text) 10%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--text) 10%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--text) 10%, transparent) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+.img-preview-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}

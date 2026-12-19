@@ -11,6 +11,59 @@ import { hasPerm } from '../auth.js';
 const uploads = new Map();
 const TTL = 2 * 3600 * 1000;
 
+// 自然排序：数字段按数值比较（2 排在 10 前面），其余按字典序。
+// 兼容纯数字文件名，也让 foo/bar 这类名字有稳定顺序。
+export function naturalCompare(a, b) {
+  const re = /(\d+)|(\D+)/g;
+  const ax = String(a).match(re) || [];
+  const bx = String(b).match(re) || [];
+  for (let i = 0; i < Math.max(ax.length, bx.length); i++) {
+    const x = ax[i], y = bx[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const d = Number(x) - Number(y);
+      if (d) return d;
+      if (x.length !== y.length) return x.length - y.length;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+// 从压缩包条目里按「同名」配对输入与输出：
+//   foo.in + foo.out / foo.ans -> 一个测试点
+// 同时兼容旧的 1.in / 1.out 数字命名。输出 .out 优先于 .ans；
+// 找不到输出时留空，和旧导入行为一致。只取文件名，忽略目录层级。
+export function parseCaseFiles(entries) {
+  const inputs = new Map();
+  const outputs = new Map();
+  for (const e of entries) {
+    if (e.isDirectory) continue;
+    const name = path.posix.basename(String(e.entryName || '').replace(/\\/g, '/'));
+    const m = name.match(/^(.+)\.(in|out|ans)$/i);
+    if (!m) continue;
+    const base = m[1];
+    const data = e.data ?? e.getData?.();
+    if (!data) continue;
+    const ext = m[2].toLowerCase();
+    if (ext === 'in') {
+      if (!inputs.has(base)) inputs.set(base, data);
+    } else if (!outputs.has(base) || ext === 'out') {
+      // 同名同时有 .out 和 .ans 时以 .out 为准
+      outputs.set(base, data);
+    }
+  }
+  return [...inputs.keys()].sort(naturalCompare).map(name => ({
+    name,
+    input: inputs.get(name),
+    output: outputs.get(name) || Buffer.alloc(0),
+    hasOutput: outputs.has(name),
+  }));
+}
+
 function purge() {
   const now = Date.now();
   for (const [token, rec] of uploads) {
@@ -74,34 +127,25 @@ export function registerUploadRoutes(r) {
       if (!p) fail('题目不存在', 404);
       const [can, msg] = canEditProblem(u, pid, p.owner_uid);
       if (!can) fail(msg, 403);
-      const zip = new AdmZip(merged);
-      const entries = zip.getEntries().filter(e => !e.isDirectory);
+      let pairs;
+      try { pairs = parseCaseFiles(new AdmZip(merged).getEntries()); }
+      catch { fail('压缩包格式错误或已损坏', 400); }
       const dir = path.join(problemDir(pid), 'data');
       fs.mkdirSync(dir, { recursive: true });
-      const parsed = [];
-      for (const e of entries) {
-        const m = e.entryName.match(/(\d+)\.(in|out)$/);
-        if (!m) continue;
-        parsed.push({ seq: parseInt(m[1], 10), ext: m[2], data: e.getData() });
-      }
-      const seqs = [...new Set(parsed.map(x => x.seq))].sort((a, b) => a - b);
       const { cfg: oldCfg } = loadCaseCfg(pid);
       const samples = oldCfg.filter(t => t.is_sample);
       for (const f of fs.readdirSync(dir)) {
-        if (/^\d+\.(in|out)$/.test(f)) fs.unlinkSync(path.join(dir, f));
+        if (/^\d+\.(in|out|ans)$/i.test(f)) fs.unlinkSync(path.join(dir, f));
       }
       const cfg = samples.map((t, i) => ({ ...t, seq: i }));
-      for (let i = 0; i < seqs.length; i++) {
+      pairs.forEach((pair, i) => {
         const seq = samples.length + i;
-        const item = { seq, is_sample: 0, time_limit: p.time_limit, memory_limit: p.memory_limit, score: 0 };
-        cfg.push(item);
-        for (const ext of ['in', 'out']) {
-          const found = parsed.find(x => x.seq === seqs[i] && x.ext === ext);
-          fs.writeFileSync(path.join(dir, `${seq}.${ext}`), found?.data ?? Buffer.alloc(0));
-        }
-      }
+        cfg.push({ seq, is_sample: 0, time_limit: p.time_limit, memory_limit: p.memory_limit, score: 0 });
+        fs.writeFileSync(path.join(dir, `${seq}.in`), pair.input);
+        fs.writeFileSync(path.join(dir, `${seq}.out`), pair.output);
+      });
       saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), cfg);
-      result = { cases: seqs.length };
+      result = { cases: pairs.length };
     } else if (kind === 'attach') {
       const pid = parseInt(ctx.body.pid, 10);
       const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);

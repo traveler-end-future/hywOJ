@@ -6,6 +6,9 @@ import { setting, setSetting } from './db.js';
 // keeps a signed, UA-bound pass cookie that lasts one hour.
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:3000';
 const PASS_TTL_MS = 60 * 60 * 1000;
+// 敏感操作（登录/注册/发帖/工单/评论/题目/上传导入）点击验证后的短期通行证。
+const ACTION_TTL_MS = 10 * 60 * 1000;
+export const ACTION_PASS_SECONDS = ACTION_TTL_MS / 1000;
 const PROBE_TIMEOUT_MS = 2500;
 const PROXY_TIMEOUT_MS = 10000;
 const HEALTH_CACHE_MS = 30000;
@@ -46,12 +49,38 @@ export function capPublicConfig() {
     secret_set: !!c.secret,
     configured: !!(c.site_key && c.secret && c.gate_secret),
     pass_hours: 1,
+    action_pass_seconds: ACTION_PASS_SECONDS,
   };
 }
 
 export function capGateEnabled() {
   const c = capConfig();
   return c.enabled && !!c.site_key && !!c.secret && !!c.gate_secret;
+}
+
+// 点击验证只需要密钥配齐；全站无感门的开关由 capGateEnabled 单独控制。
+export function capConfigured() {
+  const c = capConfig();
+  return !!(c.site_key && c.secret && c.gate_secret);
+}
+
+// 需要额外点击 Cap 的操作。GET/HEAD 一律不需要；题目与上传的写操作全部覆盖。
+const CAP_ACTION_PATHS = [
+  { method: 'POST', re: /^\/api\/auth\/(login|register)$/ },
+  { method: 'POST', re: /^\/api\/discussions$/ },
+  { method: 'POST', re: /^\/api\/discussions\/\d+\/reply$/ },
+  { method: 'POST', re: /^\/api\/tickets$/ },
+  { method: 'POST', re: /^\/api\/tickets\/\d+\/reply$/ },
+  { re: /^\/api\/problems(?:\/|$)/ },
+  { re: /^\/api\/upload(?:\/|$)/ },
+  { method: 'POST', re: /^\/api\/admin\/snapshots\/import-upload$/ },
+];
+
+export function needsCapAction(method, pathname) {
+  const m = String(method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
+  const p = String(pathname || '');
+  return CAP_ACTION_PATHS.some(x => (!x.method || x.method === m) && x.re.test(p));
 }
 
 export function capExempt(pathname) {
@@ -202,6 +231,33 @@ export function verifyPass(value, ua, secretOverride = '') {
 
 export function passCookie(value, secure = false) {
   return `oj_cap_pass=${value}; Max-Age=${PASS_TTL_MS / 1000}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+}
+
+// 点击验证通行证：短期、绑定 UA，和全站无感通行证分开存放，互不覆盖。
+export function issueActionPass(ua, secretOverride = '') {
+  const payload = { exp: Date.now() + ACTION_TTL_MS, ua: uaHash(ua), act: 1 };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyActionPass(value, ua, secretOverride = '') {
+  if (!value || typeof value !== 'string') return false;
+  const parts = value.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  const expected = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(parts[0]).digest();
+  let actual;
+  try { actual = Buffer.from(parts[1], 'base64url'); } catch { return false; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch { return false; }
+  if (!payload || payload.act !== 1 || !Number.isFinite(payload.exp) || payload.exp < Date.now()) return false;
+  if (payload.ua && payload.ua !== uaHash(ua)) return false;
+  return true;
+}
+
+export function actionPassCookie(value, secure = false) {
+  return `oj_cap_action=${value}; Max-Age=${ACTION_PASS_SECONDS}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 export async function verifyToken(token) {

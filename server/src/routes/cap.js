@@ -3,6 +3,7 @@ import { isSuperUser } from '../auth.js';
 import {
   capPublicConfig, saveCapConfig, probeCap, checkSiteKey, enableCap, disableCap,
   verifyToken, issuePass, passCookie, normalizeEndpoint, capConfig,
+  issueActionPass, actionPassCookie, ACTION_PASS_SECONDS,
 } from '../capgate.js';
 
 function superOnly(ctx) {
@@ -27,6 +28,16 @@ export function registerCapRoutes(r) {
     if (!(await verifyToken(token))) fail('人机验证未通过，请重试', 403);
     const pass = issuePass(ctx.ua);
     return ok({ verified: true }, { setCookie: passCookie(pass, ctx.secure) });
+  });
+
+  // 点击 Cap：把用户点出来的 token 换成短期通行证（10 分钟），供敏感操作使用。
+  r.post('/api/cap/action-verify', async ctx => {
+    const cfg = capPublicConfig();
+    if (!cfg.configured) fail('人机验证未配置', 403);
+    const token = ctx.body && ctx.body.token;
+    if (!(await verifyToken(token))) fail('人机验证未通过，请重试', 403);
+    const pass = issueActionPass(ctx.ua);
+    return ok({ verified: true, expires_in: ACTION_PASS_SECONDS }, { setCookie: actionPassCookie(pass, ctx.secure) });
   });
 
   r.get('/api/admin/cap', async ctx => {

@@ -7,11 +7,11 @@ import { sendMessage, searchUsersForConversation, openConversationByQuery } from
 test('sendMessage pushes a message event carrying the recipient unread count', t => {
   initDb();
   const stamp = Date.now();
-  const sender = 980000000 + (stamp % 1000);
-  const receiver = sender + 1;
-  const insert = db.prepare('INSERT INTO users(uid,username,salt,password_hash) VALUES(?,?,?,?)');
-  insert.run(sender, `ws_sender_${stamp}`, 'x', 'x');
-  insert.run(receiver, `ws_receiver_${stamp}`, 'x', 'x');
+  // 不要写死 UID：显式插入 980000000 段会把 users 的 AUTOINCREMENT 序列顶到那个值，
+  // 污染生产库（测试直接读写真实 data/oj.db），导致之后注册的用户拿到奇怪的 UID。
+  const insert = db.prepare('INSERT INTO users(username,salt,password_hash) VALUES(?,?,?)');
+  const sender = Number(insert.run(`ws_sender_${stamp}`, 'x', 'x').lastInsertRowid);
+  const receiver = Number(insert.run(`ws_receiver_${stamp}`, 'x', 'x').lastInsertRowid);
 
   const original = wsHub.pushToUser;
   const pushed = [];
@@ -43,13 +43,11 @@ test('sendMessage pushes a message event carrying the recipient unread count', t
 test('searchUsersForConversation matches nickname and ranks by best match', () => {
   initDb();
   const stamp = Date.now();
-  const self = 980001000 + (stamp % 1000);
-  const a = self + 1, b = self + 2, c = self + 3;
-  const insert = db.prepare('INSERT INTO users(uid,username,nickname,salt,password_hash) VALUES(?,?,?,?,?)');
-  insert.run(self, `search_self_${stamp}`, '自己', 'x', 'x');
-  insert.run(a, `alpha_${stamp}`, '小明同学', 'x', 'x');
-  insert.run(b, `beta_${stamp}`, '小红', 'x', 'x');
-  insert.run(c, `gamma_${stamp}`, '不相关', 'x', 'x');
+  const insert = db.prepare('INSERT INTO users(username,nickname,salt,password_hash) VALUES(?,?,?,?)');
+  const self = Number(insert.run(`search_self_${stamp}`, '自己', 'x', 'x').lastInsertRowid);
+  const a = Number(insert.run(`alpha_${stamp}`, '小明同学', 'x', 'x').lastInsertRowid);
+  const b = Number(insert.run(`beta_${stamp}`, '小红', 'x', 'x').lastInsertRowid);
+  const c = Number(insert.run(`gamma_${stamp}`, '不相关', 'x', 'x').lastInsertRowid);
   try {
     // A nickname-only substring matches at least one shared character.
     const byNick = searchUsersForConversation(self, '小明', 10);
@@ -58,10 +56,10 @@ test('searchUsersForConversation matches nickname and ranks by best match', () =
     assert.ok(byNick.length <= 10, 'result capped at 10');
 
     // Exact nickname ranks above partial matches.
-    insert.run(self + 4, `exact_${stamp}`, '小明', 'x', 'x');
+    const exact = Number(insert.run(`exact_${stamp}`, '小明', 'x', 'x').lastInsertRowid);
     const ranked = searchUsersForConversation(self, '小明', 10);
     assert.equal(ranked[0].nickname, '小明', 'exact nickname ranks first');
-    db.prepare('DELETE FROM users WHERE uid=?').run(self + 4);
+    db.prepare('DELETE FROM users WHERE uid=?').run(exact);
 
     // No shared character -> no candidates; empty query -> none.
     assert.equal(searchUsersForConversation(self, '不 related zzqq', 10).filter(u => u.uid === self).length, 0);
@@ -78,11 +76,9 @@ test('searchUsersForConversation matches nickname and ranks by best match', () =
 test('openConversationByQuery resolves an exact nickname', () => {
   initDb();
   const stamp = Date.now();
-  const self = 980002000 + (stamp % 1000);
-  const peer = self + 1;
-  const insert = db.prepare('INSERT INTO users(uid,username,nickname,salt,password_hash) VALUES(?,?,?,?,?)');
-  insert.run(self, `open_self_${stamp}`, '', 'x', 'x');
-  insert.run(peer, `open_peer_${stamp}`, '唯一昵称XYZ' + stamp, 'x', 'x');
+  const insert = db.prepare('INSERT INTO users(username,nickname,salt,password_hash) VALUES(?,?,?,?)');
+  const self = Number(insert.run(`open_self_${stamp}`, '', 'x', 'x').lastInsertRowid);
+  const peer = Number(insert.run(`open_peer_${stamp}`, '唯一昵称XYZ' + stamp, 'x', 'x').lastInsertRowid);
   try {
     const res = openConversationByQuery(self, '唯一昵称XYZ' + stamp);
     assert.equal(res.uid, peer, 'exact nickname opens that peer');

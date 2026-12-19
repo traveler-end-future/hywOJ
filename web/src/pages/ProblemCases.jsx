@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { get, post, put, del } from '../api.js';
+import { api, get, post, put, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, MdEditor, LoadError } from '../components/Common.jsx';
 import { appConfirm } from '../alert.js';
@@ -16,6 +16,8 @@ export default function ProblemCases() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false });
   const [adding, setAdding] = useState(false);
+  const [zipFile, setZipFile] = useState(null);
+  const [importing, setImporting] = useState(false);
 
   const load = () => {
     setLoadError(null);
@@ -60,6 +62,33 @@ export default function ProblemCases() {
     setForm(f => ({ ...f, [key]: text }));
   }
 
+  async function importZip() {
+    if (!zipFile) { toast('请先选择 ZIP 压缩包', 'error'); return; }
+    const okConfirm = await appConfirm(
+      `导入「${zipFile.name}」会替换所有正式测试点（样例保留）。确定继续？`,
+      { title: 'ZIP 批量导入', confirmText: '开始导入' },
+    );
+    if (!okConfirm) return;
+    setImporting(true);
+    try {
+      const begin = await post('/upload/begin', {
+        kind: 'data', name: zipFile.name, size: zipFile.size,
+        chunks: Math.ceil(zipFile.size / (4 * 1024 * 1024)),
+      });
+      const chunkSize = begin.chunk_size || 4 * 1024 * 1024;
+      for (let i = 0, pos = 0; pos < zipFile.size; i++, pos += chunkSize) {
+        await api(`/upload/chunk?token=${begin.token}&index=${i}`, {
+          method: 'POST', body: zipFile.slice(pos, Math.min(pos + chunkSize, zipFile.size)),
+        });
+      }
+      const r = await post('/upload/finish', { token: begin.token, pid: Number(pid) });
+      toast(`导入完成：${r.cases || 0} 个测试点`, 'success');
+      setZipFile(null);
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setImporting(false); }
+  }
+
   const total = (cases || []).reduce((s, c) => s + (Number(c.time_limit) || 0), 0);
 
   if (loadError) return <Card title={`测试数据 #${pid}`}><LoadError error={loadError} onRetry={load} /></Card>;
@@ -102,6 +131,20 @@ export default function ProblemCases() {
         <button className="btn primary" onClick={() => adding ? addCase() : saveEdit(editing)}>{adding ? '添加' : '保存'}</button>
       </div>
     </Card>}
+
+    <Card title="ZIP 批量导入">
+      <p className="meta" style={{ marginTop: 0 }}>
+        按同名配对测试点，例如 <code>1.in</code> 与 <code>1.out</code> 或 <code>sample.in</code> 与 <code>sample.ans</code>；
+        输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留。
+      </p>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <input type="file" accept=".zip" onChange={e => setZipFile(e.target.files?.[0] || null)} />
+        <button className="btn primary" disabled={!zipFile || importing} onClick={importZip}>
+          {importing ? '导入中…' : '导入并覆盖正式测试点'}
+        </button>
+        {zipFile && <span className="meta">{zipFile.name}</span>}
+      </div>
+    </Card>
 
     <Card title="测试点列表">
       {cases?.length ? <div className="table-wrap case-list"><table className="tbl">

@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
+import fsp from 'node:fs/promises';
 import AdmZip from 'adm-zip';
 import { db, initDb } from '../db.js';
+import { writeZip } from './zipstream.js';
 import { BASE, DATA, PROBLEMS_DIR, USERS_DIR, SNAPSHOT_DIR } from '../config.js';
 import { nowStr, intOr, randomToken, ValueError } from '../util.js';
 import { rejudge, judgeQueueStatus, failStalePending } from './judge.js';
@@ -49,65 +51,104 @@ function tableNames(target) {
   return target.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(r => r.name);
 }
 
-function importTables(srcDbPath) {
+export function importTables(srcDbPath, target = db) {
   const src = new Database(srcDbPath, { readonly: true });
   try {
     const srcTables = tableNames(src);
-    const dstTables = tableNames(db);
+    const dstTables = tableNames(target);
     const common = dstTables.filter(t => srcTables.includes(t));
-    db.pragma('foreign_keys = OFF');
+    target.pragma('foreign_keys = OFF');
     try {
-      db.transaction(() => {
+      target.transaction(() => {
         for (const t of [...dstTables].reverse()) {
-          try { db.prepare(`DELETE FROM ${t}`).run(); } catch { /* ignore */ }
+          try { target.prepare(`DELETE FROM "${t}"`).run(); } catch { /* ignore */ }
         }
         for (const t of common) {
-          const dstCols = db.prepare(`PRAGMA table_info(${t})`).all().map(r => r.name);
-          const srcCols = src.prepare(`PRAGMA table_info(${t})`).all().map(r => r.name);
+          const dstCols = target.prepare(`PRAGMA table_info("${t}")`).all().map(r => r.name);
+          const srcCols = src.prepare(`PRAGMA table_info("${t}")`).all().map(r => r.name);
           const cols = dstCols.filter(c => srcCols.includes(c));
           if (!cols.length) continue;
-          const rows = src.prepare(`SELECT ${cols.map(c => `"${c}"`).join(',')} FROM ${t}`).all();
+          const rows = src.prepare(`SELECT ${cols.map(c => `"${c}"`).join(',')} FROM "${t}"`).all();
           if (!rows.length) continue;
-          const ins = db.prepare(`INSERT INTO ${t}(${cols.map(c => `"${c}"`).join(',')}) VALUES(${cols.map(() => '?').join(',')})`);
+          const ins = target.prepare(`INSERT INTO "${t}"(${cols.map(c => `"${c}"`).join(',')}) VALUES(${cols.map(() => '?').join(',')})`);
           for (const row of rows) ins.run(...cols.map(c => row[c]));
         }
-        for (const t of dstTables) {
-          try {
-            const mx = db.prepare(`SELECT COALESCE(MAX(id),0) n FROM ${t}`).get().n;
-            db.prepare('UPDATE sqlite_sequence SET seq=? WHERE name=?').run(mx, t);
-          } catch { /* no autoincrement column */ }
+        // 自增计数器必须按各表自己的主键列重置：users 的主键是 uid 而不是 id，
+        // 写死 MAX(id) 会抛错被吞掉，导致快照导入后 users 序列仍是旧库的值，
+        // 新注册用户拿到错大的 UID（甚至与已有 UID 撞车）。
+        const autoTables = target.prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE '%AUTOINCREMENT%'").all().map(r => r.name);
+        for (const t of autoTables) {
+          const pk = target.prepare(`PRAGMA table_info("${t}")`).all().find(c => c.pk)?.name;
+          if (!pk) continue;
+          const mx = target.prepare(`SELECT COALESCE(MAX("${pk}"),0) n FROM "${t}"`).get().n;
+          const upd = target.prepare('UPDATE sqlite_sequence SET seq=? WHERE name=?').run(mx, t);
+          if (!upd.changes) target.prepare('INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)').run(t, mx);
         }
       })();
-    } finally { db.pragma('foreign_keys = ON'); }
+    } finally { target.pragma('foreign_keys = ON'); }
     return common.length;
   } finally { src.close(); }
 }
 
-export async function buildSnapshot(jobId) {
-  const stamp = nowStr().replace(/[-: ]/g, '_');
-  const tmpDb = path.join(SNAPSHOT_DIR, `.snapshot_${jobId}.db`);
-  jobProgress(jobId, 5, '备份数据库…');
-  await db.backup(tmpDb);
-  jobProgress(jobId, 25, '打包题目与用户数据…');
-  const zip = new AdmZip();
-  zip.addLocalFile(tmpDb, 'data', 'oj.db');
-  for (const [dir, zipDir] of [[PROBLEMS_DIR, 'data/problems'], [USERS_DIR, 'data/users']]) {
-    if (fs.existsSync(dir)) zip.addLocalFolder(dir, zipDir);
-  }
-  const name = `hywoj_data_${new Date().toISOString().slice(0, 10)}.zip`;
-  const out = path.join(SNAPSHOT_DIR, name);
-  jobProgress(jobId, 75, '写入压缩包…');
-  zip.writeZip(out);
-  try { fs.unlinkSync(tmpDb); } catch { /* ignore */ }
-  jobProgress(jobId, 95, '清理旧快照…');
-  const files = fs.readdirSync(SNAPSHOT_DIR).filter(f => /^hywoj_data_.*\.zip$/.test(f)).sort();
-  for (const f of files.slice(0, Math.max(0, files.length - 5))) {
-    if (path.join(SNAPSHOT_DIR, f) !== out) {
-      try { fs.unlinkSync(path.join(SNAPSHOT_DIR, f)); } catch { /* ignore */ }
+async function collectSnapshotFiles(rootDir, prefix, out) {
+  async function walk(dir, rel) {
+    let ents;
+    try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    ents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const ent of ents) {
+      const full = path.join(dir, ent.name);
+      const nextRel = rel ? `${rel}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) { await walk(full, nextRel); continue; }
+      if (!ent.isFile()) continue;
+      let st;
+      try { st = await fsp.stat(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      out.push({ name: `${prefix}/${nextRel}`, path: full, size: st.size, mtime: st.mtime });
     }
   }
-  const size = fs.statSync(out).size;
-  return { name, path: out, size };
+  await walk(rootDir, '');
+}
+
+export async function buildSnapshot(jobId) {
+  const tmpDb = path.join(SNAPSHOT_DIR, `.snapshot_${jobId}.db`);
+  const name = `hywoj_data_${new Date().toISOString().slice(0, 10)}.zip`;
+  const out = path.join(SNAPSHOT_DIR, name);
+  const tmpOut = path.join(SNAPSHOT_DIR, `.${name}.${jobId}.part`);
+  try {
+    jobProgress(jobId, 5, '备份数据库…');
+    await db.backup(tmpDb);
+    jobProgress(jobId, 15, '扫描题目与用户数据…');
+    const entries = [{ name: 'data/oj.db', path: tmpDb }];
+    if (fs.existsSync(PROBLEMS_DIR)) await collectSnapshotFiles(PROBLEMS_DIR, 'data/problems', entries);
+    if (fs.existsSync(USERS_DIR)) await collectSnapshotFiles(USERS_DIR, 'data/users', entries);
+    let lastPct = -1;
+    const res = await writeZip(tmpOut, entries, {
+      level: 1,
+      onProgress: ({ index, files, doneBytes, totalBytes }) => {
+        // 25 → 92 的进度；只在百分比变化时更新任务文本，避免频繁触发无意义写入。
+        const ratio = totalBytes > 0 ? doneBytes / totalBytes : index / Math.max(1, files);
+        const pct = 25 + Math.floor(67 * ratio);
+        if (pct !== lastPct) {
+          lastPct = pct;
+          jobProgress(jobId, Math.min(92, pct), `流式打包中 ${index}/${files} 个文件…`);
+        }
+      },
+    });
+    await fsp.rename(tmpOut, out);
+    jobProgress(jobId, 95, '清理旧快照…');
+    const files = fs.readdirSync(SNAPSHOT_DIR).filter(f => /^hywoj_data_.*\.zip$/.test(f)).sort();
+    for (const f of files.slice(0, Math.max(0, files.length - 5))) {
+      if (path.join(SNAPSHOT_DIR, f) !== out) {
+        try { fs.unlinkSync(path.join(SNAPSHOT_DIR, f)); } catch { /* ignore */ }
+      }
+    }
+    return { name, path: out, size: res.size, files: res.files, compressed: res.compressed };
+  } catch (e) {
+    try { await fsp.unlink(tmpOut); } catch { /* ignore */ }
+    throw e;
+  } finally {
+    try { await fsp.unlink(tmpDb); } catch { /* ignore */ }
+  }
 }
 
 export function importSnapshot(zipPath, jobId, deleteSource = false) {
@@ -523,6 +564,11 @@ export function renumberSelected(kinds) {
         db.prepare(`UPDATE ${table} SET ${pk}=? WHERE ${pk}=?`).run(next, old + 1000000);
       }
       shifted[key] = maps[key].size;
+    }
+    // uid_reserved 只记录真实存在的 UID；历史前移的两段式 remap 偶尔会留下
+    // 负数占位（-old），这里兜底清掉，避免再次积累孤儿记录。
+    if (keys.includes('users')) {
+      try { db.prepare('DELETE FROM uid_reserved WHERE uid<=0').run(); } catch { /* ignore */ }
     }
     // 3) 自增计数器对齐到新的最大编号。
     for (const key of keys) {

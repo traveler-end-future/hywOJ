@@ -4,7 +4,9 @@ import { toast } from './alert.js';
 import { get, post } from './api.js';
 import { startWebSocket, stopWebSocket, onSocketMessage, onSocketReady } from './ws.js';
 import { AppContext, useApp } from './context.jsx';
-import { Avatar, UserTag } from './components/Common.jsx';
+import { Avatar, UserTag, Modal } from './components/Common.jsx';
+import CapClick from './components/CapClick.jsx';
+import { setCapOpener } from './capAction.js';
 import IsolineField from './components/IsolineField.jsx';
 import { ThemeProvider } from './theme/ThemeContext.jsx';
 import ThemeSwitcher from './theme/ThemeSwitcher.jsx';
@@ -379,6 +381,9 @@ export default function App() {
   // previous page stays visible under the progress bar during navigation.
   const [displayLoc, setDisplayLoc] = useState(loc);
   const [progress, setProgress] = useState(0);
+  // 敏感操作遇到 403 CAP_ACTION_REQUIRED 时，由 api.js 唤起这个点击验证弹窗。
+  const [capOpen, setCapOpen] = useState(false);
+  const capResolveRef = useRef(null);
 
   // Keep callback identities stable: consumers put toast/refresh in effect
   // dependencies, and a fresh function on every render would tear down and
@@ -403,6 +408,15 @@ export default function App() {
   }, [showToast]);
 
   useEffect(() => { refresh(); }, []);
+
+  // 让 api.js 在需要时打开点击验证弹窗；用户点完 Cap 后 resolve(true)，取消则 false。
+  useEffect(() => {
+    setCapOpener(() => new Promise(resolve => {
+      capResolveRef.current = resolve;
+      setCapOpen(true);
+    }));
+    return () => setCapOpener(null);
+  }, []);
 
   // Keep the html attribute in sync so first paint (inline script in index.html)
   // and runtime agree on the collapsed state without a flash.
@@ -631,6 +645,20 @@ export default function App() {
         </div>
 
       </div>
+
+      {capOpen && <Modal title="点击人机验证" width={460} onClose={() => {
+        setCapOpen(false);
+        const resolve = capResolveRef.current;
+        capResolveRef.current = null;
+        resolve?.(false);
+      }}>
+        <CapClick onDone={ok => {
+          setCapOpen(false);
+          const resolve = capResolveRef.current;
+          capResolveRef.current = null;
+          resolve?.(ok);
+        }} />
+      </Modal>}
     </AppContext.Provider>
     </ThemeProvider>
   );

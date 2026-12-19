@@ -63,7 +63,11 @@ export default function PaintAdminTools({ enabled }) {
   const [imgY, setImgY] = useState('');
   const [imgImporting, setImgImporting] = useState(false);
   const [imgProgress, setImgProgress] = useState('');
+  const [imgShowPreview, setImgShowPreview] = useState(true);
   const imgAbortRef = useRef(false);
+  const imgInputRef = useRef(null);
+  const previewElRef = useRef(null);
+  const overlayRef = useRef({ placement: null });
 
   const colorRgb = useMemo(() => hexToRgb(color), [color]);
   const enabledRef = useRef(enabled);
@@ -76,8 +80,14 @@ export default function PaintAdminTools({ enabled }) {
     const fit = Math.min(1, BOARD_W / width, BOARD_H / height);
     width = Math.max(1, Math.floor(width * fit));
     height = Math.max(1, Math.floor(height * fit));
-    return { width, height, shrunk: fit < 1 };
-  }, [imgMeta, imgScale]);
+    const rawX = imgX === '' ? NaN : Number(imgX);
+    const rawY = imgY === '' ? NaN : Number(imgY);
+    let x = Number.isFinite(rawX) ? Math.round(rawX) : Math.floor((BOARD_W - width) / 2);
+    let y = Number.isFinite(rawY) ? Math.round(rawY) : Math.floor((BOARD_H - height) / 2);
+    x = Math.max(0, Math.min(BOARD_W - width, x));
+    y = Math.max(0, Math.min(BOARD_H - height, y));
+    return { width, height, shrunk: fit < 1, x, y };
+  }, [imgMeta, imgScale, imgX, imgY]);
 
   useEffect(() => () => { if (imgPreview) URL.revokeObjectURL(imgPreview); }, [imgPreview]);
 
@@ -94,6 +104,23 @@ export default function PaintAdminTools({ enabled }) {
       dst[j] = src[i]; dst[j + 1] = src[i + 1]; dst[j + 2] = src[i + 2]; dst[j + 3] = 255;
     }
     ctx.putImageData(imageDataRef.current, 0, 0);
+    // 选中本地图片后，在画布上按目标位置叠加半透明预览和虚线框（不写入 boardRef）。
+    const placement = overlayRef.current.placement;
+    const pv = previewElRef.current;
+    if (placement && pv && pv.complete !== false && pv.naturalWidth) {
+      const { x, y, width, height } = placement;
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(pv, x, y, width, height);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = Math.max(2, Math.round(Math.max(width, height) / 120));
+      ctx.strokeStyle = '#2f6fe8';
+      ctx.setLineDash([16, 10]);
+      ctx.strokeRect(x + 1, y + 1, Math.max(1, width - 2), Math.max(1, height - 2));
+      ctx.restore();
+    }
   }, []);
 
   // Re-rendering the whole 2500x500 canvas costs several milliseconds per
@@ -105,6 +132,21 @@ export default function PaintAdminTools({ enabled }) {
       draw();
     });
   }, [draw]);
+
+  // 预加载选中的本地图片用于画布叠加预览；清除或更换图片时释放旧元素。
+  useEffect(() => {
+    if (!imgPreview) { previewElRef.current = null; scheduleDraw(); return; }
+    const el = new Image();
+    el.onload = () => { previewElRef.current = el; scheduleDraw(); };
+    el.onerror = () => { previewElRef.current = null; };
+    el.src = imgPreview;
+    return () => { el.onload = null; el.onerror = null; };
+  }, [imgPreview, scheduleDraw]);
+
+  useEffect(() => {
+    overlayRef.current.placement = (imgShowPreview && !imgImporting && imgTarget) ? imgTarget : null;
+    scheduleDraw();
+  }, [imgShowPreview, imgImporting, imgTarget, imgPreview, scheduleDraw]);
 
   const loadBoard = useCallback(async () => {
     try {
@@ -319,11 +361,17 @@ export default function PaintAdminTools({ enabled }) {
     setOffset({ x: pan.ox + (ev.clientX - pan.px), y: pan.oy + (ev.clientY - pan.py) });
   }
 
+  function clearPickedImage() {
+    setImgFile(null); setImgMeta(null); setImgPreview('');
+    setImgProgress('');
+    if (imgInputRef.current) imgInputRef.current.value = '';
+  }
+
   async function onPickImage(e) {
     const f = e.target.files?.[0] || null;
     if (imgImporting) { e.target.value = ''; return; }
     setImgProgress('');
-    if (!f) { setImgFile(null); setImgMeta(null); setImgPreview(''); return; }
+    if (!f) { clearPickedImage(); return; }
     if (!/^image\//.test(f.type) && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)) {
       toast('请选择 PNG / JPEG / WebP / GIF / BMP 图片文件', 'error');
       e.target.value = '';
@@ -400,13 +448,7 @@ export default function PaintAdminTools({ enabled }) {
     if (!enabledRef.current) { toast('请先启用画板', 'error'); return; }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) { toast('连接尚未就绪，请稍后再试', 'error'); return; }
-    const { width: tw, height: th } = imgTarget;
-    const rawX = imgX === '' ? NaN : Number(imgX);
-    const rawY = imgY === '' ? NaN : Number(imgY);
-    let ox = Number.isFinite(rawX) ? Math.round(rawX) : Math.floor((BOARD_W - tw) / 2);
-    let oy = Number.isFinite(rawY) ? Math.round(rawY) : Math.floor((BOARD_H - th) / 2);
-    ox = Math.max(0, Math.min(BOARD_W - tw, ox));
-    oy = Math.max(0, Math.min(BOARD_H - th, oy));
+    const { width: tw, height: th, x: ox, y: oy } = imgTarget;
     const total = tw * th;
     const CHUNK = 2000; // 2000 × 8B = 16KB，远低于服务端 128KB 单帧上限
     let buf = new Uint8Array(CHUNK * 8);
@@ -552,7 +594,7 @@ export default function PaintAdminTools({ enabled }) {
         <div className="row wrap" style={{ gap: 10, alignItems: 'flex-end' }}>
           <label className="field" style={{ margin: 0 }}>
             <span>本地图片</span>
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+            <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
               disabled={imgImporting} onChange={onPickImage} />
           </label>
           <label className="field" style={{ margin: 0, width: 130 }}>
@@ -570,19 +612,29 @@ export default function PaintAdminTools({ enabled }) {
             <input className="input" type="number" value={imgY} placeholder="居中"
               disabled={imgImporting} onChange={e => setImgY(e.target.value)} />
           </label>
+          <label className="row" style={{ gap: 6, alignItems: 'center', margin: 0 }}>
+            <input type="checkbox" checked={imgShowPreview} disabled={imgImporting}
+              onChange={e => setImgShowPreview(e.target.checked)} />
+            <span className="meta">在画板上叠加预览</span>
+          </label>
           <button className="btn primary" disabled={!imgFile || !imgMeta || !imgTarget || imgImporting}
             onClick={importLocalImage}>{imgImporting ? '绘制中…' : '绘制到画板'}</button>
           {imgImporting
             ? <button className="btn danger" onClick={() => { imgAbortRef.current = true; }}>停止</button>
-            : (imgFile && <button className="btn ghost" onClick={() => { setImgScale('100'); setImgX(''); setImgY(''); }}>重置参数</button>)}
+            : (imgFile && <>
+              <button className="btn ghost" onClick={() => { setImgScale('100'); setImgX(''); setImgY(''); }}>重置参数</button>
+              <button className="btn ghost" onClick={clearPickedImage}>清除图片</button>
+            </>)}
         </div>
         {imgMeta && imgTarget && <div className="row wrap" style={{ gap: 12, marginTop: 10, alignItems: 'center' }}>
-          {imgPreview && <img src={imgPreview} alt="本地图片预览"
-            style={{ maxWidth: 180, maxHeight: 80, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface-2)', objectFit: 'contain' }} />}
+          {imgPreview && <div className="img-preview-box">
+            <img src={imgPreview} alt="本地图片预览" />
+          </div>}
           <div className="meta">
             {imgMeta.name} · 原图 {imgMeta.width}×{imgMeta.height} → 目标 {imgTarget.width}×{imgTarget.height}
-            {imgTarget.shrunk ? '（已按画板大小自动缩小）' : ''}
+            {imgTarget.shrunk ? '（已按画板大小自动缩小）' : ''} · 位置 ({imgTarget.x}, {imgTarget.y})
             {imgTarget.width * imgTarget.height > 200000 ? ' · 像素较多，发送需要一些时间' : ''}
+            {imgShowPreview && !imgImporting ? ' · 画板上已叠加半透明预览，确认后再点「绘制到画板」' : ''}
           </div>
         </div>}
         {imgProgress && <div className="meta" style={{ marginTop: 8 }}>{imgProgress}</div>}
