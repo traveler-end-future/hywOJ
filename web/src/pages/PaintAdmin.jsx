@@ -74,7 +74,8 @@ export default function PaintAdminTools({ enabled }) {
   enabledRef.current = enabled;
   const imgTarget = useMemo(() => {
     if (!imgMeta) return null;
-    const scale = Math.max(1, Math.min(400, parseFloat(imgScale) || 100)) / 100;
+    // 不限制 400%：允许放大更大比例（如小图放大），最终仍受画板尺寸约束（超出自动等比缩小）。
+    const scale = Math.max(1, Math.min(1000000, parseFloat(imgScale) || 100)) / 100;
     let width = Math.max(1, Math.round(imgMeta.width * scale));
     let height = Math.max(1, Math.round(imgMeta.height * scale));
     const fit = Math.min(1, BOARD_W / width, BOARD_H / height);
@@ -599,7 +600,7 @@ export default function PaintAdminTools({ enabled }) {
           </label>
           <label className="field" style={{ margin: 0, width: 130 }}>
             <span>缩放（%）</span>
-            <input className="input" type="number" min="1" max="400" value={imgScale}
+            <input className="input" type="number" min="1" step="10" value={imgScale}
               disabled={imgImporting} onChange={e => setImgScale(e.target.value)} />
           </label>
           <label className="field" style={{ margin: 0, width: 120 }}>
