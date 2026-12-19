@@ -5,6 +5,7 @@ import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem } from './problems.js';
+import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
   judgeCode, runOnInput, normalize, checkCodeSafety, compile, cancelSet,
@@ -144,7 +145,31 @@ export function pump() {
 async function runJob(job) {
   if (cancelSet.has(job.sid)) return;
   db.prepare("UPDATE submissions SET status='JUDGING' WHERE id=?").run(job.sid);
-  const cases = job.cases || casesOf(job.pid);
+  let cases = job.cases;
+  let genInfo = null;
+  let prepareError = '';
+  try {
+    const pRow = db.prepare('SELECT data_mode FROM problems WHERE id=?').get(job.pid);
+    if (normalizeDataMode(pRow?.data_mode) === 'generated') {
+      // 生成式数据：每次评测生成新的随机基础 seed；各点由 (baseSeed, pid, 点号) 确定派生。
+      // 生成器在主站沙箱内运行，生成出的用例再按普通用例送本机/远程评测。
+      const baseSeed = (job.gen_seed !== undefined && job.gen_seed !== null && job.gen_seed !== '')
+        ? parseSeed(job.gen_seed) : randomSeed();
+      const built = await generateCases(job.pid, baseSeed, job);
+      cases = built.cases;
+      genInfo = { mode: 'generated', base_seed: baseSeed, points: built.cases.length };
+    } else if (!cases) {
+      cases = casesOf(job.pid);
+    }
+  } catch (e) {
+    prepareError = e instanceof Error ? e.message : String(e);
+  }
+  if (prepareError) {
+    db.prepare("UPDATE submissions SET status='RE',score=0,runtime=0,detail=? WHERE id=?")
+      .run('生成式数据生成失败：' + prepareError, job.sid);
+    if (job.sid) cancelSet.delete(job.sid);
+    return;
+  }
   // normalizeJob guarantees `language`; the inline fallback also protects jobs
   // injected by older callers that still enqueue a raw object.
   const language = String(job.language || job.lang || '');
@@ -163,6 +188,25 @@ async function runJob(job) {
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
       result = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
+    }
+    if (genInfo && result && typeof result.detail === 'string') {
+      try {
+        const d = JSON.parse(result.detail);
+        if (d && typeof d === 'object' && !Array.isArray(d)) {
+          d.gen = { ...genInfo };
+          const fail = Array.isArray(d.results) ? d.results.find(x => x && x.status && x.status !== 'AC') : null;
+          if (fail) {
+            const ci = intOr(fail.case, 0);
+            if (ci >= 1) {
+              // 只额外记录首个错误测试点的 seed，便于复现该点数据（<=10 位十进制数字）。
+              const ps = derivePointSeed(genInfo.base_seed, job.pid, ci);
+              d.gen.first_fail = { case: ci, seed: ps };
+              fail.gen_seed = ps;
+            }
+          }
+          result = { ...result, detail: JSON.stringify(d) };
+        }
+      } catch { /* detail 不是 JSON 时保持原样 */ }
     }
     db.prepare('UPDATE submissions SET status=?,score=?,runtime=?,detail=? WHERE id=?')
       .run(result.status, result.score || 0, result.runtime || 0, result.detail || '', job.sid);

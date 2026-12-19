@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, MdEditor, TagPicker, DifficultyTag, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { DIFFICULTY_LEVELS, normalizeDifficulty } from '../difficulty.js';
+import { appConfirm } from '../alert.js';
 
 const SECTIONS = [
   ['background', '题目背景'],
@@ -27,22 +28,26 @@ export default function ProblemEdit() {
   const [loadError, setLoadError] = useState(null);
   const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [origMode, setOrigMode] = useState('static');
 
   useEffect(() => {
     if (isNew) {
+      setOrigMode('static');
       setForm({
         title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 268435456,
-        domain: 'private', allow_solution: true, statement: {},
+        domain: 'private', allow_solution: true, data_mode: 'static', statement: {},
       });
       return;
     }
     setLoadError(null);
     get(`/problems/${pid}`).then(r => {
+      const mode = r.data_mode === 'generated' ? 'generated' : 'static';
+      setOrigMode(mode);
       setForm({
         title: r.title || '', difficulty: normalizeDifficulty(r.difficulty), tags: r.tags || '',
         time_limit: r.time_limit || 1000, memory_limit: r.memory_limit || 268435456,
         domain: r.domain || 'private', allow_solution: r.allow_solution !== false,
-        statement: { ...(r.statement || {}) },
+        data_mode: mode, statement: { ...(r.statement || {}) },
       });
       setLoadError(null);
     }).catch(e => { setForm(null); setLoadError(e); });
@@ -64,11 +69,18 @@ export default function ProblemEdit() {
       title: form.title, difficulty: form.difficulty, tags: form.tags,
       time_limit: Number(form.time_limit) || 1000,
       memory_limit: Math.round((Number(form.memory_limit) || 256) * 1048576),
-      domain: form.domain, allow_solution: form.allow_solution,
+      domain: form.domain, allow_solution: form.allow_solution, data_mode: form.data_mode || 'static',
       background: form.statement.background || '', description: form.statement.description || '',
       input_desc: form.statement.input_desc || '', output_desc: form.statement.output_desc || '',
       data_range: form.statement.data_range || '', hint: form.statement.hint || '',
     };
+    if (!isNew && (form.data_mode || 'static') !== origMode) {
+      const ok = await appConfirm(
+        `切换数据模式会自动删除旧配置（${origMode === 'static' ? '已上传的正式测试点数据' : '生成器源码与生成式测试点'}），样例保留。确定保存？`,
+        { title: '切换数据模式', danger: true, confirmText: '切换并保存' },
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       if (isNew) {
@@ -117,7 +129,16 @@ export default function ProblemEdit() {
             <label className="field"><span>空间限制（MB）</span>
               <input className="input" type="number" value={Math.round((Number(form.memory_limit) || 0) / 1048576)}
                 onChange={e => setForm(f => ({ ...f, memory_limit: Number(e.target.value) }))} /></label>
+            <label className="field"><span>测试数据模式</span>
+              <select className="select" value={form.data_mode || 'static'} onChange={e => setForm(f => ({ ...f, data_mode: e.target.value }))}>
+                <option value="static">传统式数据</option>
+                <option value="generated">生成式数据</option>
+              </select></label>
           </div>
+          <p className="meta" style={{ marginTop: 0 }}>
+            传统式数据：上传静态 .in/.out 测试点文件；生成式数据：由生成器 gen 在沙箱中按测试点与随机 seed 实时生成。
+            保存后可再修改，切换数据模式会自动删除旧配置（样例保留）。
+          </p>
           <label className="field"><span>标签</span>
             <TagPicker value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} /></label>
           <label className="row" style={{ gap: 8 }}>

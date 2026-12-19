@@ -145,6 +145,12 @@ HYWOJ_NPM_REGISTRY=https://registry.npmmirror.com bash install.sh
 
 - 题目 CRUD、题面 Markdown + KaTeX、标签（可搜索选择/手动输入）、难度、域名（public / link / private）
 - 测试数据：逐个编辑、ZIP 批量导入（按同名配对 `.in` 与 `.out`/`.ans`，兼容旧的 `1.in`/`1.out` 数字命名，导入会替换正式测试点并保留样例）、样例与评分配置、时限 / 内存 / 单题分值；普通用户受「整题总时限 ≤ 60s」约束（管理员不受限）
+- 测试数据模式（题目级，保存后可随时切换；切换会自动删除旧模式配置、样例保留）：
+  - **传统式数据**：静态 `.in/.out` 测试点文件；
+  - **生成式数据**：出题人提供生成器 gen 源码（C++14 / Python 3 / ++C），评测时以 `gen <测试点序号> <seed>` 在 bubblewrap 沙箱内运行（点号从 1 开始、seed 0~4294967295），gen 在当前工作目录写出 `input.txt` 与 `output.txt` 作为该点输入与标准答案（默认限时 15s、内存 256MB，单文件 ≤32MB）；每次提交使用新的随机基础 seed，再按 `(baseSeed, 题目 ID, 测试点序号)` 确定派生各点 seed，单次评测内可复现；提交详情记录 `gen.base_seed` 与首个错误点 seed，测试数据页支持按点号/seed 预览生成结果（`GET/PUT /api/problems/:pid/gen`、`POST /api/problems/:pid/gen/preview`）
+- 测试数据模式（题目级，保存后可随时切换；切换会自动删除旧模式配置、样例保留）：
+  - **传统式数据**：静态 `.in/.out` 测试点文件；
+  - **生成式数据**：出题人提供生成器 gen 源码（C++14 / Python 3 / ++C），评测时以 `gen <测试点序号> <seed>` 在 bubblewrap 沙箱内运行（点号从 1 开始、seed 0~4294967295），gen 在当前工作目录写出 `input.txt` 与 `output.txt` 作为该点输入与标准答案（默认限时 15s、内存 256MB，单文件 ≤32MB）；每次提交使用新的随机基础 seed，再按 `(baseSeed, 题目 ID, 测试点序号)` 确定派生各点 seed，单次评测内可复现；提交详情记录 `gen.base_seed` 与首个错误点 seed，测试数据页支持按点号/seed 预览生成结果（`GET/PUT /api/problems/:pid/gen`、`POST /api/problems/:pid/gen/preview`）
 - 提交代码长度 10 ~ 65536 字符，最短防误提、最长防拖慢评测队列
 - 题面附件上传 / 下载 / 计数、题目锁、题解通道开关
 - 提交、判题队列、多线程 Worker、暂停 / 强制停止 / 取消单条

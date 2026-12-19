@@ -7,6 +7,7 @@ import { nowStr, intOr, ValueError, humanSize } from '../util.js';
 import { hasPerm, userRow, canManage, isSuperUser } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
+import { clearGenConfig, normalizeDataMode } from './generator.js';
 
 const ST_ORDER = [
   ['题目背景', 'background'], ['题目描述', 'description'], ['输入格式', 'input_desc'],
@@ -146,13 +147,14 @@ export function createProblem(user, data) {
   assertNoSensitive(user, title, description, data.background || '', data.input_desc || '', data.output_desc || '', data.data_range || '', data.hint || '', data.tags || '');
   const isAdmin = hasPerm(user, 'problem');
   const domain = isAdmin && data.domain ? String(data.domain) : 'private';
-  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const dataMode = normalizeDataMode(data.data_mode);
+  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     uid, title, description, String(data.input_desc || ''), String(data.output_desc || ''),
     String(data.data_range || ''), String(data.hint || ''), String(data.sample_in || ''), String(data.sample_out || ''),
     intOr(data.time_limit, 1000), intOr(data.memory_limit, 256 * MB), normalizeDifficulty(data.difficulty),
     String(data.tags || ''), String(data.scoring || 'average'), domain,
-    data.allow_solution === undefined ? 1 : (data.allow_solution ? 1 : 0), nowStr());
+    data.allow_solution === undefined ? 1 : (data.allow_solution ? 1 : 0), nowStr(), dataMode);
   const pid = Number(info.lastInsertRowid);
   const d = problemDir(pid);
   fs.mkdirSync(path.join(d, 'data'), { recursive: true });
@@ -185,6 +187,29 @@ export function parseSamples(input, output) {
   return out;
 }
 
+// 切换数据模式时清空旧模式的配置（保留样例测试点）：
+//   传统式正式测试点数据/配置，或生成式生成器源码与生成式测试点列表。
+function resetDataConfigForMode(pid) {
+  const d = problemDir(pid);
+  const { cfg } = loadCaseCfg(pid);
+  const samples = cfg.filter(t => t.is_sample).map(t => ({
+    input: readCase(pid, t.seq, 'in').text,
+    output: readCase(pid, t.seq, 'out').text,
+    time_limit: t.time_limit, memory_limit: t.memory_limit,
+  }));
+  const dataDir = path.join(d, 'data');
+  try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  fs.mkdirSync(dataDir, { recursive: true });
+  const nextCfg = samples.map((s, i) => {
+    fs.writeFileSync(path.join(dataDir, `${i}.in`), s.input, 'utf8');
+    fs.writeFileSync(path.join(dataDir, `${i}.out`), s.output, 'utf8');
+    return { seq: i, is_sample: 1, time_limit: s.time_limit, memory_limit: s.memory_limit, score: 0 };
+  });
+  saveCaseCfg(path.join(d, 'testcases.json'), nextCfg);
+  clearGenConfig(pid);
+  return nextCfg.length;
+}
+
 export function updateProblem(user, pid, patch) {
   const row = db.prepare('SELECT * FROM problems WHERE id=?').get(intOr(pid));
   if (!row) throw new ValueError('题目不存在');
@@ -192,15 +217,22 @@ export function updateProblem(user, pid, patch) {
   if (!ok) throw new ValueError(msg);
   assertNoSensitive(user, ['title', 'background', 'description', 'input_desc', 'output_desc', 'data_range', 'hint', 'tags']
     .map(k => patch[k]).filter(v => v !== undefined));
-  const allowed = ['title', 'difficulty', 'tags', 'time_limit', 'memory_limit', 'scoring', 'domain', 'allow_solution', 'judge_paused'];
+  const allowed = ['title', 'difficulty', 'tags', 'time_limit', 'memory_limit', 'scoring', 'domain', 'allow_solution', 'judge_paused', 'data_mode'];
   const sets = []; const vals = [];
   if (patch.difficulty !== undefined) patch = { ...patch, difficulty: normalizeDifficulty(patch.difficulty) };
+  let modeChanged = false;
+  if (patch.data_mode !== undefined) {
+    const nextMode = normalizeDataMode(patch.data_mode);
+    patch = { ...patch, data_mode: nextMode };
+    modeChanged = nextMode !== normalizeDataMode(row.data_mode);
+  }
   for (const k of allowed) {
     if (patch[k] === undefined) continue;
-    sets.push(`${k}=?`); vals.push(k === 'domain' ? String(patch[k]) : k === 'allow_solution' || k === 'judge_paused' ? (patch[k] ? 1 : 0) : ['time_limit', 'memory_limit'].includes(k) ? intOr(patch[k]) : String(patch[k]));
+    sets.push(`${k}=?`); vals.push(k === 'data_mode' ? normalizeDataMode(patch[k]) : k === 'domain' ? String(patch[k]) : k === 'allow_solution' || k === 'judge_paused' ? (patch[k] ? 1 : 0) : ['time_limit', 'memory_limit'].includes(k) ? intOr(patch[k]) : String(patch[k]));
   }
   if (patch.owner_uid !== undefined && isSuperUser(user)) { sets.push('owner_uid=?'); vals.push(intOr(patch.owner_uid)); }
   if (sets.length) db.prepare(`UPDATE problems SET ${sets.join(',')} WHERE id=?`).run(...vals, pid);
+  if (modeChanged) resetDataConfigForMode(pid);
   const d = problemDir(pid);
   const got = readProblemText(pid);
   if (got) {
@@ -271,6 +303,7 @@ export function problemView(user, pid, { withCases = false } = {}) {
   }
   return {
     ...row,
+    data_mode: normalizeDataMode(row.data_mode),
     difficulty: contestHidden ? '' : row.difficulty,
     tags: contestHidden ? '' : row.tags,
     allow_solution: contestHidden ? 0 : row.allow_solution,
@@ -398,9 +431,16 @@ export function updateTag(id, { name, color } = {}) {
 
 export function getCaseView(pid) {
   const { cfg } = loadCaseCfg(pid);
+  const row = db.prepare('SELECT data_mode FROM problems WHERE id=?').get(intOr(pid));
+  const generatedMode = normalizeDataMode(row?.data_mode) === 'generated';
   return cfg.map(t => {
+    const isGen = generatedMode && !t.is_sample;
+    if (isGen) {
+      return { seq: t.seq, is_sample: false, generated: true, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
+        input: '', output: '', input_size: 0, output_size: 0, input_preview: '', output_preview: '' };
+    }
     const i = readCase(pid, t.seq, 'in'); const o = readCase(pid, t.seq, 'out');
-    return { seq: t.seq, is_sample: !!t.is_sample, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
+    return { seq: t.seq, is_sample: !!t.is_sample, generated: false, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
       input: i.size <= 256 * 1024 ? i.text : '', output: o.size <= 256 * 1024 ? o.text : '',
       input_size: i.size, output_size: o.size,
       input_preview: i.size > 256 * 1024 ? i.text.slice(0, 2000) : '', output_preview: o.size > 256 * 1024 ? o.text.slice(0, 2000) : '' };
@@ -411,12 +451,18 @@ export function updateCase(pid, seq, patch) {
   const { p, cfg } = loadCaseCfg(pid);
   seq = intOr(seq);
   if (seq < 0 || seq >= cfg.length) throw new ValueError('测试点不存在');
-  const d = path.join(problemDir(pid), 'data');
-  fs.mkdirSync(d, { recursive: true });
-  if (patch.input !== undefined) fs.writeFileSync(path.join(d, `${seq}.in`), String(patch.input), 'utf8');
-  if (patch.output !== undefined) fs.writeFileSync(path.join(d, `${seq}.out`), String(patch.output), 'utf8');
+  const row = db.prepare('SELECT data_mode FROM problems WHERE id=?').get(intOr(pid));
+  const isGenPoint = normalizeDataMode(row?.data_mode) === 'generated' && !cfg[seq].is_sample;
+  if (!isGenPoint) {
+    const d = path.join(problemDir(pid), 'data');
+    fs.mkdirSync(d, { recursive: true });
+    if (patch.input !== undefined) fs.writeFileSync(path.join(d, `${seq}.in`), String(patch.input), 'utf8');
+    if (patch.output !== undefined) fs.writeFileSync(path.join(d, `${seq}.out`), String(patch.output), 'utf8');
+  }
   for (const k of ['time_limit', 'memory_limit', 'score', 'is_sample']) {
-    if (patch[k] !== undefined) cfg[seq][k] = k === 'is_sample' ? (patch[k] ? 1 : 0) : intOr(patch[k]);
+    if (patch[k] === undefined) continue;
+    if (isGenPoint && k === 'is_sample') continue;
+    cfg[seq][k] = k === 'is_sample' ? (patch[k] ? 1 : 0) : intOr(patch[k]);
   }
   saveCaseCfg(p, cfg);
   return true;
@@ -424,10 +470,12 @@ export function updateCase(pid, seq, patch) {
 
 export function addCase(pid, input = '', output = '') {
   const { p, cfg } = loadCaseCfg(pid);
-  const row = db.prepare('SELECT time_limit,memory_limit FROM problems WHERE id=?').get(intOr(pid));
+  const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
   cfg.push({ seq: cfg.length, is_sample: 0, time_limit: row?.time_limit || 1000, memory_limit: row?.memory_limit || 256 * MB, score: 0 });
   saveCaseCfg(p, cfg);
   const seq = cfg.length - 1;
+  // 生成式数据模式下正式测试点只保存元数据，输入输出由生成器实时生成。
+  if (normalizeDataMode(row?.data_mode) === 'generated') return seq;
   const d = path.join(problemDir(pid), 'data'); fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(d, `${seq}.in`), String(input), 'utf8');
   fs.writeFileSync(path.join(d, `${seq}.out`), String(output), 'utf8');

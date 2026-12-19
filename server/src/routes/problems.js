@@ -10,6 +10,7 @@ import {
 } from '../core/problems.js';
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
+import { normalizeDataMode, readGenConfig, saveGenConfig, randomSeed, parseSeed, generatePoint } from '../core/generator.js';
 
 function requireEdit(ctx, pid) {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
@@ -67,7 +68,41 @@ export function registerProblemRoutes(r) {
     return ok({ locked: !!ctx.body.locked, msg });
   });
 
-  r.get('/api/problems/:pid/cases', ctx => { requireEdit(ctx, parseId(ctx, 'pid')); return ok({ cases: getCaseView(parseId(ctx, 'pid')) }); });
+  r.get('/api/problems/:pid/cases', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    return ok({ cases: getCaseView(pid), data_mode: normalizeDataMode(p.data_mode) });
+  });
+
+  // 生成式数据（gen）配置与预览：仅在生成式数据模式下可用。
+  r.get('/api/problems/:pid/gen', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    return ok({ data_mode: normalizeDataMode(p.data_mode), ...readGenConfig(pid) });
+  });
+  r.put('/api/problems/:pid/gen', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    if (normalizeDataMode(p.data_mode) !== 'generated') fail('当前题目不是生成式数据模式，请先切换数据模式', 400);
+    return ok(saveGenConfig(pid, ctx.body));
+  });
+  r.post('/api/problems/:pid/gen/preview', async ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    if (normalizeDataMode(p.data_mode) !== 'generated') fail('当前题目不是生成式数据模式', 400);
+    const point = Math.max(1, Math.min(100000, parseInt(ctx.body.point, 10) || 1));
+    const seed = (ctx.body.seed === undefined || ctx.body.seed === null || ctx.body.seed === '')
+      ? randomSeed() : parseSeed(ctx.body.seed);
+    const res = await generatePoint(pid, point, seed, {});
+    const LIMIT = 20000;
+    return ok({
+      point: res.point, seed: res.seed, runtime: res.runtime || 0,
+      input: res.input.length > LIMIT ? res.input.slice(0, LIMIT) : res.input,
+      output: res.output.length > LIMIT ? res.output.slice(0, LIMIT) : res.output,
+      input_size: Buffer.byteLength(res.input, 'utf8'), output_size: Buffer.byteLength(res.output, 'utf8'),
+      truncated: res.input.length > LIMIT || res.output.length > LIMIT,
+    });
+  });
   r.put('/api/problems/:pid/cases/:seq', ctx => {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
     // Total after editing one case = sum of all other cases + this case's new limit.

@@ -127,6 +127,7 @@ export function registerUploadRoutes(r) {
       if (!p) fail('题目不存在', 404);
       const [can, msg] = canEditProblem(u, pid, p.owner_uid);
       if (!can) fail(msg, 403);
+      if (String(p.data_mode || 'static') === 'generated') fail('当前题目为生成式数据模式，不能导入传统式测试数据；请先切换为传统式数据', 400);
       let pairs;
       try { pairs = parseCaseFiles(new AdmZip(merged).getEntries()); }
       catch { fail('压缩包格式错误或已损坏', 400); }

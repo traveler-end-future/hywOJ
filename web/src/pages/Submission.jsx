@@ -25,6 +25,7 @@ export default function Submission() {
   if (!data) return <Card>加载中…</Card>;
   const s = data;
   const results = s.detail_obj?.results || [];
+  const gen = s.detail_obj?.gen || null;
 
   return <div>
     <Card title={`提交 #${s.id}`} extra={<div className="row">
@@ -47,6 +48,18 @@ export default function Submission() {
       </div>
     </Card>
 
+    {gen && <Card title="生成式数据">
+      <div className="meta">本题使用生成式数据评测：每次提交使用新的随机基础 seed，单次评测内各测试点的数据由 seed 确定性生成。</div>
+      <div className="row wrap" style={{ gap: 16, marginTop: 8 }}>
+        <span>本次 seed：<code>{gen.base_seed}</code></span>
+        {gen.points > 0 && <span>测试点数：{gen.points}</span>}
+        {gen.first_fail && <span>首个错误点：测试点 {gen.first_fail.case} · seed <code>{gen.first_fail.seed}</code></span>}
+      </div>
+      {gen.first_fail && <div className="meta" style={{ marginTop: 6 }}>
+        只记录首个错误测试点的 seed；出题人/管理员可在题目的「测试数据」页用「生成数据预览」填入测试点序号与 seed 重新生成该点数据。
+      </div>}
+    </Card>}
+
     {results.length > 0 && <Card title={`测试点详情（${results.length} 个）`}>
       <div className="grid cols-4">
         {results.map((r, i) => (
@@ -56,6 +69,7 @@ export default function Submission() {
             </div>
             <div className="meta">{r.runtime}ms · {r.memory ? Math.round(r.memory / 1024) + ' KB' : '—'}</div>
             {r.stderr && <div className="meta" style={{ color: 'var(--danger)' }}>{r.stderr.slice(0, 100)}</div>}
+            {r.gen_seed !== undefined && <div className="meta">seed: <code>{r.gen_seed}</code></div>}
             {r.got !== undefined && <div className="meta">输出不符，请检查边界条件</div>}
           </div>
         ))}
