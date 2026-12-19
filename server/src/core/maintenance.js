@@ -334,6 +334,7 @@ export const SHIFT_KINDS = [
   ['punishments', '处罚记录', 'punishments', 'id'],
   ['tags', '标签', 'tags', 'id'],
   ['problem_lists', '题单', 'problem_lists', 'id'],
+  ['teams', '团队', 'teams', 'id'],
   ['quotes', '名人名言', 'quotes', 'id'],
 ];
 const SHIFT_KIND_MAP = new Map(SHIFT_KINDS.map(k => [k[0], k]));
@@ -375,6 +376,10 @@ const SHIFT_REFS = {
   articles: [['tickets', 'article_id']],
   tickets: [['ticket_replies', 'ticket_id'], ['tickets', 'parent_id']],
   problem_lists: [['problem_list_items', 'list_id'], ['team_lists', 'list_id']],
+  teams: [
+    ['team_members', 'team_id'], ['team_problems', 'team_id'],
+    ['team_lists', 'team_id'], ['team_contests', 'team_id'],
+  ],
 };
 
 function tableHasColumn(table, col) {
@@ -426,6 +431,7 @@ const QUICK_LINK_TEXT_TABLES = [
   ['users', 'uid', ['home_text']],
   ['private_messages', 'id', ['content']],
   ['contests', 'id', ['title', 'description']],
+  ['teams', 'id', ['description']],
 ];
 
 export function rewriteQuickLinksText(text, maps) {
@@ -472,11 +478,11 @@ function remapQuickLinks(maps) {
   return changed;
 }
 
-const NOTIF_LINK_RE = /^(\/(problem|user|ticket|result|discuss|discussion|article|list|contest)\/)(\d+)(.*)$/;
+const NOTIF_LINK_RE = /^(\/(problem|user|ticket|result|discuss|discussion|article|list|contest|team)\/)(\d+)(.*)$/;
 const NOTIF_LINK_KIND = {
   problem: 'problems', user: 'users', ticket: 'tickets', result: 'submissions',
   discuss: 'discussions', discussion: 'discussions', article: 'articles',
-  list: 'problem_lists', contest: 'contests',
+  list: 'problem_lists', contest: 'contests', team: 'teams',
 };
 const NOTIF_TITLE_REF_RE = /(新工单|工单|提交|题目|比赛|讨论|帖子|文章|题单) ?#(\d+)/g;
 const NOTIF_TITLE_KIND = {
