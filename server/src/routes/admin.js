@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, setting, setSetting } from '../db.js';
 import { DATA, SNAPSHOT_DIR, BASE } from '../config.js';
-import { nowStr, intOr, ValueError, hashPassword } from '../util.js';
+import { nowStr, fileStamp, intOr, ValueError, hashPassword } from '../util.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo, isSuperUser, userLevel } from '../auth.js';
 import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK } from '../permissions.js';
@@ -282,7 +282,7 @@ export function registerAdminRoutes(r) {
   });
   r.post('/api/admin/snapshots', async ctx => {
     needPerm(ctx, 'backup');
-    const name = `snapshot_${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    const name = `snapshot_${fileStamp()}`;
     const out = path.join(SNAPSHOT_DIR, name + '.zip');
     const r = await childProc(process.platform === 'win32' ? 'powershell' : 'zip',
       process.platform === 'win32' ? ['-NoProfile', '-Command', `Compress-Archive -Force -Path '${DATA}/*' -DestinationPath '${out}'`] : ['-r', '-q', out, '.'],

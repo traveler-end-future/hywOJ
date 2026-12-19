@@ -7,7 +7,7 @@ import AdmZip from 'adm-zip';
 import { db, initDb } from '../db.js';
 import { writeZip } from './zipstream.js';
 import { BASE, DATA, PROBLEMS_DIR, USERS_DIR, SNAPSHOT_DIR } from '../config.js';
-import { nowStr, intOr, randomToken, ValueError } from '../util.js';
+import { nowStr, fileStamp, intOr, randomToken, ValueError } from '../util.js';
 import { rejudge, judgeQueueStatus, failStalePending } from './judge.js';
 import { clearQuickLinkCache } from './links.js';
 import { sandboxInfo, selftest, anomalies } from '../sandbox.js';
@@ -531,8 +531,8 @@ export function shiftOptions() {
 }
 
 export async function backupBeforeShift() {
-  const stamp = nowStr().replace(/[-: ]/g, '_');
-  const dest = path.join(DATA, `oj_before_shift_${stamp}.db`);
+  // 统一备份时间戳格式：YYYYMMDD_HHMMSS（与清理/运维备份一致）。
+  const dest = path.join(DATA, `oj_before_shift_${fileStamp()}.db`);
   await db.backup(dest);
   return path.basename(dest);
 }

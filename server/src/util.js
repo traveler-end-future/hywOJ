@@ -7,6 +7,12 @@ export function nowStr() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+// 备份文件统一时间戳：YYYYMMDD_HHMMSS（本地时间，例如 20261219_195518）。
+export function fileStamp(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
 export function hashPassword(password, salt = null) {
   const s = salt || crypto.randomBytes(16).toString('hex');
   const h = crypto.pbkdf2Sync(String(password), Buffer.from(s, 'hex'), 100000, 32, 'sha256').toString('hex');
