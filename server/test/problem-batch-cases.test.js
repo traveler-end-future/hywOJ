@@ -128,6 +128,53 @@ test('批量添加数量越界时拒绝', () => {
   }
 });
 
+test('题目级时空限制修改会同步到所有测试点与 config.json', () => {
+  const owner = makeUser('syncowner');
+  const pid = makeProblem(owner, 'static');
+  addCase(pid, '1', '1');
+  call(`/api/problems/${pid}`, owner, 'PUT', { time_limit: 2500, memory_limit: 512 * 1048576 });
+  const row = db.prepare('SELECT time_limit,memory_limit FROM problems WHERE id=?').get(pid);
+  assert.equal(row.time_limit, 2500);
+  assert.equal(row.memory_limit, 512 * 1048576);
+  const cfg = loadCaseCfg(pid).cfg;
+  assert.ok(cfg.length >= 2);
+  for (const t of cfg) {
+    assert.equal(t.time_limit, 2500);
+    assert.equal(t.memory_limit, 512 * 1048576);
+  }
+  const conf = JSON.parse(fs.readFileSync(`${problemDir(pid)}/config.json`, 'utf8'));
+  assert.equal(conf.time_limit, 2500);
+  assert.equal(conf.memory_limit, 512 * 1048576);
+});
+
+test('空限单位换算错误（超大值/负数/0/低于 1MB）会被接口拒绝', () => {
+  const owner = makeUser('memguard');
+  const bad = [268435456 * 1048576, 281474976710656, 295147905179352830000, -1048576, 0, 1048575, 65 * 1024 * 1048576, 'abc'];
+  for (const memory_limit of bad) {
+    assert.throws(
+      () => call('/api/problems', owner, 'POST', { title: `BATCHTEST bad ${memory_limit}`, description: 'x', memory_limit }),
+      e => e.status === 400 && /空间限制/.test(e.message),
+    );
+  }
+  const pid = makeProblem(owner, 'generated');
+  for (const memory_limit of bad) {
+    assert.throws(
+      () => call(`/api/problems/${pid}`, owner, 'PUT', { memory_limit }),
+      e => e.status === 400 && /空间限制/.test(e.message),
+    );
+    assert.throws(
+      () => call(`/api/problems/${pid}/cases`, owner, 'POST', { memory_limit }),
+      e => e.status === 400 && /空间限制/.test(e.message),
+    );
+  }
+  // 合法的字节值不受影响
+  const res = call(`/api/problems/${pid}/cases`, owner, 'POST', { time_limit: 777, memory_limit: 64 * 1048576 });
+  assert.equal(res.status, 201);
+  const t = loadCaseCfg(pid).cfg[res.json.seq];
+  assert.equal(t.time_limit, 777);
+  assert.equal(t.memory_limit, 64 * 1048576);
+});
+
 test('普通用户批量添加受整题总时限 60s 约束，管理员豁免', () => {
   const user = makeUser('timeuser');
   const adminInfo = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)

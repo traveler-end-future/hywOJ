@@ -37,6 +37,17 @@ function guardTotalTime(user, pid, totalMs) {
   }
 }
 
+// 空限统一以字节入库，这里拦截负数、0 以及前端重复换算导致的超大值（如 2^48）。
+const MEM_MIN_BYTES = 1024 * 1024;
+const MEM_MAX_BYTES = 64 * 1024 * 1024 * 1024;
+function guardMemoryLimit(value) {
+  if (value === undefined || value === null || value === '') return;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < MEM_MIN_BYTES || n > MEM_MAX_BYTES) {
+    fail(`空间限制必须在 1MB ~ 64GB 之间（当前收到 ${value} 字节）`, 400);
+  }
+}
+
 export function registerProblemRoutes(r) {
   r.get('/api/problems', ctx => ok(listProblems(ctx.user, {
     q: ctx.query.q, tag: ctx.query.tag, difficulty: ctx.query.difficulty,
@@ -47,6 +58,7 @@ export function registerProblemRoutes(r) {
     const u = needLogin(ctx);
     const n = db.prepare('SELECT COUNT(*) n FROM problems WHERE owner_uid=?').get(u.uid).n;
     if (n >= 50 && !hasPerm(u, 'problem')) fail('普通用户最多创建 50 道题目', 403);
+    guardMemoryLimit(ctx.body.memory_limit);
     return ok({ id: createProblem(u, ctx.body) }, { status: 201 });
   });
 
@@ -55,6 +67,7 @@ export function registerProblemRoutes(r) {
     const u = needLogin(ctx); const pid = parseId(ctx, 'pid'); requireEdit({ ...ctx, user: u }, pid);
     // A problem-level limit is copied to every test case, so validate cases * new limit.
     if (ctx.body.time_limit !== undefined) guardTotalTime(u, pid, caseCount(pid) * (Number(ctx.body.time_limit) || 0));
+    guardMemoryLimit(ctx.body.memory_limit);
     updateProblem(u, pid, ctx.body); return ok({ ok: true });
   });
   r.del('/api/problems/:pid', ctx => { const u = needLogin(ctx); const pid = parseId(ctx, 'pid'); requireEdit({ ...ctx, user: u }, pid); deleteProblem(u, pid); return ok({ ok: true }); });
@@ -112,6 +125,7 @@ export function registerProblemRoutes(r) {
       const others = caseTotalTime(pid) - (old ? (Number(old.time_limit) || 0) : 0);
       guardTotalTime(ctx.user, pid, others + (Number(ctx.body.time_limit) || 0));
     }
+    guardMemoryLimit(ctx.body.memory_limit);
     updateCase(pid, parseId(ctx, 'seq'), ctx.body); return ok({ ok: true });
   });
   // 生成式数据下批量添加测试点：沿用题目时空限制，按测试点序号依次派生。
@@ -128,10 +142,13 @@ export function registerProblemRoutes(r) {
   });
   r.post('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
-    const { cfg } = loadCaseCfg(pid);
+    guardMemoryLimit(ctx.body.memory_limit);
     const problemTime = Number(db.prepare('SELECT time_limit FROM problems WHERE id=?').get(pid)?.time_limit) || 1000;
-    guardTotalTime(ctx.user, pid, caseTotalTime(pid) + problemTime);
-    return ok({ seq: addCase(pid, ctx.body.input, ctx.body.output) }, { status: 201 });
+    const caseTime = ctx.body.time_limit !== undefined && Number(ctx.body.time_limit) > 0 ? Number(ctx.body.time_limit) : problemTime;
+    guardTotalTime(ctx.user, pid, caseTotalTime(pid) + caseTime);
+    return ok({ seq: addCase(pid, ctx.body.input, ctx.body.output, {
+      time_limit: ctx.body.time_limit, memory_limit: ctx.body.memory_limit,
+    }) }, { status: 201 });
   });
   r.del('/api/problems/:pid/cases/:seq', ctx => { const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid); deleteCase(pid, parseId(ctx, 'seq')); return ok({ ok: true }); });
 

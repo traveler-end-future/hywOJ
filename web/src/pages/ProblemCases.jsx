@@ -118,6 +118,8 @@ export default function ProblemCases() {
     try {
       const payload = {};
       if (showDataFields) { payload.input = form.input; payload.output = form.output; }
+      if (form.time_limit !== '' && Number(form.time_limit) > 0) payload.time_limit = Number(form.time_limit);
+      if (form.memory_limit !== '' && Number(form.memory_limit) > 0) payload.memory_limit = Number(form.memory_limit) * 1048576;
       await post(`/problems/${pid}/cases`, payload);
       setAdding(false); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false });
       toast(dataMode === 'generated' ? '已新增生成式测试点' : '已新增测试点', 'success'); load();

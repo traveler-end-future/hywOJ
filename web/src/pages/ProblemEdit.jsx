@@ -34,7 +34,7 @@ export default function ProblemEdit() {
     if (isNew) {
       setOrigMode('static');
       setForm({
-        title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 268435456,
+        title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 256,
         domain: 'private', allow_solution: true, data_mode: 'static', statement: {},
       });
       return;
@@ -45,7 +45,9 @@ export default function ProblemEdit() {
       setOrigMode(mode);
       setForm({
         title: r.title || '', difficulty: normalizeDifficulty(r.difficulty), tags: r.tags || '',
-        time_limit: r.time_limit || 1000, memory_limit: r.memory_limit || 268435456,
+        time_limit: r.time_limit || 1000,
+        // 表单内空间限制统一用 MB，仅在读写接口时与后端字节数换算。
+        memory_limit: Math.max(1, Math.round((Number(r.memory_limit) || 268435456) / 1048576)),
         domain: r.domain || 'private', allow_solution: r.allow_solution !== false,
         data_mode: mode, statement: { ...(r.statement || {}) },
       });
@@ -127,7 +129,7 @@ export default function ProblemEdit() {
             <label className="field"><span>时间限制（ms，单点）</span>
               <input className="input" type="number" value={form.time_limit} onChange={e => setForm(f => ({ ...f, time_limit: e.target.value }))} /></label>
             <label className="field"><span>空间限制（MB）</span>
-              <input className="input" type="number" value={Math.round((Number(form.memory_limit) || 0) / 1048576)}
+              <input className="input" type="number" min="1" max="65536" value={form.memory_limit}
                 onChange={e => setForm(f => ({ ...f, memory_limit: Number(e.target.value) }))} /></label>
             <label className="field"><span>测试数据模式</span>
               <select className="select" value={form.data_mode || 'static'} onChange={e => setForm(f => ({ ...f, data_mode: e.target.value }))}>

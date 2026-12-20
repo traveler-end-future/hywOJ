@@ -233,6 +233,16 @@ export function updateProblem(user, pid, patch) {
   if (patch.owner_uid !== undefined && isSuperUser(user)) { sets.push('owner_uid=?'); vals.push(intOr(patch.owner_uid)); }
   if (sets.length) db.prepare(`UPDATE problems SET ${sets.join(',')} WHERE id=?`).run(...vals, pid);
   if (modeChanged) resetDataConfigForMode(pid);
+  // 题目级时空限制修改后同步到所有测试点，避免只改题目展示而评测仍用旧的测试点限制。
+  if (patch.time_limit !== undefined || patch.memory_limit !== undefined) {
+    const { cfg: caseCfg } = loadCaseCfg(pid);
+    let changed = false;
+    for (const t of caseCfg) {
+      if (patch.time_limit !== undefined) { t.time_limit = intOr(patch.time_limit, 1000); changed = true; }
+      if (patch.memory_limit !== undefined) { t.memory_limit = intOr(patch.memory_limit, 256 * MB); changed = true; }
+    }
+    if (changed) saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), caseCfg);
+  }
   const d = problemDir(pid);
   const got = readProblemText(pid);
   if (got) {
@@ -468,10 +478,15 @@ export function updateCase(pid, seq, patch) {
   return true;
 }
 
-export function addCase(pid, input = '', output = '') {
+export function addCase(pid, input = '', output = '', limits = {}) {
   const { p, cfg } = loadCaseCfg(pid);
   const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
-  cfg.push({ seq: cfg.length, is_sample: 0, time_limit: row?.time_limit || 1000, memory_limit: row?.memory_limit || 256 * MB, score: 0 });
+  cfg.push({
+    seq: cfg.length, is_sample: 0,
+    time_limit: intOr(limits.time_limit, row?.time_limit || 1000),
+    memory_limit: intOr(limits.memory_limit, row?.memory_limit || 256 * MB),
+    score: 0,
+  });
   saveCaseCfg(p, cfg);
   const seq = cfg.length - 1;
   // 生成式数据模式下正式测试点只保存元数据，输入输出由生成器实时生成。
