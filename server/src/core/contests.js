@@ -49,7 +49,12 @@ export function parseDt(s) {
   const d = new Date(t.replace(' ', 'T'));
   return Number.isNaN(d.getTime()) ? null : d;
 }
-export function normalizeTime(s) { const d = parseDt(s); if (!d) return String(s || '').trim(); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+export function formatTime(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+export function normalizeTime(s) { const d = parseDt(s); if (!d) return String(s || '').trim(); return formatTime(d); }
 export function minutesBetween(a, b) { const x = parseDt(a), y = parseDt(b); return x && y ? Math.max(0, Math.floor((y - x) / 60000)) : 0; }
 // ---------- Contest managers: owners, contest-perm admins, and per-contest managers ----------
 export function isContestManager(cid, uid) {
@@ -104,10 +109,53 @@ export function regenerateInviteCode(cid) {
   return code;
 }
 
-// Whether the contest requires signup before submitting (invite-only always does).
+// Whether the contest requires signup before submitting (invite-only and flexible always do).
 export function contestSignupRequired(ct) {
-  if (intOr(ct.invite_only)) return true;
+  if (intOr(ct.invite_only) || intOr(ct.flexible)) return true;
   return !!intOr(ct.require_signup);
+}
+
+// ---------- Flexible participation (灵活参赛) ----------
+// 与赛制、报名/邀请赛设置相互独立：选手在比赛开始后点击参加（写入 contest_signups），
+// 从参加时刻起连续 flexible_minutes 分钟可提交；若距比赛 end_time 不足限定时长，
+// 则只能做到比赛结束（deadline = min(参加时间 + 限定时长, end_time)），不能延长。
+export function contestFlexible(ct) {
+  return !!intOr(ct && ct.flexible);
+}
+
+export function contestFlexibleMinutes(ct) {
+  return Math.max(0, intOr(ct && ct.flexible_minutes));
+}
+
+// 返回 { joined_at, deadline, ms_left }；非灵活参赛或尚未参加返回 null。
+export function contestFlexWindow(ct, uid) {
+  if (!ct || !contestFlexible(ct)) return null;
+  const row = db.prepare('SELECT created_at FROM contest_signups WHERE contest_id=? AND uid=?')
+    .get(intOr(ct.id), intOr(uid));
+  if (!row) return null;
+  const joined = parseDt(row.created_at);
+  if (!joined) return null;
+  const end = parseDt(ct.end_time);
+  const limitMs = joined.getTime() + contestFlexibleMinutes(ct) * 60000;
+  const deadlineMs = end ? Math.min(limitMs, end.getTime()) : limitMs;
+  return {
+    joined_at: row.created_at,
+    deadline: formatTime(new Date(deadlineMs)),
+    ms_left: Math.max(0, deadlineMs - Date.now()),
+  };
+}
+
+function validateFlexibleMinutes(start, end, raw) {
+  const a = parseDt(start), b = parseDt(end);
+  if (!a || !b || b.getTime() <= a.getTime()) {
+    return { ok: false, message: '灵活参赛要求比赛结束时间晚于开始时间' };
+  }
+  const max = Math.max(1, Math.ceil((b.getTime() - a.getTime()) / 60000));
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    return { ok: false, message: `灵活参赛限定时长需为 1 ~ ${max} 分钟` };
+  }
+  return { ok: true, minutes: n };
 }
 
 export function isSignedUp(cid, uid) {
@@ -122,14 +170,27 @@ export function signupContest(cid, user, code = '') {
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
   if (!ct) return [false, '比赛不存在'];
   if (isContestManagementMember(ct, uid)) return [false, '你是本场比赛的管理成员，不能报名参赛'];
-  if (isSignedUp(cid, uid)) return [false, '你已经报名本场比赛了'];
+  if (isSignedUp(cid, uid)) return [false, intOr(ct.flexible) ? '你已经参加本场比赛了' : '你已经报名本场比赛了'];
+  if (intOr(ct.flexible)) {
+    const n = parseDt(nowStr());
+    const st = parseDt(ct.start_time), en = parseDt(ct.end_time);
+    if (n && st && en) {
+      if (n < st) return [false, '比赛尚未开始，灵活参赛不支持提前报名'];
+      if (n > en) return [false, '比赛已结束，无法参加'];
+    }
+  }
   if (intOr(ct.invite_only)) {
     let want = String(ct.invite_code || '').trim().toLowerCase();
     const got = String(code || '').trim().toLowerCase();
     if (!want) want = ensureInviteCode(cid);
     if (got !== want) return [false, '邀请码不正确，无法报名本场邀请赛'];
   }
-  db.prepare('INSERT OR IGNORE INTO contest_signups(contest_id,uid,created_at) VALUES(?,?,?)').run(cid, uid, nowStr());
+  const joinedAt = nowStr();
+  db.prepare('INSERT OR IGNORE INTO contest_signups(contest_id,uid,created_at) VALUES(?,?,?)').run(cid, uid, joinedAt);
+  if (intOr(ct.flexible)) {
+    const win = contestFlexWindow({ ...ct, id: cid }, uid);
+    return [true, `参加成功，你的参赛截止时间为 ${win?.deadline || ct.end_time}`];
+  }
   return [true, '报名成功，比赛开始后即可参赛'];
 }
 
@@ -137,6 +198,7 @@ export function cancelSignup(cid, uid) {
   cid = intOr(cid); uid = intOr(uid);
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
   if (!ct) return [false, '比赛不存在'];
+  if (intOr(ct.flexible)) return [false, '灵活参赛不支持取消，参赛计时已经开始'];
   if (contestPhase(ct) !== 'before') return [false, '比赛已经开始，不能取消报名'];
   db.prepare('DELETE FROM contest_signups WHERE contest_id=? AND uid=?').run(cid, uid);
   return [true, '已取消报名'];
@@ -251,6 +313,7 @@ const CONTEST_PUBLIC_FIELDS = [
   'leduo_decay', 'leduo_floor', 'cf_submit_penalty', 'cf_time_penalty', 'cf_min_ratio',
   'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
   'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup', 'allowed_langs',
+  'flexible', 'flexible_minutes',
 ];
 
 export function publicContest(ct) {
@@ -277,6 +340,7 @@ export function contestSettings(ct) {
     hack_fail_penalty: intOr(ct.hack_fail_penalty, 50), hack_open: !!ct.hack_open,
     rated: !!ct.rated, rating_done: !!ct.rating_done,
     allowed_langs: contestAllowedLangs(ct),
+    flexible: contestFlexible(ct), flexible_minutes: contestFlexibleMinutes(ct),
   };
 }
 
@@ -359,6 +423,21 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
     if (mode === 'frozen') {
       rows = rows.filter(r => String(r.created_at || '') <= s.freeze_time);
       for (const r of allRows) if (String(r.created_at || '') > s.freeze_time && !r.vp) pending.add(`${r.uid}:${r.problem_id}`);
+    }
+    if (intOr(ct.flexible)) {
+      // 灵活参赛：计时起点为选手参加（报名）时刻，只统计个人截止前的提交。
+      for (const sr of db.prepare('SELECT uid,created_at FROM contest_signups WHERE contest_id=?').all(ct.id)) {
+        starts[sr.uid] = sr.created_at;
+      }
+      const flexMs = contestFlexibleMinutes(ct) * 60000;
+      const endMs = parseDt(ct.end_time)?.getTime() || 0;
+      rows = rows.filter(r => {
+        const st = parseDt(starts[r.uid]);
+        if (!st) return false;
+        const deadlineMs = endMs ? Math.min(st.getTime() + flexMs, endMs) : st.getTime() + flexMs;
+        const sub = parseDt(r.created_at);
+        return !sub || sub.getTime() <= deadlineMs;
+      });
     }
   }
   const hackDelta = {};
@@ -483,16 +562,23 @@ export function createContest(user, data) {
   if (!start || !end || !parseDt(start) || !parseDt(end)) throw new ValueError('请填写有效的开始与结束时间');
   assertNoSensitive(user, data.title || '', data.description || '');
   const inviteOnly = data.invite_only ? 1 : 0;
-  // Invite-only contests always require signup; a 4-letter code is generated up front.
-  const requireSignup = inviteOnly || (data.require_signup ? 1 : 0);
+  const flexible = data.flexible ? 1 : 0;
+  let flexibleMinutes = 0;
+  if (flexible) {
+    const check = validateFlexibleMinutes(start, end, data.flexible_minutes);
+    if (!check.ok) throw new ValueError(check.message);
+    flexibleMinutes = check.minutes;
+  }
+  // Invite-only / flexible contests always require signup (participation); invite-only gets a 4-letter code up front.
+  const requireSignup = inviteOnly || flexible || (data.require_signup ? 1 : 0);
   const inviteCode = inviteOnly ? genInviteCode() : '';
-  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
     hasPerm(user, 'contest') && data.domain ? data.domain : 'public', normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
     data.rated ? 1 : 0, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
-    inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','));
+    inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes);
   return Number(info.lastInsertRowid);
 }
 
@@ -506,9 +592,27 @@ export function updateContest(user, cid, patch) {
     sets.push(`${k}=?`);
     vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',') : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
   }
+  // 灵活参赛：按最终的时间与开关校验限定时长；开启时强制要求参加（与赛制独立）。
+  const flexFinal = patch.flexible !== undefined ? (patch.flexible ? 1 : 0) : intOr(ct.flexible);
+  const startFinal = patch.start_time !== undefined ? normalizeTime(patch.start_time) : ct.start_time;
+  const endFinal = patch.end_time !== undefined ? normalizeTime(patch.end_time) : ct.end_time;
+  const flexMinutesRaw = patch.flexible_minutes !== undefined ? patch.flexible_minutes : ct.flexible_minutes;
+  let flexMinutesFinal = 0;
+  if (flexFinal) {
+    const check = validateFlexibleMinutes(startFinal, endFinal, flexMinutesRaw);
+    if (!check.ok) throw new ValueError(check.message);
+    flexMinutesFinal = check.minutes;
+  }
+  if (patch.flexible !== undefined || patch.flexible_minutes !== undefined) {
+    sets.push('flexible=?'); vals.push(flexFinal);
+    sets.push('flexible_minutes=?'); vals.push(flexFinal ? flexMinutesFinal : 0);
+  }
+  if (flexFinal && !sets.includes('require_signup=?')) {
+    sets.push('require_signup=?'); vals.push(1);
+  }
   // Turning on invite-only implies signup is required and guarantees a code exists.
   if (patch.invite_only) {
-    sets.push('require_signup=?'); vals.push(1);
+    if (!sets.includes('require_signup=?')) { sets.push('require_signup=?'); vals.push(1); }
     if (!sets.includes('invite_code=?')) { sets.push('invite_code=?'); vals.push(ensureInviteCode(cid)); }
   }
   if (sets.length) db.prepare(`UPDATE contests SET ${sets.join(',')} WHERE id=?`).run(...vals, cid);

@@ -117,6 +117,7 @@ export default function Contest() {
         {phase === 'running' ? '进行中' : phase === 'before' ? '未开始' : '已结束'}</span>
       <span className="tag orange">{ruleLabel}</span>
       {!!data.settings?.rated && <span className="tag green">Rated</span>}
+      {data.signup?.flexible && <span className="tag grey">灵活参赛 · 限时 {data.signup.flexible_minutes} 分钟</span>}
       {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
       {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
     </div>}>
@@ -143,24 +144,48 @@ export default function Contest() {
         </div>}
       </Card>
 
-      <Card title={<>参赛报名 {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>}>
-        <div className="meta" style={{ marginBottom: 10 }}>已报名 <b>{data.signup?.count ?? 0}</b> 人</div>
-        {!me ? <div className="meta">登录后可以报名参赛。</div>
+      <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>}>
+        <div className="meta" style={{ marginBottom: 10 }}>{data.signup?.flexible ? '已参加' : '已报名'} <b>{data.signup?.count ?? 0}</b> 人</div>
+        {!me ? <div className="meta">{data.signup?.flexible ? '登录后可以参加比赛。' : '登录后可以报名参赛。'}</div>
           : data.signup?.is_manager
             ? <div className="okbox">你是本场管理成员（可查看提交与榜单、按题重测、处理作弊），<b>不能报名参赛</b>。</div>
             : data.signup?.signed
-              ? <div className="row wrap">
-                  <span className="okbox">你已报名本场比赛。</span>
-                  {phase === 'before' && <button className="btn sm" onClick={() => signupAction('unsignup')}>取消报名</button>}
-                </div>
-              : <div>
-                  {data.signup?.invite_only && <label className="field"><span>邀请码</span>
-                    <input className="input" value={signupCode} onChange={e => setSignupCode(e.target.value)} placeholder="4 位小写字母" maxLength={8} style={{ maxWidth: 180 }} /></label>}
-                  <div className="meta" style={{ margin: '6px 0' }}>
-                    {data.signup?.invite_only ? '本场为邀请赛，请输入举办者给你的 4 位邀请码。' : data.signup?.required ? '本场需要报名才能提交代码。' : '报名后会记录在本场报名名单里。'}
+              ? data.signup?.flexible
+                ? <div>
+                    <div className="okbox">你已参加本场灵活参赛：<b>{data.signup.joined_at}</b> 开始，个人截止 <b>{data.signup.deadline}</b>。</div>
+                    <div className="meta" style={{ marginTop: 8 }}>
+                      {data.signup.time_left_ms > 0
+                        ? <>从参加时刻起连续计时 {data.signup.flexible_minutes} 分钟{data.signup.deadline === ct.end_time ? '（因比赛结束时间限制，最晚到比赛结束）' : ''}，剩余约 {Math.ceil(data.signup.time_left_ms / 60000)} 分钟。</>
+                        : '你的灵活参赛时间已结束，无法继续提交代码。'}
+                    </div>
                   </div>
-                  <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>报名参赛</button>
-                </div>}
+                : <div className="row wrap">
+                    <span className="okbox">你已报名本场比赛。</span>
+                    {phase === 'before' && <button className="btn sm" onClick={() => signupAction('unsignup')}>取消报名</button>}
+                  </div>
+              : data.signup?.flexible
+                ? <div>
+                    {phase === 'before'
+                      ? <div className="meta">本场为灵活参赛，比赛开始后才能参加（<b>不支持提前报名</b>）。</div>
+                      : phase === 'ended'
+                        ? <div className="meta">比赛已结束，无法参加。</div>
+                        : <>
+                            {data.signup?.invite_only && <label className="field"><span>邀请码</span>
+                              <input className="input" value={signupCode} onChange={e => setSignupCode(e.target.value)} placeholder="4 位小写字母" maxLength={8} style={{ maxWidth: 180 }} /></label>}
+                            <div className="meta" style={{ margin: '6px 0' }}>
+                              比赛进行中：点击参加后从此刻开始计时，连续 {data.signup.flexible_minutes} 分钟；若距离比赛结束不足限定时长，则只能做到比赛结束，不能延长。参加后不可取消。
+                            </div>
+                            <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>参加比赛</button>
+                          </>}
+                  </div>
+                : <div>
+                    {data.signup?.invite_only && <label className="field"><span>邀请码</span>
+                      <input className="input" value={signupCode} onChange={e => setSignupCode(e.target.value)} placeholder="4 位小写字母" maxLength={8} style={{ maxWidth: 180 }} /></label>}
+                    <div className="meta" style={{ margin: '6px 0' }}>
+                      {data.signup?.invite_only ? '本场为邀请赛，请输入举办者给你的 4 位邀请码。' : data.signup?.required ? '本场需要报名才能提交代码。' : '报名后会记录在本场报名名单里。'}
+                    </div>
+                    <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>报名参赛</button>
+                  </div>}
       </Card>
     </>}
 

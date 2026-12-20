@@ -6,7 +6,7 @@ import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
-import { contestLangAllowed, contestAllowedLangText } from './contests.js';
+import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow } from './contests.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
   judgeCode, runOnInput, normalize, checkCodeSafety, compile, cancelSet,
@@ -105,8 +105,17 @@ export function submit(user, data, ip = '') {
     if (!data.vp) {
       const isMgr = Number(uid) === Number(ct.owner_uid) || !!db.prepare('SELECT 1 FROM contest_managers WHERE contest_id=? AND uid=?').get(contestId, uid);
       if (isMgr) throw new ValueError('你是本场比赛的管理成员，管理组不能参赛');
-      const needSignup = intOr(ct.invite_only) || intOr(ct.require_signup);
-      if (needSignup && !db.prepare('SELECT 1 FROM contest_signups WHERE contest_id=? AND uid=?').get(contestId, uid)) throw new ValueError('本场比赛需要先报名才能提交代码');
+      const needSignup = contestSignupRequired(ct);
+      if (needSignup && !db.prepare('SELECT 1 FROM contest_signups WHERE contest_id=? AND uid=?').get(contestId, uid)) {
+        throw new ValueError(intOr(ct.flexible)
+          ? '本场比赛为灵活参赛，请先在比赛页面点击“参加比赛”'
+          : '本场比赛需要先报名才能提交代码');
+      }
+      if (intOr(ct.flexible)) {
+        const win = contestFlexWindow(ct, uid);
+        if (!win) throw new ValueError('本场比赛为灵活参赛，请先参加比赛');
+        if (nowStr() > win.deadline) throw new ValueError(`你的灵活参赛时间已结束（截止 ${win.deadline}）`);
+      }
     }
     if (data.vp) {
       const vp = db.prepare("SELECT * FROM vp_sessions WHERE contest_id=? AND uid=? AND status='running'").get(contestId, uid);

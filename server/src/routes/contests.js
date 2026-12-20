@@ -1,5 +1,5 @@
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, isContestManagementMember, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestProblems, publicContest } from '../core/contests.js';
+import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, isContestManagementMember, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestFlexWindow, contestProblems, publicContest } from '../core/contests.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { db } from '../db.js';
 import { contestMetaHidden } from '../core/contestHide.js';
@@ -31,9 +31,16 @@ export function registerContestRoutes(r) {
     // 全局管理员即使拥有管理权限，只要不在管理组里也可以报名参赛。
     const isMgr = ctx.user ? isContestManagementMember(ct, ctx.user.uid) : false;
     const signed = ctx.user ? isSignedUp(ct.id, ctx.user.uid) : false;
+    const flexible = !!Number(ct.flexible || 0);
+    const flexWin = ctx.user && flexible ? contestFlexWindow(ct, ctx.user.uid) : null;
     const signupInfo = {
       required: contestSignupRequired(ct),
       invite_only: !!Number(ct.invite_only || 0),
+      flexible,
+      flexible_minutes: Math.max(0, parseInt(ct.flexible_minutes, 10) || 0),
+      joined_at: flexWin ? flexWin.joined_at : '',
+      deadline: flexWin ? flexWin.deadline : '',
+      time_left_ms: flexWin ? flexWin.ms_left : 0,
       signed,
       count: signupCount(ct.id),
       is_manager: !!isMgr,

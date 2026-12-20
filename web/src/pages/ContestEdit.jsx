@@ -20,6 +20,7 @@ const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++
 const BLANK_FORM = {
   title: '', description: '', start_time: '', end_time: '', rule: 'ioi', domain: 'public',
   rated: false, hack_enabled: false, require_signup: false, invite_only: false,
+  flexible: false, flexible_minutes: 120,
   allowed_langs: [],
 };
 
@@ -57,6 +58,8 @@ export default function ContestEdit() {
         hack_enabled: !!s.hack_enabled,
         require_signup: !!Number(ct.require_signup || 0) || !!Number(ct.invite_only || 0),
         invite_only: !!Number(ct.invite_only || 0),
+        flexible: !!Number(ct.flexible || 0) || !!s.flexible,
+        flexible_minutes: parseInt(s.flexible_minutes, 10) || parseInt(ct.flexible_minutes, 10) || 120,
         allowed_langs: Array.isArray(s.allowed_langs) ? s.allowed_langs : [],
       });
       setProblems((r.problems || []).map(p => ({
@@ -94,6 +97,14 @@ export default function ContestEdit() {
   async function save() {
     if (!form.title.trim()) return toast('请填写比赛标题', 'error');
     if (!form.start_time || !form.end_time) return toast('请填写开始与结束时间', 'error');
+    if (form.flexible) {
+      const a = new Date(form.start_time).getTime();
+      const b = new Date(form.end_time).getTime();
+      if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return toast('灵活参赛要求结束时间晚于开始时间', 'error');
+      const maxMin = Math.max(1, Math.ceil((b - a) / 60000));
+      const minutes = Number(form.flexible_minutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > maxMin) return toast(`灵活参赛限定时长需为 1 ~ ${maxMin} 分钟`, 'error');
+    }
     const body = {
       title: form.title.trim(),
       description: form.description,
@@ -102,8 +113,10 @@ export default function ContestEdit() {
       rule: form.rule,
       rated: !!form.rated,
       hack_enabled: !!form.hack_enabled,
-      require_signup: !!(form.require_signup || form.invite_only),
+      require_signup: !!(form.require_signup || form.invite_only || form.flexible),
       invite_only: !!form.invite_only,
+      flexible: !!form.flexible,
+      flexible_minutes: form.flexible ? Number(form.flexible_minutes) : 0,
       allowed_langs: form.allowed_langs || [],
       problem_ids: problems.map(p => p.id).join(','),
       problem_scores: problems.map(p => Math.max(0, Math.min(100000, parseInt(p.score, 10) || 0))).join(','),
@@ -174,11 +187,30 @@ export default function ContestEdit() {
       <div className="row wrap" style={{ marginBottom: 4 }}>
         <label><input type="checkbox" checked={form.rated} onChange={e => setF('rated', e.target.checked)} /> 计入 Rating</label>
         <label><input type="checkbox" checked={form.hack_enabled} onChange={e => setF('hack_enabled', e.target.checked)} /> 启用 Hack</label>
-        <label><input type="checkbox" checked={form.require_signup || form.invite_only}
+        <label><input type="checkbox" checked={form.require_signup || form.invite_only || form.flexible} disabled={form.flexible}
           onChange={e => setForm(f => ({ ...f, require_signup: e.target.checked, invite_only: e.target.checked ? f.invite_only : false }))} /> 需要报名</label>
         <label><input type="checkbox" checked={form.invite_only}
           onChange={e => setForm(f => ({ ...f, invite_only: e.target.checked, require_signup: e.target.checked ? true : f.require_signup }))} /> 邀请赛（4 位邀请码）</label>
+        <label title="与赛制、邀请赛等设置相互独立"><input type="checkbox" checked={form.flexible}
+          onChange={e => setForm(f => ({ ...f, flexible: e.target.checked, require_signup: e.target.checked ? true : f.require_signup }))} /> 允许灵活参赛</label>
       </div>
+      {form.flexible && (() => {
+        const a = new Date(form.start_time).getTime();
+        const b = new Date(form.end_time).getTime();
+        const maxMin = Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.max(1, Math.ceil((b - a) / 60000)) : 0;
+        return <div className="rulebox" style={{ marginBottom: 12 }}>
+          <div className="row wrap" style={{ alignItems: 'flex-end' }}>
+            <label className="field" style={{ marginBottom: 0 }}><span>限定时长（分钟）</span>
+              <input className="input" type="number" min="1" max={maxMin || undefined} value={form.flexible_minutes}
+                style={{ maxWidth: 160 }} onChange={e => setF('flexible_minutes', e.target.value)} /></label>
+            {maxMin > 0 && <span className="meta">比赛总时长约 {maxMin} 分钟</span>}
+          </div>
+          <div className="meta" style={{ marginTop: 6 }}>
+            选手须在比赛开始后点击“参加比赛”才开始计时，从参加时刻起连续 {form.flexible_minutes || '—'} 分钟；若距比赛结束不足限定时长，则只能做到比赛结束，不能延长。
+            开始前无法参加，参加后不可取消。本选项与赛制、邀请赛等设置相互独立。
+          </div>
+        </div>;
+      })()}
       <div style={{ marginTop: 10 }}>
         <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 6, fontWeight: 600 }}>限定提交语言</div>
         <div className="row wrap" style={{ gap: 14 }}>
