@@ -30,12 +30,19 @@ export default function ProblemCases() {
   const [previewSeed, setPreviewSeed] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewResult, setPreviewResult] = useState(null);
+  const [problemLimits, setProblemLimits] = useState({ time_limit: 1000, memory_limit: 256 * 1048576 });
+  const [batchCount, setBatchCount] = useState('10');
+  const [batchAdding, setBatchAdding] = useState(false);
 
   const load = async () => {
     setLoadError(null);
     try {
       const r = await get(`/problems/${pid}/cases`);
       setCases(r.cases || []);
+      setProblemLimits({
+        time_limit: Number(r.time_limit) || 1000,
+        memory_limit: Number(r.memory_limit) || 256 * 1048576,
+      });
       const mode = r.data_mode === 'generated' ? 'generated' : 'static';
       setDataMode(mode);
       if (mode === 'generated') {
@@ -93,6 +100,18 @@ export default function ProblemCases() {
       await put(`/problems/${pid}/cases/${seq}`, patch);
       setEditing(null); toast('测试点已更新', 'success'); load();
     } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function addCasesBatch() {
+    const n = Number(batchCount);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) { toast('批量添加数量需为 1 ~ 1000 的整数', 'error'); return; }
+    setBatchAdding(true);
+    try {
+      const r = await post(`/problems/${pid}/cases/batch`, { count: n });
+      toast(`已批量添加 ${r.added || n} 个生成式测试点`, 'success');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setBatchAdding(false); }
   }
 
   async function addCase() {
@@ -231,6 +250,20 @@ export default function ProblemCases() {
             placeholder={'例如 Python：\nimport sys, random\npoint, seed = int(sys.argv[1]), int(sys.argv[2])\nr = random.Random(seed)\na, b = r.randint(1, 100), r.randint(1, 100)\nopen("input.txt", "w").write(f"{a} {b}\\n")\nopen("output.txt", "w").write(f"{a + b}\\n")'} /></label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn primary" disabled={genSaving} onClick={saveGen}>{genSaving ? '保存中…' : '保存生成器'}</button>
+        </div>
+      </Card>
+
+      <Card title="批量添加生成式测试点" extra={<span className="meta">沿用题目时空限制</span>}>
+        <p className="meta" style={{ marginTop: 0 }}>
+          每个新增测试点的时限与空间沿用题目设置（{problemLimits.time_limit} ms · {fmt(problemLimits.memory_limit)}），输入与标准答案由生成器 gen 按测试点序号与 seed 实时生成。
+        </p>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end' }}>
+          <label className="field" style={{ margin: 0, width: 140 }}><span>添加数量</span>
+            <input className="input" type="number" min="1" max="1000" value={batchCount}
+              onChange={e => setBatchCount(e.target.value)} /></label>
+          <button className="btn primary" disabled={batchAdding} onClick={addCasesBatch}>
+            {batchAdding ? '添加中…' : `批量添加${Number(batchCount) > 0 ? ` ${batchCount} 个` : ''}`}
+          </button>
         </div>
       </Card>
 

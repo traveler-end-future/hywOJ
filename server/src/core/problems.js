@@ -482,6 +482,23 @@ export function addCase(pid, input = '', output = '') {
   return seq;
 }
 
+export function addCases(pid, count) {
+  const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
+  if (normalizeDataMode(row?.data_mode) !== 'generated') throw new ValueError('批量添加测试点仅在生成式数据模式下可用');
+  const n = Number(count);
+  if (!Number.isInteger(n) || n < 1 || n > 1000) throw new ValueError('批量添加数量需在 1 ~ 1000 之间');
+  const { p, cfg } = loadCaseCfg(pid);
+  const seqs = [];
+  for (let i = 0; i < n; i++) {
+    const seq = cfg.length;
+    // 生成式测试点沿用题目时空限制，输入/答案由生成器按测试点序号与 seed 实时生成。
+    cfg.push({ seq, is_sample: 0, time_limit: row?.time_limit || 1000, memory_limit: row?.memory_limit || 256 * MB, score: 0 });
+    seqs.push(seq);
+  }
+  saveCaseCfg(p, cfg);
+  return seqs;
+}
+
 export function deleteCase(pid, seq) {
   const { p, cfg } = loadCaseCfg(pid);
   seq = intOr(seq);

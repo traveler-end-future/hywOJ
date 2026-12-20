@@ -4,7 +4,7 @@ import { db } from '../db.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import {
   createProblem, updateProblem, deleteProblem, problemView, listProblems,
-  canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, deleteCase,
+  canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, addCases, deleteCase,
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
   caseTotalTime, caseCount,
 } from '../core/problems.js';
@@ -71,7 +71,7 @@ export function registerProblemRoutes(r) {
   r.get('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid');
     const p = requireEdit(ctx, pid);
-    return ok({ cases: getCaseView(pid), data_mode: normalizeDataMode(p.data_mode) });
+    return ok({ cases: getCaseView(pid), data_mode: normalizeDataMode(p.data_mode), time_limit: p.time_limit, memory_limit: p.memory_limit });
   });
 
   // 生成式数据（gen）配置与预览：仅在生成式数据模式下可用。
@@ -113,6 +113,18 @@ export function registerProblemRoutes(r) {
       guardTotalTime(ctx.user, pid, others + (Number(ctx.body.time_limit) || 0));
     }
     updateCase(pid, parseId(ctx, 'seq'), ctx.body); return ok({ ok: true });
+  });
+  // 生成式数据下批量添加测试点：沿用题目时空限制，按测试点序号依次派生。
+  r.post('/api/problems/:pid/cases/batch', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    if (normalizeDataMode(p.data_mode) !== 'generated') fail('批量添加测试点仅在生成式数据模式下可用', 400);
+    const count = Number(ctx.body.count);
+    if (!Number.isInteger(count) || count < 1 || count > 1000) fail('批量添加数量需在 1 ~ 1000 之间', 400);
+    const problemTime = Number(p.time_limit) || 1000;
+    guardTotalTime(ctx.user, pid, caseTotalTime(pid) + count * problemTime);
+    const seqs = addCases(pid, count);
+    return ok({ added: seqs.length, seqs }, { status: 201 });
   });
   r.post('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);

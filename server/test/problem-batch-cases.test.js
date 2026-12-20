@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { initDb, db } from '../src/db.js';
+import { Router } from '../src/routes/router.js';
+import { registerProblemRoutes } from '../src/routes/problems.js';
+import { PERM_BITS } from '../src/permissions.js';
+import {
+  createProblem, deleteProblem, addCase, addCases, getCaseView, loadCaseCfg, problemDir,
+} from '../src/core/problems.js';
+
+// 生成式数据模式下批量添加测试点：沿用题目时空限制，按顺序追加元数据；
+// 传统式数据模式或数量越界时拒绝。
+
+initDb();
+
+const router = new Router();
+registerProblemRoutes(router);
+
+const created = [];
+const tag = `batchtest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+function purge(prefix) {
+  const rows = db.prepare('SELECT id FROM problems WHERE title LIKE ?').all(`${prefix}%`);
+  for (const r of rows) {
+    db.prepare('DELETE FROM problems WHERE id=?').run(r.id);
+    try { fs.rmSync(problemDir(r.id), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  db.prepare('DELETE FROM users WHERE username LIKE ?').run(`${prefix}%`);
+}
+
+purge('BATCHTEST ');
+purge('batchtest_');
+
+function makeUser(name) {
+  const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+  return db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
+}
+
+function makeProblem(owner, dataMode = 'generated') {
+  const pid = createProblem(owner, {
+    title: `BATCHTEST ${tag} ${owner.username}`,
+    description: 'batch add cases',
+    sample_in: '1 2',
+    sample_out: '3',
+    time_limit: 1234,
+    memory_limit: 128 * 1048576,
+    data_mode: dataMode,
+    domain: 'private',
+  });
+  created.push(pid);
+  return pid;
+}
+
+function call(url, user, method = 'POST', body = {}) {
+  const matched = router.match(method, url);
+  if (!matched) throw new Error(`接口不存在: ${method} ${url}`);
+  return matched.handler({ user, params: matched.params, query: {}, body, req: {}, res: {} });
+}
+
+test.after(() => {
+  for (const pid of created) {
+    try {
+      const row = db.prepare('SELECT owner_uid FROM problems WHERE id=?').get(pid);
+      if (row) deleteProblem({ uid: row.owner_uid }, pid);
+    } catch { /* ignore */ }
+    db.prepare('DELETE FROM problems WHERE id=?').run(pid);
+    try { fs.rmSync(problemDir(pid), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  db.prepare('DELETE FROM users WHERE username LIKE ?').run(`${tag}_%`);
+});
+
+test('生成式模式下批量添加沿用题目时空限制并追加在现有测试点之后', () => {
+  const owner = makeUser('owner');
+  const pid = makeProblem(owner, 'generated');
+  addCase(pid, '', '');
+  const seqs = addCases(pid, 4);
+  assert.deepEqual(seqs, [2, 3, 4, 5]);
+  const cfg = loadCaseCfg(pid).cfg;
+  assert.equal(cfg.length, 6);
+  for (const seq of seqs) {
+    const t = cfg.find(c => c.seq === seq);
+    assert.equal(t.is_sample, 0);
+    assert.equal(t.time_limit, 1234);
+    assert.equal(t.memory_limit, 128 * 1048576);
+    assert.equal(t.score, 0);
+    // 生成式点不落静态 in/out 文件
+    assert.equal(fs.existsSync(`${problemDir(pid)}/data/${seq}.in`), false);
+  }
+  const view = getCaseView(pid);
+  assert.equal(view.filter(c => c.generated).length, 5);
+});
+
+test('传统式模式不允许批量添加', () => {
+  const owner = makeUser('staticowner');
+  const pid = makeProblem(owner, 'static');
+  assert.throws(() => addCases(pid, 3), /生成式数据模式/);
+  assert.throws(
+    () => call(`/api/problems/${pid}/cases/batch`, owner, 'POST', { count: 3 }),
+    e => e.status === 400 && /生成式数据模式/.test(e.message),
+  );
+  assert.equal(loadCaseCfg(pid).cfg.length, 1);
+});
+
+test('批量添加接口校验数量并返回新增序号', () => {
+  const owner = makeUser('routeowner');
+  const pid = makeProblem(owner, 'generated');
+  const before = loadCaseCfg(pid).cfg.length;
+  const res = call(`/api/problems/${pid}/cases/batch`, owner, 'POST', { count: 3 });
+  assert.equal(res.status, 201);
+  assert.equal(res.json.added, 3);
+  assert.deepEqual(res.json.seqs, [before, before + 1, before + 2]);
+  const cfg = loadCaseCfg(pid).cfg;
+  assert.equal(cfg[before].time_limit, 1234);
+  assert.equal(cfg[before].memory_limit, 128 * 1048576);
+});
+
+test('批量添加数量越界时拒绝', () => {
+  const owner = makeUser('limitowner');
+  const pid = makeProblem(owner, 'generated');
+  for (const count of [0, -1, 1.5, 1001, 'abc', null]) {
+    assert.throws(() => addCases(pid, count), /1 ~ 1000/);
+    assert.throws(
+      () => call(`/api/problems/${pid}/cases/batch`, owner, 'POST', { count }),
+      e => e.status === 400 && /1 ~ 1000/.test(e.message),
+    );
+  }
+});
+
+test('普通用户批量添加受整题总时限 60s 约束，管理员豁免', () => {
+  const user = makeUser('timeuser');
+  const adminInfo = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_admin`, 'admin', 'salt', 'hash', PERM_BITS.problem, 0);
+  const admin = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(adminInfo.lastInsertRowid));
+  const pid = makeProblem(user, 'generated');
+  // 题目时限 1234ms，添加 60 个总时限 74040ms > 60000ms：普通用户被拒，管理员通过
+  assert.throws(
+    () => call(`/api/problems/${pid}/cases/batch`, user, 'POST', { count: 60 }),
+    e => e.status === 400 && /60s/.test(e.message),
+  );
+  assert.equal(loadCaseCfg(pid).cfg.length, 1);
+  const res = call(`/api/problems/${pid}/cases/batch`, admin, 'POST', { count: 60 });
+  assert.equal(res.status, 201);
+  assert.equal(res.json.added, 60);
+});
