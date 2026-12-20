@@ -588,6 +588,7 @@ export function renumberSelected(kinds) {
   })();
   clearQuickLinkCache();
   renameDataDirs(maps.users || new Map(), maps.problems || new Map(), maps.submissions || new Map());
+  syncProblemMetaFiles();
   return shifted;
 }
 
@@ -620,6 +621,30 @@ function renameDataDirs(users, problems, subs) {
   for (const [old, next] of problems) if (old !== next) pp.push([path.join(PROBLEMS_DIR, String(old)), path.join(PROBLEMS_DIR, String(next))]);
   twoPhase(pp);
   void subs;
+}
+
+// 题目目录内的 meta.json 也保存了 id / owner_uid 等冗余字段；前移后目录改名了，
+// 但 meta.json 还是旧编号/旧用户，这里按数据库最新记录统一回写（updateProblem 会沿用这些字段）。
+function syncProblemMetaFiles() {
+  let rows = [];
+  try { rows = db.prepare('SELECT id,owner_uid,title,difficulty,tags,domain FROM problems').all(); } catch { return; }
+  for (const p of rows) {
+    const file = path.join(PROBLEMS_DIR, String(p.id), 'meta.json');
+    try {
+      if (!fs.existsSync(file)) continue;
+      const meta = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+      const next = {
+        ...meta,
+        id: p.id,
+        owner_uid: p.owner_uid,
+        title: p.title,
+        difficulty: p.difficulty,
+        tags: p.tags,
+        domain: p.domain,
+      };
+      if (JSON.stringify(next) !== JSON.stringify(meta)) fs.writeFileSync(file, JSON.stringify(next, null, 2));
+    } catch { /* ignore */ }
+  }
 }
 
 // ---------- Bulk rejudge ----------

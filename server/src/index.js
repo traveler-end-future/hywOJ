@@ -93,23 +93,7 @@ function rateAllowed(ip) {
   return allowed;
 }
 
-const gzipCache = new Map();
-
-function gzip(buf) {
-  if (buf.length < 1024) return null;
-  const key = require_hash(buf);
-  if (gzipCache.has(key)) return gzipCache.get(key);
-  const out = zlib.gzipSync(buf, { level: 6 });
-  if (out.length >= buf.length * 0.95) { gzipCache.set(key, null); return null; }
-  if (gzipCache.size > 300) gzipCache.clear();
-  gzipCache.set(key, out);
-  return out;
-}
-function require_hash(buf) {
-  let h = 2166136261;
-  for (let i = 0; i < Math.min(buf.length, 4096); i++) { h ^= buf[i]; h = Math.imul(h, 16777619); }
-  return `${buf.length}_${h}`;
-}
+import { gzipCached } from './core/httpgzip.js';
 
 // Static files are served compressed (Brotli first, then gzip) and cached per
 // path + mtime + size. This is the big first-load win: the SPA bundle is ~1.5 MB
@@ -172,7 +156,7 @@ function send(res, status, body, headers = {}, ctype = 'application/json; charse
   if (req && (typeof body === 'string' || Buffer.isBuffer(body))) {
     const accepts = String(req.headers['accept-encoding'] || '');
     if (accepts.includes('gzip') && !accepts.includes('gzip;q=0')) {
-      const gz = gzip(Buffer.isBuffer(body) ? body : Buffer.from(body));
+      const gz = gzipCached(Buffer.isBuffer(body) ? body : Buffer.from(body));
       if (gz) { h['Content-Encoding'] = 'gzip'; body = gz; }
     }
   }
