@@ -97,7 +97,7 @@ export default function Problem({ ide = false }) {
     try {
       const sample = p?.samples?.[0]?.input || '';
       const r = await post('/run', { language: lang, code, input: sample });
-      setConsole(`状态：${r.status}   用时：${r.runtime || 0}ms\n${'─'.repeat(40)}\n${r.output}`);
+      setConsole(`状态：${r?.status ?? '未知'}   用时：${r?.runtime || 0}ms\n${'─'.repeat(40)}\n${r?.output ?? ''}`);
     } catch (e) { setConsole(`错误：${e.message}`); }
     finally { setBusy(false); }
   }

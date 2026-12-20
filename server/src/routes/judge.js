@@ -50,13 +50,13 @@ export function registerJudgeRoutes(r) {
     return ok({ submission: out });
   });
 
-  r.post('/api/run', ctx => {
+  r.post('/api/run', async ctx => {
     const u = needLogin(ctx);
     if (u.is_muted) fail('你已被禁言', 403);
     const last = lastRun.get(u.uid) || 0;
     if (Date.now() - last < RUN_MIN_GAP * 1000) fail('自测太频繁，请稍后再试', 429);
     lastRun.set(u.uid, Date.now());
-    return ok(awaitRun(ctx));
+    return ok(await awaitRun(ctx));
   });
 
   r.post('/api/admin/rejudge/:sid', ctx => {
