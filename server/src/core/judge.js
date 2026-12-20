@@ -6,6 +6,7 @@ import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
+import { contestLangAllowed, contestAllowedLangText } from './contests.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
   judgeCode, runOnInput, normalize, checkCodeSafety, compile, cancelSet,
@@ -100,6 +101,7 @@ export function submit(user, data, ip = '') {
     const pids = String(ct.problem_ids || '').split(',').map(s => s.trim()).filter(Boolean);
     if (!pids.includes(String(pid))) throw new ValueError('该题目不属于本场比赛');
     if (ct.judge_paused) throw new ValueError('本场比赛已暂停评测');
+    if (!contestLangAllowed(ct, lang)) throw new ValueError(`本场比赛仅允许提交以下语言：${contestAllowedLangText(ct)}`);
     if (!data.vp) {
       const isMgr = Number(uid) === Number(ct.owner_uid) || !!db.prepare('SELECT 1 FROM contest_managers WHERE contest_id=? AND uid=?').get(contestId, uid);
       if (isMgr) throw new ValueError('你是本场比赛的管理成员，管理组不能参赛');

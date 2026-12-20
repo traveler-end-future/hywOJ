@@ -15,10 +15,12 @@ function toServerTime(s) {
   return String(s || '').trim().replace('T', ' ');
 }
 const DOMAINS = [['public', '公开'], ['link', '仅链接可见'], ['private', '隐藏']];
+const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++C (cqq)']];
 
 const BLANK_FORM = {
   title: '', description: '', start_time: '', end_time: '', rule: 'ioi', domain: 'public',
   rated: false, hack_enabled: false, require_signup: false, invite_only: false,
+  allowed_langs: [],
 };
 
 // 独立页面：/contests/new 创建比赛，/contest/:cid/edit 编辑比赛（新标签页打开）。
@@ -55,6 +57,7 @@ export default function ContestEdit() {
         hack_enabled: !!s.hack_enabled,
         require_signup: !!Number(ct.require_signup || 0) || !!Number(ct.invite_only || 0),
         invite_only: !!Number(ct.invite_only || 0),
+        allowed_langs: Array.isArray(s.allowed_langs) ? s.allowed_langs : [],
       });
       setProblems((r.problems || []).map(p => ({
         id: p.id, title: p.title, difficulty: p.difficulty, tags: p.tags || '',
@@ -101,6 +104,7 @@ export default function ContestEdit() {
       hack_enabled: !!form.hack_enabled,
       require_signup: !!(form.require_signup || form.invite_only),
       invite_only: !!form.invite_only,
+      allowed_langs: form.allowed_langs || [],
       problem_ids: problems.map(p => p.id).join(','),
       problem_scores: problems.map(p => Math.max(0, Math.min(100000, parseInt(p.score, 10) || 0))).join(','),
     };
@@ -174,6 +178,20 @@ export default function ContestEdit() {
           onChange={e => setForm(f => ({ ...f, require_signup: e.target.checked, invite_only: e.target.checked ? f.invite_only : false }))} /> 需要报名</label>
         <label><input type="checkbox" checked={form.invite_only}
           onChange={e => setForm(f => ({ ...f, invite_only: e.target.checked, require_signup: e.target.checked ? true : f.require_signup }))} /> 邀请赛（4 位邀请码）</label>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 6, fontWeight: 600 }}>限定提交语言</div>
+        <div className="row wrap" style={{ gap: 14 }}>
+          {LANG_OPTIONS.map(([key, label]) => <label key={key}>
+            <input type="checkbox" checked={(form.allowed_langs || []).includes(key)}
+              onChange={e => setForm(f => {
+                const cur = new Set(f.allowed_langs || []);
+                if (e.target.checked) cur.add(key); else cur.delete(key);
+                return { ...f, allowed_langs: LANG_OPTIONS.map(([k]) => k).filter(k => cur.has(k)) };
+              })} /> {label}
+          </label>)}
+        </div>
+        <div className="meta" style={{ marginTop: 4 }}>不勾选表示不限制；勾选后本场比赛只接受所选语言的提交，已入队评测与重测不受影响。</div>
       </div>
     </Card>
 

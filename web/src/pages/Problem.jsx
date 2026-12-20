@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import CodeMirror from '@uiw/react-codemirror';
 import { material } from '@uiw/codemirror-theme-material';
 import { materialLight } from '../theme/codeEditor.js';
@@ -18,8 +18,13 @@ const TEMPLATES = {
   plusc: 'int main() {\n    \n    return 0;\n}',
 };
 
+const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++C (cqq)']];
+const LANG_NAMES = Object.fromEntries(LANG_OPTIONS);
+
 export default function Problem({ ide = false }) {
   const { pid } = useParams();
+  const [searchParams] = useSearchParams();
+  const contestId = Number(searchParams.get('contest')) || 0;
   const { me, toast } = useApp();
   const { codeTheme } = useTheme();
   const nav = useNavigate();
@@ -34,6 +39,25 @@ export default function Problem({ ide = false }) {
   const [console, setConsole] = useState('');
   const [busy, setBusy] = useState(false);
   const [ideMode, setIdeMode] = useState(ide);
+  const [contestInfo, setContestInfo] = useState(null);
+  const allowedLangs = contestInfo?.settings?.allowed_langs || [];
+  const visibleLangs = allowedLangs.length
+    ? LANG_OPTIONS.filter(([k]) => allowedLangs.includes(k))
+    : LANG_OPTIONS;
+  const allowedLangKey = allowedLangs.join(',');
+
+  useEffect(() => {
+    if (!contestId) { setContestInfo(null); return; }
+    get(`/contests/${contestId}`).then(r => setContestInfo(r)).catch(() => setContestInfo(null));
+  }, [contestId]);
+
+  useEffect(() => {
+    if (allowedLangs.length && !allowedLangs.includes(lang)) {
+      const next = allowedLangs[0];
+      setLang(next);
+      setCode(TEMPLATES[next] || '');
+    }
+  }, [contestId, allowedLangKey]);
 
   const load = () => {
     setLoadError(null);
@@ -58,7 +82,10 @@ export default function Problem({ ide = false }) {
     if (!me) return toast('请先登录', 'error');
     setBusy(true);
     try {
-      const r = await post('/submit', { problem_id: Number(pid), language: lang, code });
+      const r = await post('/submit', {
+        problem_id: Number(pid), language: lang, code,
+        ...(contestId ? { contest_id: contestId } : {}),
+      });
       toast('已提交，评测队列中', 'success');
       nav(`/submission/${r.id}`);
     } catch (e) { toast(e.message, 'error'); }
@@ -175,6 +202,13 @@ export default function Problem({ ide = false }) {
         <p className="meta" style={{ margin: 0 }}>比赛进行中，本题的难度、算法标签与题解将在赛后公布。</p>
       </Card>}
 
+      {contestId > 0 && contestInfo && <Card title="比赛提交" tight>
+        <p className="meta" style={{ margin: 0 }}>
+          从比赛 <Link to={`/contest/${contestId}`}>#{contestId}</Link> 进入，提交会计入本场成绩。
+          {allowedLangs.length > 0 && <> 本场限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}。</>}
+        </p>
+      </Card>}
+
       {!p.contest_hidden && <Card title="相关讨论" tight>
         <Link to="/discuss">进入讨论区</Link>
         <p className="meta" style={{ margin: '6px 0 0' }}>题解请走专栏，讨论请发到讨论区并带上题目编号。</p>
@@ -199,14 +233,16 @@ export default function Problem({ ide = false }) {
       <div className="md">{statement}</div>
     </Card>
     <Card title="代码编辑器" className="ide-panel" extra={<div className="row">
-      <select className="select" style={{ width: 140 }} value={lang} onChange={e => changeLang(e.target.value)}>
-        <option value="cpp14">C++14</option><option value="python3">Python 3</option><option value="plusc">++C (cqq)</option>
+      <select className="select" style={{ width: 160 }} value={lang} onChange={e => changeLang(e.target.value)}>
+        {visibleLangs.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
       </select>
     </div>}>
       <div className="ide-toolbar">
         <button className="btn primary" onClick={submit} disabled={busy}>提交评测</button>
         <button className="btn" onClick={runTest} disabled={busy}>用样例 1 自测</button>
-        <span className="meta">括号自动配对 · 支持语法高亮</span>
+        {contestId > 0 && contestInfo
+          ? <span className="meta">比赛 #{contestId} 提交{allowedLangs.length ? ` · 限定语言：${allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}` : ''}</span>
+          : <span className="meta">括号自动配对 · 支持语法高亮</span>}
       </div>
       <CodeMirror value={code} height="440px" extensions={extensions} theme={codeTheme === 'dark' ? material : materialLight} onChange={setCode} basicSetup={{ foldGutter: true, autocompletion: true, bracketMatching: true, closeBrackets: true, highlightActiveLine: true, lineNumbers: true }} />
       {console && <div className="console">{console}</div>}

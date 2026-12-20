@@ -107,6 +107,9 @@ export default function Contest() {
     const p = problems.find(x => String(x.id) === String(pid));
     return p ? `${letterOf(pid)}. ${p.title}` : `题目 ${pid}`;
   };
+  const LANG_NAMES = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
+  const allowedLangs = data.settings?.allowed_langs || [];
+  const contestQuery = phase === 'running' && !data.signup?.is_manager ? `?contest=${cid}` : '';
 
   return <div>
     <Card title={ct.title} extra={<div className="row wrap">
@@ -114,6 +117,7 @@ export default function Contest() {
         {phase === 'running' ? '进行中' : phase === 'before' ? '未开始' : '已结束'}</span>
       <span className="tag orange">{ruleLabel}</span>
       {!!data.settings?.rated && <span className="tag green">Rated</span>}
+      {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
       {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
     </div>}>
       <div className="contest-head-meta meta">
@@ -171,7 +175,7 @@ export default function Contest() {
         </tr></thead>
         <tbody>{problems.map(p => <tr key={p.id}>
           <td className="num"><b>{letterOf(p.id)}</b></td>
-          <td><Link to={`/problem/${p.id}`} className="contest-problem-title">{p.title}</Link></td>
+          <td><Link to={`/problem/${p.id}${contestQuery}`} className="contest-problem-title">{p.title}</Link></td>
           {!hideMeta && <>
             <td><DifficultyTag value={p.difficulty} /></td>
             <td>{String(p.tags || '').trim() ? <span className="row wrap" style={{ gap: 5 }}>{tagList(p.tags, tagColors)}</span> : <span className="meta">—</span>}</td>

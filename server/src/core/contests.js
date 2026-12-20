@@ -1,8 +1,34 @@
 import { db } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
+import { LANGS } from '../config.js';
 import { hasPerm, hasAnyPerm, isSuperUser, userRow, notify } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
 import { canViewProblem } from './problems.js';
+
+// ---------- Contest language restriction ----------
+// Empty list means unrestricted; only known language keys are kept, order preserved.
+export function normalizeAllowedLangs(v) {
+  const raw = Array.isArray(v) ? v : String(v || '').split(/[\s,，;]+/);
+  const out = [];
+  for (const item of raw) {
+    const key = String(item || '').trim();
+    if (key && LANGS[key] && !out.includes(key)) out.push(key);
+  }
+  return out;
+}
+
+export function contestAllowedLangs(ct) {
+  return normalizeAllowedLangs(ct && ct.allowed_langs);
+}
+
+export function contestLangAllowed(ct, lang) {
+  const list = contestAllowedLangs(ct);
+  return !list.length || list.includes(String(lang || ''));
+}
+
+export function contestAllowedLangText(ct) {
+  return contestAllowedLangs(ct).map(k => LANGS[k]?.name || k).join('、');
+}
 
 export const CONTEST_RULES = [
   ['ioi', 'IOI', '实时出分、实时排行榜；每题取历史最高分，按总分排名。'],
@@ -224,7 +250,7 @@ const CONTEST_PUBLIC_FIELDS = [
   'created_at', 'domain', 'rule', 'problem_scores', 'freeze_time', 'penalty_min',
   'leduo_decay', 'leduo_floor', 'cf_submit_penalty', 'cf_time_penalty', 'cf_min_ratio',
   'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
-  'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup',
+  'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup', 'allowed_langs',
 ];
 
 export function publicContest(ct) {
@@ -250,6 +276,7 @@ export function contestSettings(ct) {
     hack_enabled: !!ct.hack_enabled, hack_success_score: intOr(ct.hack_success_score, 100),
     hack_fail_penalty: intOr(ct.hack_fail_penalty, 50), hack_open: !!ct.hack_open,
     rated: !!ct.rated, rating_done: !!ct.rating_done,
+    allowed_langs: contestAllowedLangs(ct),
   };
 }
 
@@ -353,7 +380,7 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
   const out = [];
   for (const uid of uids) {
     if (cheatUids.has(Number(uid))) {
-      out.push({ uid: Number(uid), username: names[uid] || `UID ${uid}`, cells: {}, total: -1, solved: 0, penalty: 0, hack: 0, rank: 0, cheat: true, _key: '\uFFFF' });
+      out.push({ uid: Number(uid), username: names[uid] || `UID ${uid}`, cells: {}, total: -1, solved: 0, penalty: 0, hack: 0, rank: 0, cheat: true, _key: null });
       continue;
     }
     const cells = {}; let total = 0, solved = 0, penalty = 0;
@@ -403,11 +430,35 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
     let shownTotal, key;
     if (s.rule === 'icpc') { shownTotal = solved; key = [-solved, penalty, -hd]; }
     else { shownTotal = Math.round(total + hd); key = ['atcoder', 'codeforces'].includes(s.rule) ? [-shownTotal, penalty] : [-shownTotal]; }
-    out.push({ uid: Number(uid), username: names[uid] || `UID ${uid}`, cells, total: shownTotal, solved, penalty, hack: hd, _key: JSON.stringify(key) });
+    out.push({ uid: Number(uid), username: names[uid] || `UID ${uid}`, cells, total: shownTotal, solved, penalty, hack: hd, _key: key });
   }
-  out.sort((a, b) => a._key.localeCompare(b._key) || a.uid - b.uid);
+  // 数值逐项比较，不能用 JSON 字符串字典序（-100 > -200 会倒转名次）；作弊者固定排到最后。
+  out.sort((a, b) => {
+    if (a.cheat || b.cheat) {
+      if (a.cheat && b.cheat) return a.uid - b.uid;
+      return a.cheat ? 1 : -1;
+    }
+    const ka = a._key || [], kb = b._key || [];
+    const len = Math.max(ka.length, kb.length);
+    for (let i = 0; i < len; i++) {
+      const d = (Number(ka[i]) || 0) - (Number(kb[i]) || 0);
+      if (d) return d;
+    }
+    return a.uid - b.uid;
+  });
+  const sameRankKey = (a, b) => {
+    if (a.cheat || b.cheat) return !!(a.cheat && b.cheat);
+    const ka = a._key || [], kb = b._key || [];
+    if (ka.length !== kb.length) return false;
+    return ka.every((v, i) => Number(v) === Number(kb[i]));
+  };
   let prev = null, rank = 0;
-  for (let i = 0; i < out.length; i++) { if (out[i]._key !== prev) { rank = i + 1; prev = out[i]._key; } out[i].rank = rank; delete out[i]._key; }
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
+    if (!prev || !sameRankKey(prev, cur)) { rank = i + 1; prev = cur; }
+    cur.rank = rank;
+  }
+  for (const row of out) delete row._key;
   if (hidden) return { rule: s.rule, pids: s.pids, letters: Object.fromEntries(s.pids.map((p, i) => [p, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)])), scores: s.scores, rows: [], mode, hidden, note, frozen: false, phase: contestPhase(ct, now), settings: s, hack_enabled: s.hack_enabled };
   return { rule: s.rule, pids: s.pids, letters: Object.fromEntries(s.pids.map((p, i) => [p, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)])), scores: s.scores, rows: out, mode, hidden, note, frozen: mode === 'frozen', phase: contestPhase(ct, now), settings: s, hack_enabled: s.hack_enabled };
 }
@@ -435,13 +486,13 @@ export function createContest(user, data) {
   // Invite-only contests always require signup; a 4-letter code is generated up front.
   const requireSignup = inviteOnly || (data.require_signup ? 1 : 0);
   const inviteCode = inviteOnly ? genInviteCode() : '';
-  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
     hasPerm(user, 'contest') && data.domain ? data.domain : 'public', normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
     data.rated ? 1 : 0, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
-    inviteOnly, inviteCode, requireSignup);
+    inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','));
   return Number(info.lastInsertRowid);
 }
 
@@ -449,11 +500,11 @@ export function updateContest(user, cid, patch) {
   const ct = getContest(user, cid);
   if (!(hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('只有出题人或比赛管理员可以修改');
   assertNoSensitive(user, patch.title, patch.description);
-  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'domain', 'rule', 'problem_scores', 'rated', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'];
+  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'domain', 'rule', 'problem_scores', 'rated', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup', 'allowed_langs'];
   const sets = [], vals = [];
   for (const k of fields) if (patch[k] !== undefined) {
     sets.push(`${k}=?`);
-    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
+    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',') : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
   }
   // Turning on invite-only implies signup is required and guarantees a code exists.
   if (patch.invite_only) {
