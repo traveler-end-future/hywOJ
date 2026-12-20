@@ -6,6 +6,7 @@ import path from 'node:path';
 import { BASE, RUN_DIR, JUDGE_WORKERS, LANGS, MB, ALLOW_UNSANDBOXED } from '../config.js';
 import { intOr } from '../util.js';
 import { run as sandboxRun, ENABLED, IS_LINUX, sandboxReject, sessionEnd } from '../sandbox.js';
+import { normalizeBinaryThreshold, runBinaryProbePlan } from './binaryJudge.js';
 
 // Submission ids that have been cancelled (by the admin panel). Local and remote
 // judges consult this set; judgeCode's finally block clears it after a local run.
@@ -74,47 +75,89 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     const caseWorkers = Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
     let firstAbort = null;
     const results = new Array(cases.length);
-    let index = 0;
-    const runOne = async () => {
-      while (index < cases.length && !firstAbort) {
-        const i = index++;
-        const c = cases[i];
-        const input = String(c[0] ?? ''); const expected = String(c[1] ?? '');
-        const tl = intOr(c[2], 1000); const mem = intOr(c[3], 256 * MB); const sc = intOr(c[4], 0);
-        const wall = Math.max(0.5, tl / 1000 * 1.5 + 0.5);
-        const t0 = Date.now();
-        try {
-          const r = await sandboxRun(runCmd, { workdir, stdinData: input, timeout: wall, memBytes: mem, token: String(sid || ''), guard: true });
-          if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return; }
-          // wall 超时是正常的 TLE 判定来源，不是沙箱异常；其余异常才中止。
-          const timedOut = r.anomalies.some(a => a.kind === 'timeout');
-          const fatalAnomalies = r.anomalies.filter(a => a.kind !== 'timeout');
-          if (fatalAnomalies.length) { firstAbort = sandboxReject(fatalAnomalies); return; }
-          if (r.truncated) { firstAbort = { status: 'OLE', score: 0, runtime: 0, detail: '输出超过 128MB 上限（stdout），判为 OLE。' }; return; }
-          const cpu = r.cpu_ms || 0; const wallMs = Date.now() - t0;
-          const elapsed = cpu >= 5 ? cpu : (wallMs || Date.now() - t0);
-          const peak = r.memory_peak || 0;
-          const base = { case: i + 1, runtime: elapsed, memory: peak, limit_ms: tl, limit_mem: mem };
-          if (r.memory_exceeded || (r.returncode !== 0 && peak >= mem * 0.85)) {
-            results[i] = { ...base, status: 'MLE', score: 0, detail: mleText(peak, mem) };
-            continue;
-          }
-          if (timedOut || cpu > tl) { results[i] = { ...base, status: 'TLE', score: 0 }; continue; }
-          if (r.returncode !== 0) {
-            const err = decode(r.stderr).trim().slice(0, 800);
-            const note = rcNote(r.returncode);
-            results[i] = { ...base, status: 'RE', score: 0, stderr: note ? `${err}\n${note}`.trim() : err, returncode: r.returncode };
-            continue;
-          }
-          const out = decode(r.stdout);
-          if (normalize(out) === normalize(expected)) results[i] = { ...base, status: 'AC', score: sc };
-          else results[i] = { ...base, status: 'WA', score: 0, got: out.slice(0, 300), expected: expected.slice(0, 300) };
-        } catch (e) {
-          results[i] = { case: i + 1, status: 'RE', score: 0, runtime: 0, limit_ms: tl, limit_mem: mem, error: String(e) };
+    // 二分评测：题目启用且阈值合法时生效；否则逐点实测。
+    let binary = null;
+    if (job.binary && job.binary.enabled) {
+      const th = normalizeBinaryThreshold(job.binary.threshold);
+      if (th !== null) binary = { threshold: th };
+    }
+    const runCase = async (i, { probe = false } = {}) => {
+      const c = cases[i];
+      const input = String(c[0] ?? ''); const expected = String(c[1] ?? '');
+      const tl = intOr(c[2], 1000); const mem = intOr(c[3], 256 * MB); const sc = intOr(c[4], 0);
+      // 锚点探测时放宽 wall 上限到 阈值×时限，才能观察到“超得离谱”的耗时；
+      // 普通测试点仍按原 1.5×+0.5s 的 wall 上限。
+      const wall = Math.max(0.5, tl / 1000 * (probe && binary ? Math.max(1.5, binary.threshold) : 1.5) + 0.5);
+      const t0 = Date.now();
+      try {
+        const r = await sandboxRun(runCmd, { workdir, stdinData: input, timeout: wall, memBytes: mem, token: String(sid || ''), guard: true });
+        if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return null; }
+        // wall 超时是正常的 TLE 判定来源，不是沙箱异常；其余异常才中止。
+        const timedOut = r.anomalies.some(a => a.kind === 'timeout');
+        const fatalAnomalies = r.anomalies.filter(a => a.kind !== 'timeout');
+        if (fatalAnomalies.length) { firstAbort = sandboxReject(fatalAnomalies); return null; }
+        if (r.truncated) { firstAbort = { status: 'OLE', score: 0, runtime: 0, detail: '输出超过 128MB 上限（stdout），判为 OLE。' }; return null; }
+        const cpu = r.cpu_ms || 0; const wallMs = Date.now() - t0;
+        const elapsed = cpu >= 5 ? cpu : (wallMs || Date.now() - t0);
+        const peak = r.memory_peak || 0;
+        const base = { case: i + 1, runtime: elapsed, memory: peak, limit_ms: tl, limit_mem: mem };
+        if (r.memory_exceeded || (r.returncode !== 0 && peak >= mem * 0.85)) {
+          return { ...base, status: 'MLE', score: 0, detail: mleText(peak, mem) };
         }
+        if (timedOut || cpu > tl) return { ...base, status: 'TLE', score: 0 };
+        if (r.returncode !== 0) {
+          const err = decode(r.stderr).trim().slice(0, 800);
+          const note = rcNote(r.returncode);
+          return { ...base, status: 'RE', score: 0, stderr: note ? `${err}\n${note}`.trim() : err, returncode: r.returncode };
+        }
+        const out = decode(r.stdout);
+        if (normalize(out) === normalize(expected)) return { ...base, status: 'AC', score: sc };
+        return { ...base, status: 'WA', score: 0, got: out.slice(0, 300), expected: expected.slice(0, 300) };
+      } catch (e) {
+        return { case: i + 1, status: 'RE', score: 0, runtime: 0, limit_ms: tl, limit_mem: mem, error: String(e) };
       }
     };
-    await Promise.all(Array.from({ length: caseWorkers }, runOne));
+    // 先二分探测锚点（只对达到阈值的 TLE 锚点外推更大点），再并行实跑其余测试点。
+    let inferredCount = 0;
+    let probeCount = 0;
+    if (binary) {
+      const probeResults = new Map();
+      const plan = await runBinaryProbePlan(cases, binary.threshold, async ci => {
+        const r = await runCase(ci, { probe: true });
+        if (r) probeResults.set(ci, r);
+        return r;
+      }, { isCancelled: () => !!(sid && cancelSet.has(sid)) });
+      probeCount = plan.probes.length;
+      for (const [ci, r] of probeResults) results[ci] = r;
+      if (!firstAbort && plan.inferred.length) {
+        for (const inf of plan.inferred) {
+          const i = inf.index;
+          if (results[i]) continue;
+          const a = inf.anchor;
+          const tl = intOr(cases[i]?.[2], 1000);
+          const mem = intOr(cases[i]?.[3], 256 * MB);
+          results[i] = {
+            case: i + 1, status: 'TLE', score: 0, runtime: 0, limit_ms: tl, limit_mem: mem,
+            inferred: true, inferred_by: a.case,
+            detail: `二分评测外推：锚点测试点 ${a.case} 实测 ${a.runtime}ms ≥ ${binary.threshold}× 时限（${a.limit_ms}ms），本测试点输入数据更大且时限不更高，预计同样超时，未实际运行；可由管理员完整重测复核。`,
+          };
+          inferredCount++;
+        }
+      }
+    }
+    if (!firstAbort) {
+      const pending = [];
+      for (let i = 0; i < cases.length; i++) if (!results[i]) pending.push(i);
+      let index = 0;
+      const runOne = async () => {
+        while (index < pending.length && !firstAbort) {
+          const i = pending[index++];
+          const r = await runCase(i, { probe: false });
+          if (r) results[i] = r;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(caseWorkers, pending.length || 1)) }, runOne));
+    }
     const rep = sessionEnd(job, workdir);
     if (!firstAbort && rep.anomalies.length) firstAbort = sandboxReject(rep.anomalies);
     if (firstAbort) return firstAbort;
@@ -125,10 +168,17 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     if (scoring === 'average' && maxScore === 0) {
       totalScore = clean.length ? Math.round(100 * clean.filter(x => x.status === 'AC').length / clean.length) : 0;
     }
+    const detailObj = { results: clean, max_score: maxScore };
+    if (binary && (probeCount > 0 || inferredCount > 0)) {
+      detailObj.binary = {
+        enabled: true, threshold: binary.threshold,
+        probed: probeCount, inferred: inferredCount, actual: Math.max(0, clean.length - inferredCount),
+      };
+    }
     return {
       status, score: totalScore,
       runtime: clean.reduce((m, x) => Math.max(m, Number(x.runtime) || 0), 0),
-      detail: JSON.stringify({ results: clean, max_score: maxScore }),
+      detail: JSON.stringify(detailObj),
     };
   } finally {
     if (sid) cancelSet.delete(sid);

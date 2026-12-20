@@ -154,6 +154,7 @@ async function runOne(job) {
       sid,
       lang: job.language,
       rejudge: !!job.rejudge,
+      binary: job.binary || null,
       case_workers: Math.max(1, Math.floor(CPUS / JOBS)),
     });
     return {
@@ -201,6 +202,9 @@ const server = http.createServer(async (req, res) => {
       if (code.length > 64 * 1024) return sendJson(res, 400, { error: '代码过长' });
       let cases;
       try { cases = normalizeCases(body.cases); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+      const binary = body.binary && body.binary.enabled
+        ? { enabled: true, threshold: Number(body.binary.threshold) }
+        : { enabled: false };
       const result = await enqueueNodeJob({
         sid: intOr(body.sid),
         code,
@@ -208,6 +212,7 @@ const server = http.createServer(async (req, res) => {
         cases,
         scoring: body.scoring === 'sum' ? 'sum' : 'average',
         rejudge: !!body.rejudge,
+        binary,
       });
       return sendJson(res, 200, { ok: true, node: NAME, result });
     }

@@ -7,6 +7,7 @@ import { hasPerm, isSuperUser } from '../auth.js';
 import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow } from './contests.js';
+import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
   judgeCode, runOnInput, normalize, checkCodeSafety, compile, cancelSet,
@@ -159,8 +160,9 @@ async function runJob(job) {
   let cases = job.cases;
   let genInfo = null;
   let prepareError = '';
+  let pRow = null;
   try {
-    const pRow = db.prepare('SELECT data_mode FROM problems WHERE id=?').get(job.pid);
+    pRow = db.prepare('SELECT data_mode,binary_judge,binary_threshold FROM problems WHERE id=?').get(job.pid);
     if (normalizeDataMode(pRow?.data_mode) === 'generated') {
       // 生成式数据：每次评测生成新的随机基础 seed；各点由 (baseSeed, pid, 点号) 确定派生。
       // 生成器在主站沙箱内运行，生成出的用例再按普通用例送本机/远程评测。
@@ -181,6 +183,10 @@ async function runJob(job) {
     if (job.sid) cancelSet.delete(job.sid);
     return;
   }
+  // 二分评测配置：每次评测时读取题目当前设置；完整重测（no_binary）强制关闭。
+  job.binary = job.no_binary
+    ? { enabled: false, threshold: BINARY_THRESHOLD_DEFAULT }
+    : binaryConfigFromRow(pRow);
   // normalizeJob guarantees `language`; the inline fallback also protects jobs
   // injected by older callers that still enqueue a raw object.
   const language = String(job.language || job.lang || '');
@@ -194,7 +200,7 @@ async function runJob(job) {
       const release = await acquireLocalSlot();
       try {
         result = await judgeCode(job.code, language, cases, job.scoring || 'average',
-          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge });
+          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary });
       } finally { release(); }
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
@@ -228,7 +234,7 @@ async function runJob(job) {
   }
 }
 
-export function rejudge(sid) {
+export function rejudge(sid, { full = false } = {}) {
   const row = db.prepare('SELECT * FROM submissions WHERE id=?').get(intOr(sid));
   if (!row) throw new ValueError('提交记录不存在');
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(row.problem_id);
@@ -241,7 +247,7 @@ export function rejudge(sid) {
   }
   if (!code) return false;
   db.prepare("UPDATE submissions SET status='PENDING',score=0,detail='' WHERE id=?").run(row.id);
-  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true });
+  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full });
   return true;
 }
 
@@ -276,6 +282,7 @@ export function normalizeJob(raw = {}) {
     uid: intOr(raw.uid ?? inner.uid),
     username: String(raw.username || inner.username || ''),
     rejudge: !!raw.rejudge,
+    no_binary: !!raw.no_binary,
     ...(raw.cases ? { cases: raw.cases } : {}),
   };
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { get, del } from '../api.js';
+import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, StatusTag, UserLink, Empty, LoadError } from '../components/Common.jsx';
 import { appConfirm } from '../alert.js';
@@ -26,11 +26,21 @@ export default function Submission() {
   const s = data;
   const results = s.detail_obj?.results || [];
   const gen = s.detail_obj?.gen || null;
+  const binInfo = s.detail_obj?.binary || null;
+  const inferred = results.filter(r => r.inferred);
 
   return <div>
     <Card title={`提交 #${s.id}`} extra={<div className="row">
       <StatusTag value={s.status} />
       {s.hacked ? <span className="tag red">已被 Hack</span> : null}
+      {(me?.perms?.rejudge || me?.level === 'super') && <button className="btn sm" disabled={['PENDING', 'JUDGING'].includes(s.status)} onClick={async () => {
+        try {
+          await post(`/admin/rejudge/${s.id}`, { full: true });
+          toast(inferred.length ? '已提交完整重测（复核），将全部实跑' : '已提交重新评测', 'success');
+          if (timerRef.current) clearTimeout(timerRef.current);
+          load();
+        } catch (e) { toast(e.message, 'error'); }
+      }}>{inferred.length ? '完整重测（复核）' : '重新评测'}</button>}
       {me?.perms?.submit && <button className="btn sm danger" onClick={async () => {
         if (!(await appConfirm(`删除提交 #${s.id}？记录与代码目录都会被清除，不可恢复。`, { title: '删除提交', danger: true, confirmText: '删除' }))) return;
         try { await del(`/admin/submissions/${s.id}`); toast('提交已删除', 'success'); location.href = '/submissions'; }
@@ -60,14 +70,30 @@ export default function Submission() {
       </div>}
     </Card>}
 
+    {(inferred.length > 0 || (binInfo && binInfo.probed > 0)) && <Card title="二分评测">
+      <div className="meta">
+        本题启用了二分评测（外推阈值 {binInfo?.threshold ?? '—'}×）：实际运行 {binInfo?.actual ?? Math.max(0, results.length - inferred.length)} 个测试点，
+        二分探测 {binInfo?.probed ?? 0} 个锚点，外推 {inferred.length} 个测试点判 TLE。
+      </div>
+      {inferred.length > 0 && <div className="meta" style={{ marginTop: 6 }}>
+        被外推的测试点未实际运行（下方标注「推断」），依据锚点实测耗时达到自身时限的阈值倍且输入数据更小。
+        如有异议，可由有重测权限的管理员点击上方「完整重测（复核）」强制全部测试点实跑。
+      </div>}
+    </Card>}
+
     {results.length > 0 && <Card title={`测试点详情（${results.length} 个）`}>
       <div className="grid cols-4">
         {results.map((r, i) => (
           <div key={i} className="card tight" style={{ margin: 0 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <b>测试点 {r.case}</b><StatusTag value={r.status} />
+              <b>测试点 {r.case}</b>
+              <span className="row" style={{ gap: 4 }}>
+                {r.inferred && <span className="tag orange" title="二分评测外推，未实际运行">推断</span>}
+                <StatusTag value={r.status} />
+              </span>
             </div>
-            <div className="meta">{r.runtime}ms · {r.memory ? Math.round(r.memory / 1024) + ' KB' : '—'}</div>
+            <div className="meta">{r.inferred ? `未实际运行 · 参考测试点 ${r.inferred_by}` : `${r.runtime}ms · ${r.memory ? Math.round(r.memory / 1024) + ' KB' : '—'}`}</div>
+            {r.inferred && r.detail && <div className="meta" style={{ marginTop: 4 }}>{r.detail}</div>}
             {r.stderr && <div className="meta" style={{ color: 'var(--danger)' }}>{r.stderr.slice(0, 100)}</div>}
             {r.gen_seed !== undefined && <div className="meta">seed: <code>{r.gen_seed}</code></div>}
             {r.got !== undefined && <div className="meta">输出不符，请检查边界条件</div>}

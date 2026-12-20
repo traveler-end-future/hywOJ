@@ -61,7 +61,8 @@ export function registerJudgeRoutes(r) {
 
   r.post('/api/admin/rejudge/:sid', ctx => {
     needPerm(ctx, 'rejudge');
-    return ok({ ok: rejudge(parseId(ctx, 'sid')) });
+    // full=true：不启用二分评测外推，全部测试点实测（用于复核被推断 TLE 的提交）。
+    return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full) }) });
   });
   r.post('/api/admin/rejudge/batch', ctx => {
     needPerm(ctx, 'rejudge');

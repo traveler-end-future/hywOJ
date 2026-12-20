@@ -35,7 +35,8 @@ export default function ProblemEdit() {
       setOrigMode('static');
       setForm({
         title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 256,
-        domain: 'private', allow_solution: true, data_mode: 'static', statement: {},
+        domain: 'private', allow_solution: true, data_mode: 'static',
+        binary_judge: false, binary_threshold: 3, statement: {},
       });
       return;
     }
@@ -49,7 +50,10 @@ export default function ProblemEdit() {
         // 表单内空间限制统一用 MB，仅在读写接口时与后端字节数换算。
         memory_limit: Math.max(1, Math.round((Number(r.memory_limit) || 268435456) / 1048576)),
         domain: r.domain || 'private', allow_solution: r.allow_solution !== false,
-        data_mode: mode, statement: { ...(r.statement || {}) },
+        data_mode: mode,
+        binary_judge: !!Number(r.binary_judge || 0),
+        binary_threshold: Number(r.binary_threshold) || 3,
+        statement: { ...(r.statement || {}) },
       });
       setLoadError(null);
     }).catch(e => { setForm(null); setLoadError(e); });
@@ -67,11 +71,20 @@ export default function ProblemEdit() {
   const setS = (k, v) => setForm(f => ({ ...f, statement: { ...f.statement, [k]: v } }));
 
   async function save() {
+    const binaryJudge = !!form.binary_judge;
+    let binaryThreshold;
+    if (binaryJudge) {
+      const th = Number(form.binary_threshold);
+      if (!Number.isFinite(th) || th < 2 || th > 10) return toast('二分评测外推阈值需在 2 ~ 10 倍之间（上限 10 倍）', 'error');
+      binaryThreshold = Math.round(th * 100) / 100;
+    }
     const body = {
       title: form.title, difficulty: form.difficulty, tags: form.tags,
       time_limit: Number(form.time_limit) || 1000,
       memory_limit: Math.round((Number(form.memory_limit) || 256) * 1048576),
       domain: form.domain, allow_solution: form.allow_solution, data_mode: form.data_mode || 'static',
+      binary_judge: binaryJudge,
+      ...(binaryJudge ? { binary_threshold: binaryThreshold } : {}),
       background: form.statement.background || '', description: form.statement.description || '',
       input_desc: form.statement.input_desc || '', output_desc: form.statement.output_desc || '',
       data_range: form.statement.data_range || '', hint: form.statement.hint || '',
@@ -141,6 +154,24 @@ export default function ProblemEdit() {
             传统式数据：上传静态 .in/.out 测试点文件；生成式数据：由生成器 gen 在沙箱中按测试点与随机 seed 实时生成。
             保存后可再修改，切换数据模式会自动删除旧配置（样例保留）。
           </p>
+          <div className="rulebox" style={{ marginBottom: 14 }}>
+            <label className="row" style={{ gap: 8 }}>
+              <input type="checkbox" checked={!!form.binary_judge}
+                onChange={e => setForm(f => ({ ...f, binary_judge: e.target.checked }))} />
+              <span><b>启用二分评测法</b><span className="meta">（可选减负，与赛制无关）</span></span>
+            </label>
+            <div className="row wrap" style={{ marginTop: 8, alignItems: 'flex-end' }}>
+              <label className="field" style={{ marginBottom: 0 }}><span>外推阈值上限（倍，2 ~ 10）</span>
+                <input className="input" type="number" step="0.5" min="2" max="10" disabled={!form.binary_judge}
+                  value={form.binary_threshold} style={{ maxWidth: 180 }}
+                  onChange={e => setForm(f => ({ ...f, binary_threshold: e.target.value }))} /></label>
+              <span className="meta">只有启用后才能调整；锚点实测耗时 ≥ 时限 × 阈值才外推更大测试点 TLE</span>
+            </div>
+            <p className="meta" style={{ marginTop: 6, marginBottom: 0 }}>
+              按输入数据字节数作为量级做二分探测：只有「超时且达到阈值倍时限」的锚点才会把输入更大（且时限不高于它）的测试点推断为 TLE 并跳过实跑；其余测试点仍全部实跑。
+              外推点会在提交详情标注「推断 TLE」，管理员可点「完整重测（复核）」强制全部实跑。数据规模与耗时非单调的题（如卡常、构造剪枝题）请谨慎开启。
+            </p>
+          </div>
           <label className="field"><span>标签</span>
             <TagPicker value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} /></label>
           <label className="row" style={{ gap: 8 }}>

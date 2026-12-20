@@ -148,6 +148,9 @@ HYWOJ_NPM_REGISTRY=https://registry.npmmirror.com bash install.sh
 - 测试数据模式（题目级，保存后可随时切换；切换会自动删除旧模式配置、样例保留）：
   - **传统式数据**：静态 `.in/.out` 测试点文件；
   - **生成式数据**：出题人提供生成器 gen 源码（C++14 / Python 3 / ++C），评测时以 `gen <测试点序号> <seed>` 在 bubblewrap 沙箱内运行（点号从 1 开始、seed 0~4294967295），gen 在当前工作目录写出 `input.txt` 与 `output.txt` 作为该点输入与标准答案（默认限时 15s、内存 256MB，单文件 ≤32MB）；每次提交使用新的随机基础 seed，再按 `(baseSeed, 题目 ID, 测试点序号)` 确定派生各点 seed，单次评测内可复现；提交详情记录 `gen.base_seed` 与首个错误点 seed，测试数据页支持按点号/seed 预览生成结果（`GET/PUT /api/problems/:pid/gen`、`POST /api/problems/:pid/gen/preview`），以及沿用题目时空限制批量添加生成式测试点（`POST /api/problems/:pid/cases/batch`，数量 1 ~ 1000，沿用普通用户整题总时限约束）
+- 二分评测（题目级，可选减负，默认关闭；`problems.binary_judge` / `problems.binary_threshold`，阈值仅在启用后可调、范围 2× ~ 10×、默认 3×）：
+  - 以输入文本字节数作为数据量级排序，取中间量级测试点作锚点实跑；仅当锚点状态为 TLE 且实测耗时 ≥ 阈值 × 自身上限时，才把「输入严格更大且时限不高于锚点」的测试点外推判 TLE（不实际运行）；其余测试点仍全部实跑，小量级/非外推点不省略
+  - 外推结果在提交详情标记「推断 TLE」并记录锚点；提交详情提供「完整重测（复核）」（`POST /api/admin/rejudge/:sid` 带 `{ full: true }`）关闭二分外推强制全部实跑；远程评测节点会随作业接收该配置（节点需同步更新代码）
 - 提交代码长度 10 ~ 65536 字符，最短防误提、最长防拖慢评测队列
 - 题面附件上传 / 下载 / 计数、题目锁、题解通道开关
 - 提交、判题队列、多线程 Worker、暂停 / 强制停止 / 取消单条

@@ -8,6 +8,7 @@ import { hasPerm, userRow, canManage, isSuperUser } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
 import { clearGenConfig, normalizeDataMode } from './generator.js';
+import { resolveBinarySettings, binaryConfigFromRow } from './binaryJudge.js';
 
 const ST_ORDER = [
   ['题目背景', 'background'], ['题目描述', 'description'], ['输入格式', 'input_desc'],
@@ -148,13 +149,15 @@ export function createProblem(user, data) {
   const isAdmin = hasPerm(user, 'problem');
   const domain = isAdmin && data.domain ? String(data.domain) : 'private';
   const dataMode = normalizeDataMode(data.data_mode);
-  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const bin = resolveBinarySettings({}, { binary_judge: data.binary_judge, binary_threshold: data.binary_threshold });
+  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode,binary_judge,binary_threshold)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     uid, title, description, String(data.input_desc || ''), String(data.output_desc || ''),
     String(data.data_range || ''), String(data.hint || ''), String(data.sample_in || ''), String(data.sample_out || ''),
     intOr(data.time_limit, 1000), intOr(data.memory_limit, 256 * MB), normalizeDifficulty(data.difficulty),
     String(data.tags || ''), String(data.scoring || 'average'), domain,
-    data.allow_solution === undefined ? 1 : (data.allow_solution ? 1 : 0), nowStr(), dataMode);
+    data.allow_solution === undefined ? 1 : (data.allow_solution ? 1 : 0), nowStr(), dataMode,
+    bin.enabled ? 1 : 0, bin.threshold);
   const pid = Number(info.lastInsertRowid);
   const d = problemDir(pid);
   fs.mkdirSync(path.join(d, 'data'), { recursive: true });
@@ -162,7 +165,7 @@ export function createProblem(user, data) {
   const row = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
   const meta = { id: pid, owner_uid: uid, title, difficulty: row.difficulty, tags: row.tags, domain };
   writeJson(path.join(d, 'meta.json'), meta);
-  const config = { time_limit: row.time_limit, memory_limit: row.memory_limit, scoring: row.scoring };
+  const config = { time_limit: row.time_limit, memory_limit: row.memory_limit, scoring: row.scoring, binary_judge: bin.enabled ? 1 : 0, binary_threshold: bin.threshold };
   writeJson(path.join(d, 'config.json'), config);
   fs.writeFileSync(path.join(d, 'statement.md'), statementMarkdown({
     background: data.background || '', description, input_desc: data.input_desc || '',
@@ -220,6 +223,12 @@ export function updateProblem(user, pid, patch) {
   const allowed = ['title', 'difficulty', 'tags', 'time_limit', 'memory_limit', 'scoring', 'domain', 'allow_solution', 'judge_paused', 'data_mode'];
   const sets = []; const vals = [];
   if (patch.difficulty !== undefined) patch = { ...patch, difficulty: normalizeDifficulty(patch.difficulty) };
+  let binaryFinal = binaryConfigFromRow(row);
+  if (patch.binary_judge !== undefined || patch.binary_threshold !== undefined) {
+    binaryFinal = resolveBinarySettings(row, patch);
+    sets.push('binary_judge=?'); vals.push(binaryFinal.enabled ? 1 : 0);
+    sets.push('binary_threshold=?'); vals.push(binaryFinal.threshold);
+  }
   let modeChanged = false;
   if (patch.data_mode !== undefined) {
     const nextMode = normalizeDataMode(patch.data_mode);
@@ -248,7 +257,7 @@ export function updateProblem(user, pid, patch) {
   if (got) {
     const meta = { ...got.meta, ...(patch.title ? { title: patch.title } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.domain ? { domain: patch.domain } : {}) };
     writeJson(path.join(d, 'meta.json'), meta);
-    const config = { ...got.config, ...(patch.time_limit !== undefined ? { time_limit: intOr(patch.time_limit, 1000) } : {}), ...(patch.memory_limit !== undefined ? { memory_limit: intOr(patch.memory_limit, 256 * MB) } : {}), ...(patch.scoring ? { scoring: patch.scoring } : {}) };
+    const config = { ...got.config, ...(patch.time_limit !== undefined ? { time_limit: intOr(patch.time_limit, 1000) } : {}), ...(patch.memory_limit !== undefined ? { memory_limit: intOr(patch.memory_limit, 256 * MB) } : {}), ...(patch.scoring ? { scoring: patch.scoring } : {}), binary_judge: binaryFinal.enabled ? 1 : 0, binary_threshold: binaryFinal.threshold };
     writeJson(path.join(d, 'config.json'), config);
     const st = { ...got.statement };
     for (const k of ['background', 'description', 'input_desc', 'output_desc', 'data_range', 'hint']) {
