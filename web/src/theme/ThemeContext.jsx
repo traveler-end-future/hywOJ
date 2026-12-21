@@ -58,7 +58,7 @@ function applyPalette(vars) {
     backTopColor: '--ui-back-top-color', backTopHoverColor: '--ui-back-top-hover-color',
     backTopIconColor: '--ui-back-top-icon-color', backTopIconHoverColor: '--ui-back-top-icon-hover-color',
     codeBackgroundColor: '--ui-code-background-color', codeTextColor: '--ui-code-text-color',
-    codeTheme: '--ui-code-theme', inlineCodeBackgroundColor: '--ui-inline-code-background-color',
+    inlineCodeBackgroundColor: '--ui-inline-code-background-color',
     inlineCodeTextColor: '--ui-inline-code-text-color', markBackgroundColor: '--ui-mark-background-color',
     tableHeaderColor: '--ui-table-header-color', scrollbarTrackColor: '--ui-scrollbar-track-color',
     scrollbarThumbColor: '--ui-scrollbar-thumb-color', copyButtonBackgroundColor: '--ui-copy-button-background-color',
@@ -121,7 +121,6 @@ export function ThemeProvider({ children }) {
     const vars = THEME_PRESETS[preset][scheme];
     applyPalette(vars);
     const root = document.documentElement;
-    root.dataset.uiCodeTheme = vars.codeTheme;
     root.dataset.theme = scheme;
     root.style.colorScheme = scheme;
     root.dataset.radius = radius ? 'round' : 'sharp';
@@ -135,8 +134,6 @@ export function ThemeProvider({ children }) {
 
   const value = useMemo(() => ({
     preset, mode, scheme, systemDark, radius, quoteKind,
-    // 当前预设的代码高亮主题（'light' | 'dark'），IDE 编辑器据此选择配色。
-    codeTheme: THEME_PRESETS[preset][scheme]?.codeTheme || 'dark',
     setPreset: (name) => setSelection(s => ({ ...s, preset: normalizePreset(name) })),
     setMode: (m) => setSelection(s => ({ ...s, mode: normalizeMode(m) })),
     setRadius: (on) => setSelection(s => ({ ...s, radius: !!on })),

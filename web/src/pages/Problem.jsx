@@ -1,15 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import CodeMirror from '@uiw/react-codemirror';
-import { material } from '@uiw/codemirror-theme-material';
-import { materialLight } from '../theme/codeEditor.js';
-import { useTheme } from '../theme/ThemeContext.jsx';
+import { tomorrow } from '../theme/codeEditor.js';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { indentUnit } from '@codemirror/language';
-import { get, post, del, put } from '../api.js';
+import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Empty, LoadError, useConfirm, DifficultyTag, TagPill, UserLink } from '../components/Common.jsx';
+import { Card, LoadError, useConfirm, DifficultyTag, TagPill, UserLink, StatusTag, statusCode, STATUS_LABELS_CN } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 
 const TEMPLATES = {
@@ -20,13 +18,13 @@ const TEMPLATES = {
 
 const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++C (cqq)']];
 const LANG_NAMES = Object.fromEntries(LANG_OPTIONS);
+const MAX_CODE_BYTES = 64 * 1024;
 
-export default function Problem({ ide = false }) {
+export default function Problem() {
   const { pid } = useParams();
   const [searchParams] = useSearchParams();
   const contestId = Number(searchParams.get('contest')) || 0;
   const { me, toast } = useApp();
-  const { codeTheme } = useTheme();
   const nav = useNavigate();
   const confirm = useConfirm();
   const [p, setP] = useState(null);
@@ -36,9 +34,8 @@ export default function Problem({ ide = false }) {
   const [listPick, setListPick] = useState('');
   const [lang, setLang] = useState('cpp14');
   const [code, setCode] = useState(TEMPLATES.cpp14);
-  const [console, setConsole] = useState('');
   const [busy, setBusy] = useState(false);
-  const [ideMode, setIdeMode] = useState(ide);
+  const [submitState, setSubmitState] = useState(null);
   const [contestInfo, setContestInfo] = useState(null);
   const allowedLangs = contestInfo?.settings?.allowed_langs || [];
   const visibleLangs = allowedLangs.length
@@ -64,7 +61,7 @@ export default function Problem({ ide = false }) {
     return get(`/problems/${pid}`).then(r => { setP(r); setLoadError(null); }).catch(e => { setP(null); setLoadError(e); });
   };
   useEffect(() => { load(); }, [pid]);
-  useEffect(() => { setIdeMode(ide); }, [pid, ide]);
+  useEffect(() => { setSubmitState(null); }, [pid]);
   useEffect(() => { get('/tags').then(r => setTagColors(Object.fromEntries((r.tags || []).map(t => [t.name, t.color])))).catch(() => {}); }, []);
   useEffect(() => {
     if (!me) { setMyLists([]); return; }
@@ -78,28 +75,69 @@ export default function Problem({ ide = false }) {
 
   const changeLang = v => { setLang(v); setCode(TEMPLATES[v] || ''); };
 
-  async function submit() {
+  // 提交后留在本题页面，轮询评测状态并在提交区直接展示结果。
+  useEffect(() => {
+    const sid = submitState?.id;
+    if (!sid || !['PENDING', 'JUDGING'].includes(submitState.status)) return undefined;
+    let cancelled = false;
+    let timer = null;
+    const poll = async () => {
+      try {
+        const r = await get(`/submissions/${sid}`);
+        if (cancelled) return;
+        const s = r.submission || {};
+        setSubmitState(prev => (prev?.id === sid ? {
+          ...prev,
+          status: s.status || prev.status,
+          score: s.score ?? prev.score,
+          runtime: s.runtime ?? prev.runtime,
+          message: '',
+          phase: 'done',
+        } : prev));
+        if (['PENDING', 'JUDGING'].includes(s.status)) timer = setTimeout(poll, 1200);
+      } catch (e) {
+        if (!cancelled) {
+          setSubmitState(prev => (prev?.id === sid ? { ...prev, phase: 'error', message: e.message } : prev));
+        }
+      }
+    };
+    timer = setTimeout(poll, 1000);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [submitState?.id]);
+
+  async function submitCode() {
     if (!me) return toast('请先登录', 'error');
+    if (!code.trim()) {
+      setSubmitState({ phase: 'error', message: '请先填写代码' });
+      return toast('请先填写代码', 'error');
+    }
     setBusy(true);
+    setSubmitState({ phase: 'submitting' });
     try {
       const r = await post('/submit', {
         problem_id: Number(pid), language: lang, code,
         ...(contestId ? { contest_id: contestId } : {}),
       });
-      toast('已提交，评测队列中', 'success');
-      nav(`/submission/${r.id}`);
-    } catch (e) { toast(e.message, 'error'); }
-    finally { setBusy(false); }
+      setSubmitState({ id: r.id, status: 'PENDING', score: 0, runtime: 0, message: '', phase: 'done' });
+      toast(`#${r.id} 已提交，评测队列中`, 'success');
+    } catch (e) {
+      setSubmitState({ phase: 'error', message: e.message });
+      toast(e.message, 'error');
+    } finally { setBusy(false); }
   }
 
-  async function runTest() {
-    setBusy(true); setConsole('运行中…');
-    try {
-      const sample = p?.samples?.[0]?.input || '';
-      const r = await post('/run', { language: lang, code, input: sample });
-      setConsole(`状态：${r?.status ?? '未知'}   用时：${r?.runtime || 0}ms\n${'─'.repeat(40)}\n${r?.output ?? ''}`);
-    } catch (e) { setConsole(`错误：${e.message}`); }
-    finally { setBusy(false); }
+  function importCodeFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_CODE_BYTES) return toast('代码文件不能超过 64 KB', 'error');
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCode(String(reader.result || ''));
+      toast(`已导入 ${file.name}`, 'success');
+    };
+    reader.onerror = () => toast('读取代码文件失败', 'error');
+    reader.readAsText(file);
   }
 
   if (loadError) return <Card><LoadError error={loadError} onRetry={load} /></Card>;
@@ -153,15 +191,67 @@ export default function Problem({ ide = false }) {
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  if (!ideMode) return <div className="problem-page">
+  const submitting = submitState?.phase !== 'error' && ['PENDING', 'JUDGING'].includes(submitState?.status);
+
+  return <div className="problem-page">
     <div className="problem-col">
       <Card title={`P${p.id} ${p.title}`} extra={<div className="row wrap">
         <span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
           {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span>
         <button className="btn sm" onClick={copyMarkdown}>复制 Markdown</button>
-        {me && <button className="btn sm primary" onClick={() => setIdeMode(true)}>进入 IDE 模式</button>}
       </div>}>
         <div className="md">{statement}</div>
+      </Card>
+
+      <Card title="提交代码" className="submit-panel" extra={contestId > 0 && contestInfo
+        ? <span className="meta">比赛 #{contestId}</span>
+        : <span className="meta">{p.time_limit}ms · {Math.round(p.memory_limit / 1048576)}MB</span>}>
+        {!me ? <div className="submit-login-prompt">
+          <span className="meta">登录后即可在本题提交代码并查看评测状态。</span>
+          <Link to="/login" className="btn primary sm">去登录</Link>
+        </div> : <div className="submit-form">
+          <div className="submit-toolbar">
+            <label className="field submit-lang">
+              <span>语言</span>
+              <select className="select" value={lang} onChange={e => changeLang(e.target.value)} disabled={busy}>
+                {visibleLangs.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+              </select>
+            </label>
+            <label className="field submit-file">
+              <span>上传代码文件</span>
+              <input type="file" className="input" accept=".cpp,.cc,.cxx,.c,.h,.hpp,.py,.cqq,.txt,text/plain"
+                onChange={importCodeFile} disabled={busy} />
+            </label>
+          </div>
+          <CodeMirror value={code} height="360px" extensions={extensions}
+            editable={!busy}
+            theme={tomorrow} onChange={setCode}
+            basicSetup={{ foldGutter: true, autocompletion: true, bracketMatching: true, closeBrackets: true, highlightActiveLine: true, lineNumbers: true }} />
+          <div className="submit-actions">
+            <button type="button" className="btn primary" onClick={submitCode} disabled={busy}>
+              {busy ? '提交中…' : '提交评测'}
+            </button>
+            <span className="meta">
+              {contestId > 0 && contestInfo
+                ? `计入比赛 #${contestId}${allowedLangs.length ? ` · 限定语言：${allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}` : ''}`
+                : '提交后将在此刷新评测状态与结果'}
+            </span>
+          </div>
+          {submitState && <div className={`submit-feedback${submitState.phase === 'error' ? ' error' : ''}`} role="status" aria-live="polite">
+            {submitState.phase === 'submitting' && <span><i className="fa-solid fa-spinner fa-spin" aria-hidden="true" /> 正在提交代码…</span>}
+            {submitState.phase === 'error' && !submitState.id && <span>提交失败：{submitState.message}</span>}
+            {submitState.id > 0 && <>
+              <span>提交 #{submitState.id}</span>
+              <StatusTag value={submitState.status} />
+              <span>{STATUS_LABELS_CN[statusCode(submitState.status)]}</span>
+              {submitting
+                ? <span className="meta"><i className="fa-solid fa-spinner fa-spin" aria-hidden="true" /> 评测中，正在刷新结果…</span>
+                : <span className="meta">得分 {submitState.score} · 用时 {submitState.runtime}ms</span>}
+              {submitState.phase === 'error' && <span className="meta">状态刷新失败：{submitState.message}</span>}
+              <Link className="btn sm" to={`/submission/${submitState.id}`}>查看详情</Link>
+            </>}
+          </div>}
+        </div>}
       </Card>
     </div>
 
@@ -223,29 +313,5 @@ export default function Problem({ ide = false }) {
         {p.edit_msg && !p.editable && <p className="meta">{p.edit_msg}</p>}
       </Card>}
     </aside>
-  </div>;
-
-  return <div className="split-view">
-    <Card title={`#${p.id} ${p.title}`} extra={ide ? <Link to={`/problem/${pid}`} className="btn sm">完整题面</Link> : <button className="btn sm" onClick={() => setIdeMode(false)}>退出 IDE 模式</button>}>
-      <div className="row" style={{ marginBottom: 12, gap: 8 }}>{p.contest_hidden
-        ? <span className="tag grey">赛时隐藏</span>
-        : <DifficultyTag value={p.difficulty} />}<span className="meta">{p.time_limit}ms · {Math.round(p.memory_limit / 1048576)}MB</span></div>
-      <div className="md">{statement}</div>
-    </Card>
-    <Card title="代码编辑器" className="ide-panel" extra={<div className="row">
-      <select className="select" style={{ width: 160 }} value={lang} onChange={e => changeLang(e.target.value)}>
-        {visibleLangs.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-      </select>
-    </div>}>
-      <div className="ide-toolbar">
-        <button className="btn primary" onClick={submit} disabled={busy}>提交评测</button>
-        <button className="btn" onClick={runTest} disabled={busy}>用样例 1 自测</button>
-        {contestId > 0 && contestInfo
-          ? <span className="meta">比赛 #{contestId} 提交{allowedLangs.length ? ` · 限定语言：${allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}` : ''}</span>
-          : <span className="meta">括号自动配对 · 支持语法高亮</span>}
-      </div>
-      <CodeMirror value={code} height="440px" extensions={extensions} theme={codeTheme === 'dark' ? material : materialLight} onChange={setCode} basicSetup={{ foldGutter: true, autocompletion: true, bracketMatching: true, closeBrackets: true, highlightActiveLine: true, lineNumbers: true }} />
-      {console && <div className="console">{console}</div>}
-    </Card>
   </div>;
 }

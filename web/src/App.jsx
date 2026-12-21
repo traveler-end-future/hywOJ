@@ -114,7 +114,6 @@ function prefetchRoute(path) {
 // Detail and alias paths share a lazy loader with their list page.
 function loaderKeyForPath(pathname) {
   if (pathname.startsWith('/register')) return '/login';
-  if (pathname === '/submit' || pathname.startsWith('/submit/')) return '/problem';
   if (pathname.startsWith('/settings')) return '/user';
   if (pathname === '/discuss/new') return '/discuss-new';
   if (/^\/discussion\/\d+\/edit$/.test(pathname)) return '/discussion-edit';
@@ -573,7 +572,6 @@ export default function App() {
                     <Route path="/problem/:pid/cases" element={<ProblemCases />} />
                     <Route path="/create_problem" element={<ProblemCreate />} />
                     <Route path="/tags" element={<TagsPage />} />
-                    <Route path="/submit/:pid" element={<Problem ide />} />
                     <Route path="/submissions" element={<Submissions />} />
                     <Route path="/submission/:sid" element={<Submission />} />
                     <Route path="/contests" element={<Contests />} />

@@ -5,7 +5,42 @@
  * 页面里不要再写死 #fff / #f5f9ff 这类浅色，否则深色模式必然半截不跟随。
  */
 
+/* 字体：与参考项目一致的 Fira Mono（编辑器、文章代码块、行内代码共用）。 */
+@font-face {
+  font-family: 'Fira Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/FiraMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fira Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/FiraMono-Medium.woff2') format('woff2');
+}
+
 :root {
+  /* 代码区统一主题：参考项目 Tomorrow 配色（Monaco tomorrow / syntect-tomorrow） */
+  --code-font: 'Fira Mono', 'Bitstream Vera Sans Mono', 'Menlo', 'Consolas', 'Lucida Console', 'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft Yahei', monospace;
+  --code-bg: #ffffff;
+  --code-fg: #4d4d4c;
+  --code-comment: #8e908c;
+  --code-gray: #666969;
+  --code-red: #c82829;
+  --code-orange: #f5871f;
+  --code-gold: #c99e00;
+  --code-green: #718c00;
+  --code-cyan: #3e999f;
+  --code-blue: #4271ae;
+  --code-purple: #8959a8;
+  --code-selection: #d6d6d6;
+  --code-line: #efefef;
+  --code-gutter: #575756;
+  --code-border: #d4d4d5;
+  --code-focus: #85b7d9;
+
   /* 语义别名（默认浅色值，主题生效时由 --ui-* 覆盖） */
   --surface: var(--ui-card-color, #ffffff);
   --surface-2: var(--ui-panel-color, #f4f7fb);
@@ -621,53 +656,70 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .md h2 { padding-bottom: 7px; border-bottom: 1px solid var(--border); }
 .md p { margin: 10px 0; }
 .md pre {
-  background: var(--ui-code-background-color, #f1f5f9);
-  color: var(--ui-code-text-color, #0f172a);
-  border: 1px solid var(--border);
-  padding: 14px 16px; border-radius: 10px; overflow-x: auto; font-size: 13px; line-height: 1.6;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--code-border);
+  padding: 14px 16px; border-radius: 4px; overflow-x: auto;
+  font: 14px/22px var(--code-font); tab-size: 4;
 }
 .md :not(pre) > code {
-  font-family: "JetBrains Mono", Consolas, monospace;
-  background: var(--ui-inline-code-background-color, var(--surface-3));
-  color: var(--ui-inline-code-text-color, var(--text));
-  padding: 2px 5px; border-radius: 5px; font-size: 12.8px;
+  font-family: var(--code-font);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--code-border);
+  padding: 1px 5px; border-radius: 3px; font-size: 13px;
 }
-.md pre code { background: none; padding: 0; color: inherit; }
-/* 代码块语法高亮（highlight.js）：与站内 IDE（CodeMirror Material 主题）同一套语义配色，
-   底色/前景跟随主题预设的 --ui-code-* 变量；token 色按预设的亮/暗代码主题分两套
-   （暗色 = IDE 默认 Material 原色，亮色 = 同色相按浅底加深的 Material Light）。 */
-.md pre code.hljs { display: block; background: none; padding: 0; color: inherit; overflow-x: visible; }
-html[data-ui-code-theme='light'] .md pre code.hljs {
-  --hl-keyword: #9c16b3; --hl-name: #0e93a4; --hl-type: #e08e00; --hl-const: #a88400;
-  --hl-string: #558b2f; --hl-red: #e0344e; --hl-operator: #3d5ccc; --hl-comment: #5f6b76;
-  --hl-quote: #2e7d32; --hl-text: var(--ui-code-text-color, #0f172a);
-}
-html[data-ui-code-theme='dark'] .md pre code.hljs {
-  --hl-keyword: #cf6edf; --hl-name: #56c8d8; --hl-type: #ffad42; --hl-const: #facf4e;
-  --hl-string: #99d066; --hl-red: #ff5f52; --hl-operator: #7186f0; --hl-comment: #707d8b;
-  --hl-quote: #6abf69; --hl-text: #bdbdbd;
-}
-.md pre code.hljs .hljs-keyword, .md pre code.hljs .hljs-doctag, .md pre code.hljs .hljs-template-tag,
-.md pre code.hljs .hljs-variable.language_, .md pre code.hljs .hljs-label { color: var(--hl-keyword); }
-.md pre code.hljs .hljs-title, .md pre code.hljs .hljs-title.class_, .md pre code.hljs .hljs-title.class_.inherited__,
-.md pre code.hljs .hljs-title.function_, .md pre code.hljs .hljs-literal { color: var(--hl-name); }
-.md pre code.hljs .hljs-type, .md pre code.hljs .hljs-class, .md pre code.hljs .hljs-number,
-.md pre code.hljs .hljs-modifier, .md pre code.hljs .hljs-self { color: var(--hl-type); }
-.md pre code.hljs .hljs-built_in, .md pre code.hljs .hljs-symbol, .md pre code.hljs .hljs-attr,
-.md pre code.hljs .hljs-char.escape_, .md pre code.hljs .hljs-section { color: var(--hl-const); }
-.md pre code.hljs .hljs-string, .md pre code.hljs .hljs-meta .hljs-string { color: var(--hl-string); }
-.md pre code.hljs .hljs-regexp, .md pre code.hljs .hljs-deletion, .md pre code.hljs .hljs-addition,
-.md pre code.hljs .hljs-strong { color: var(--hl-red); }
-.md pre code.hljs .hljs-operator, .md pre code.hljs .hljs-punctuation { color: var(--hl-operator); }
-.md pre code.hljs .hljs-comment, .md pre code.hljs .hljs-meta, .md pre code.hljs .hljs-code,
-.md pre code.hljs .hljs-formula { color: var(--hl-comment); font-style: italic; }
-.md pre code.hljs .hljs-quote { color: var(--hl-quote); }
-.md pre code.hljs .hljs-name, .md pre code.hljs .hljs-selector-tag { color: var(--hl-quote); }
-.md pre code.hljs .hljs-attribute, .md pre code.hljs .hljs-variable, .md pre code.hljs .hljs-template-variable,
-.md pre code.hljs .hljs-selector-attr, .md pre code.hljs .hljs-selector-class, .md pre code.hljs .hljs-selector-id,
-.md pre code.hljs .hljs-selector-pseudo, .md pre code.hljs .hljs-subst { color: var(--hl-text); }
+.md pre code { background: none; padding: 0; color: inherit; font-family: inherit; }
+/* 代码块语法高亮（highlight.js）：统一为参考项目的 Tomorrow 主题，
+   与题目页 Monaco/CodeMirror tomorrow 编辑器及 syntect-tomorrow 使用同一套配色。 */
+.md pre code.hljs { display: block; background: none; padding: 0; color: var(--code-fg); overflow-x: visible; font-family: inherit; }
+.md pre code.hljs .hljs-comment,
+.md pre code.hljs .hljs-quote { color: var(--code-comment); }
+.md pre code.hljs .hljs-keyword,
+.md pre code.hljs .hljs-doctag,
+.md pre code.hljs .hljs-template-tag,
+.md pre code.hljs .hljs-type,
+.md pre code.hljs .hljs-modifier,
+.md pre code.hljs .hljs-meta { color: var(--code-purple); }
+.md pre code.hljs .hljs-string,
+.md pre code.hljs .hljs-char,
+.md pre code.hljs .hljs-addition,
+.md pre code.hljs .hljs-symbol,
+.md pre code.hljs .hljs-title.class_.inherited__,
+.md pre code.hljs .hljs-section { color: var(--code-green); }
 .md pre code.hljs .hljs-section { font-weight: 700; }
-.md pre code.hljs .hljs-emphasis { font-style: italic; color: var(--hl-string); }
+.md pre code.hljs .hljs-number,
+.md pre code.hljs .hljs-literal,
+.md pre code.hljs .hljs-bullet,
+.md pre code.hljs .hljs-params,
+.md pre code.hljs .hljs-subst { color: var(--code-orange); }
+.md pre code.hljs .hljs-regexp,
+.md pre code.hljs .hljs-variable,
+.md pre code.hljs .hljs-template-variable,
+.md pre code.hljs .hljs-property,
+.md pre code.hljs .hljs-attr,
+.md pre code.hljs .hljs-attribute,
+.md pre code.hljs .hljs-name,
+.md pre code.hljs .hljs-tag,
+.md pre code.hljs .hljs-selector-tag,
+.md pre code.hljs .hljs-selector-class,
+.md pre code.hljs .hljs-selector-id,
+.md pre code.hljs .hljs-selector-attr,
+.md pre code.hljs .hljs-selector-pseudo,
+.md pre code.hljs .hljs-deletion { color: var(--code-red); }
+.md pre code.hljs .hljs-title,
+.md pre code.hljs .hljs-title.function_,
+.md pre code.hljs .hljs-title.function_.invoke__,
+.md pre code.hljs .hljs-built_in,
+.md pre code.hljs .hljs-link { color: var(--code-blue); }
+.md pre code.hljs .hljs-title.class_,
+.md pre code.hljs .hljs-class .hljs-title { color: var(--code-gold); }
+.md pre code.hljs .hljs-operator { color: var(--code-cyan); }
+.md pre code.hljs .hljs-meta .hljs-string { color: var(--code-gray); }
+.md pre code.hljs .hljs-punctuation { color: var(--code-fg); }
+.md pre code.hljs .hljs-link { text-decoration: underline; }
+.md pre code.hljs .hljs-strong { font-weight: 700; }
+.md pre code.hljs .hljs-emphasis { font-style: italic; }
 .md blockquote {
   border-left: 3px solid var(--primary); background: var(--surface-2);
   margin: 12px 0; padding: 8px 14px; color: var(--text-2); border-radius: 8px;
@@ -714,31 +766,49 @@ html[data-ui-code-theme='dark'] .md pre code.hljs {
 
 .sample { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
 .sample pre {
-  margin: 4px 0 0; background: var(--control); border: 1px solid var(--border);
-  padding: 9px 12px; border-radius: 8px; font: 13px/1.6 Consolas, monospace;
-  overflow-x: auto; white-space: pre-wrap; color: var(--text);
+  margin: 4px 0 0; background: var(--code-bg); border: 1px solid var(--code-border);
+  padding: 9px 12px; border-radius: 4px; font: 14px/22px var(--code-font);
+  overflow-x: auto; white-space: pre-wrap; color: var(--code-fg);
 }
 .sample-head { font-weight: 600; color: var(--text-2); font-size: 12.5px; }
 
-/* ---------- 编辑器 / 半屏 IDE ---------- */
-.split-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.ide-panel { display: flex; flex-direction: column; min-height: 560px; }
-.ide-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
-.cm-editor { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 13.5px; }
-.cm-editor.cm-focused { outline: none !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent); border-color: var(--primary); }
-.console {
-  margin-top: 12px; background: var(--ui-code-background-color, var(--surface-3));
-  color: var(--ui-code-text-color, var(--text));
-  border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-  font: 12.5px/1.65 Consolas, monospace; min-height: 130px; white-space: pre-wrap; overflow-x: auto;
+/* ---------- 题目页内嵌代码提交区 ---------- */
+.problem-col { min-width: 0; }
+.submit-form { display: flex; flex-direction: column; gap: 12px; }
+.submit-toolbar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+.submit-toolbar .field { margin: 0; flex: 1 1 200px; min-width: 0; }
+.submit-toolbar .submit-lang { flex: 0 1 220px; }
+.submit-toolbar .submit-file { flex: 1 1 260px; }
+.submit-form .input[type='file'] { padding: 6px 10px; cursor: pointer; }
+.submit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.submit-login-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.submit-feedback {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  background: var(--surface-2); color: var(--text-2);
 }
+.submit-feedback.error {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.submit-feedback .btn { margin-left: auto; }
+.cm-editor {
+  background: var(--code-bg); color: var(--code-fg);
+  border: 1px solid var(--code-border); border-radius: 4px; overflow: hidden;
+  font-family: var(--code-font); font-size: 14px;
+}
+.cm-editor.cm-focused { outline: none !important; border-color: var(--code-focus); box-shadow: none; }
+.cm-editor .cm-scroller { scrollbar-width: none; }
+.cm-editor .cm-scroller::-webkit-scrollbar { width: 0; height: 0; }
 
 /* 带预览的 Markdown 编辑框 */
 .md-editor { border: 1px solid var(--control-border); border-radius: 10px; overflow: hidden; background: var(--control); }
 .md-editor textarea {
   width: 100%; border: 0; outline: none; background: transparent; color: var(--text);
   padding: 10px 12px; min-height: 150px; resize: vertical; line-height: 1.7;
-  font-family: "JetBrains Mono", Consolas, var(--font);
+  font-family: var(--code-font);
 }
 .md-editor .md-editor-bar {
   display: flex; align-items: center; gap: 6px; padding: 6px 8px;
@@ -971,7 +1041,7 @@ pre { tab-size: 4; -moz-tab-size: 4; }
 @media (max-width: 960px) {
   .grid.cols-4 { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .grid.cols-3 { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .split-view, .split-edit { grid-template-columns: 1fr; }
+  .split-edit { grid-template-columns: 1fr; }
   .sticky-side { position: static; }
 }
 @media (max-width: 640px) {
@@ -988,6 +1058,9 @@ pre { tab-size: 4; -moz-tab-size: 4; }
   .tabs { gap: 4px; padding: 4px; }
   .tab { padding: 7px 12px; font-size: 12.5px; }
   .form-grid-2 { grid-template-columns: 1fr; }
+  .submit-toolbar .submit-lang,
+  .submit-toolbar .submit-file { flex-basis: 100%; }
+  .submit-feedback .btn { margin-left: 0; }
 }
 
 /* ---------- 两栏工作区（私信 / 管理面板）---------- */

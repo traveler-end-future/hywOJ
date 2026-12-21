@@ -1,54 +1,90 @@
-// IDE 亮色代码主题：与 @uiw/codemirror-theme-material（暗色）同一套 lezer 语义标签
-// 映射，色相一致、按浅底加深。底色/前景色走主题预设的 --ui-code-* 变量，
-// 随主题预设切换（对应 presets.js 里 codeTheme: 'light' 的预设）。
+// 编辑器代码主题：对齐参考项目（SYZOJ / AlgoBeat）的 Monaco Tomorrow 主题。
+// 配色取自 monaco-editor-tomorrow.js：背景 #ffffff、前景 #4d4d4c，
+// token 色与文章代码块使用的 syntect-tomorrow 保持一致。
+import { EditorView } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { createTheme } from '@uiw/codemirror-themes';
 
-export const materialLight = createTheme({
+export const CODE_FONT = "'Fira Mono', 'Bitstream Vera Sans Mono', 'Menlo', 'Consolas', 'Lucida Console', 'Source Han Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft Yahei', monospace";
+
+const T = {
+  fg: '#4d4d4c',
+  bg: '#ffffff',
+  comment: '#8e908c',
+  gray: '#666969',
+  red: '#c82829',
+  orange: '#f5871f',
+  gold: '#c99e00',
+  green: '#718c00',
+  cyan: '#3e999f',
+  blue: '#4271ae',
+  purple: '#8959a8',
+};
+
+const tomorrowBase = createTheme({
   theme: 'light',
   settings: {
-    background: 'var(--ui-code-background-color, #f1f5f9)',
-    foreground: 'var(--ui-code-text-color, #0f172a)',
-    caret: '#0f172a',
-    selection: 'rgba(47, 111, 232, 0.16)',
-    selectionMatch: 'rgba(47, 111, 232, 0.16)',
-    gutterBackground: 'var(--ui-code-background-color, #f1f5f9)',
-    gutterForeground: 'var(--ui-muted-text-color, #90a0b7)',
+    background: T.bg,
+    foreground: T.fg,
+    caret: '#000000',
+    selection: '#d6d6d6',
+    selectionMatch: '#d6d6d6',
+    lineHighlight: '#efefef',
+    gutterBackground: T.bg,
+    gutterForeground: '#575756',
+    gutterActiveForeground: '#000000',
     gutterBorder: 'transparent',
-    lineHighlight: 'rgba(120, 130, 150, 0.10)',
+    fontFamily: CODE_FONT,
+    fontSize: '14px',
   },
   styles: [
-    { tag: t.keyword, color: '#9c16b3' },
-    { tag: [t.name, t.deleted, t.character, t.macroName], color: '#0e93a4' },
-    { tag: [t.propertyName], color: '#a88400' },
-    { tag: [t.variableName], color: 'var(--ui-code-text-color, #0f172a)' },
-    { tag: [t.function(t.variableName)], color: '#0e93a4' },
-    { tag: [t.labelName], color: '#9c16b3' },
-    { tag: [t.color, t.constant(t.name), t.standard(t.name)], color: '#a88400' },
-    { tag: [t.definition(t.name), t.separator], color: '#d81b60' },
-    { tag: [t.brace], color: '#9c16b3' },
-    { tag: [t.annotation], color: '#e0344e' },
-    { tag: [t.number, t.changed, t.modifier, t.self, t.namespace], color: '#e08e00' },
-    { tag: [t.typeName, t.className], color: '#e08e00' },
-    { tag: [t.operator, t.operatorKeyword], color: '#3d5ccc' },
-    { tag: [t.tagName], color: '#2e7d32' },
-    { tag: [t.squareBracket], color: '#e0344e' },
-    { tag: [t.angleBracket], color: '#5f6b76' },
-    { tag: [t.attributeName], color: 'var(--ui-code-text-color, #0f172a)' },
-    { tag: [t.regexp], color: '#e0344e' },
-    { tag: [t.quote], color: '#2e7d32' },
-    { tag: [t.string], color: '#558b2f' },
-    { tag: [t.url, t.escape, t.special(t.string)], color: '#a88400' },
-    { tag: [t.meta], color: '#5f6b76' },
-    { tag: [t.comment], color: '#5f6b76', fontStyle: 'italic' },
-    { tag: t.monospace, color: 'var(--ui-code-text-color, #0f172a)' },
-    { tag: t.strong, fontWeight: 'bold', color: '#e0344e' },
-    { tag: t.emphasis, fontStyle: 'italic', color: '#558b2f' },
-    { tag: t.strikethrough, textDecoration: 'line-through' },
-    { tag: [t.heading, t.heading1, t.heading2, t.heading3, t.heading4, t.heading5, t.heading6], fontWeight: 'bold', color: '#a88400' },
-    { tag: [t.atom, t.bool, t.special(t.variableName)], color: '#0e93a4' },
-    { tag: [t.processingInstruction, t.inserted], color: '#e0344e' },
-    { tag: [t.contentSeparator], color: '#0e93a4' },
-    { tag: t.invalid, color: '#5f6b76', borderBottom: '1px dotted #e0344e' },
+    { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: T.comment },
+    { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.labelName, t.modifier, t.meta, t.macroName, t.typeName, t.definition(t.typeName)], color: T.purple },
+    { tag: [t.operatorKeyword, t.operator, t.derefOperator, t.arithmeticOperator, t.logicOperator, t.bitwiseOperator, t.compareOperator, t.updateOperator, t.definitionOperator, t.typeOperator, t.controlOperator], color: T.cyan },
+    { tag: [t.className, t.definition(t.className)], color: T.gold },
+    { tag: [t.string, t.character, t.attributeValue, t.docString], color: T.green },
+    { tag: [t.regexp, t.escape], color: T.red },
+    { tag: [t.variableName, t.propertyName, t.definition(t.propertyName), t.attributeName, t.tagName, t.special(t.variableName), t.self], color: T.red },
+    { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.variableName), t.definition(t.propertyName)], color: T.blue },
+    { tag: [t.number, t.literal, t.bool, t.null, t.atom, t.unit, t.annotation], color: T.orange },
+    { tag: [t.link, t.url], color: T.blue, textDecoration: 'underline' },
+    { tag: [t.heading], color: T.green, fontWeight: '700' },
+    { tag: [t.strong], fontWeight: '700' },
+    { tag: [t.emphasis], fontStyle: 'italic' },
+    { tag: [t.strikethrough], textDecoration: 'line-through' },
+    { tag: [t.inserted], color: T.green },
+    { tag: [t.deleted], color: T.red },
+    { tag: [t.changed], color: T.orange },
+    { tag: [t.invalid], color: '#ffffff', backgroundColor: T.red },
+    // 预处理指令 #include 后的头文件（constant.other）走灰色，和参考主题一致。
+    { tag: [t.special(t.string)], color: T.gray },
+    { tag: [t.punctuation, t.separator, t.bracket], color: T.fg },
   ],
 });
+
+// 交互与排版：Fira Mono 14px/22px、1px 黑色光标、隐藏滚动条、Ctrl/Cmd 多光标、
+// 禁用右键菜单，并用浅色边框与聚焦色对齐参考编辑器的 .editor 样式。
+const tomorrowChrome = EditorView.theme({
+  '&': { backgroundColor: T.bg, color: T.fg },
+  '.cm-scroller': { fontFamily: CODE_FONT, fontSize: '14px', lineHeight: '22px', scrollbarWidth: 'none' },
+  '.cm-content': { caretColor: '#000000' },
+  '.cm-scroller::-webkit-scrollbar': { width: '0', height: '0' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#000000', borderLeftWidth: '1px' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-content ::selection': { backgroundColor: '#d6d6d6' },
+  '.cm-selectionMatch': { backgroundColor: '#d6d6d6' },
+  '.cm-activeLine': { backgroundColor: '#efefef' },
+  '.cm-gutters': { backgroundColor: T.bg, color: '#575756', border: 'none', borderRight: 'none' },
+  '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 6px', minWidth: '4ch' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#000000', fontWeight: '500' },
+  '.cm-foldGutter .cm-gutterElement': { color: '#575756' },
+  '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgba(0, 0, 0, 0.06)', outline: 'none' },
+  '.cm-tooltip': { backgroundColor: T.bg, border: '1px solid #d4d4d5', color: T.fg },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: '#efefef', color: T.fg },
+}, { dark: false });
+
+export const tomorrow = [
+  tomorrowBase,
+  tomorrowChrome,
+  EditorView.clickAddsSelectionRange.of(e => e.ctrlKey || e.metaKey),
+  EditorView.domEventHandlers({ contextmenu: () => true }),
+];
