@@ -47,7 +47,12 @@ void printWarning(const string& msg) {
 // ============================================================
 //  1. 类型
 // ============================================================
-enum class BT { VOID, BOOL, CHAR, INT, LL, DOUBLE, PAIR, TUPLE, STRUCT };
+enum class BT { VOID, BOOL, CHAR, INT, LL, DOUBLE, PAIR, TUPLE, STRUCT, VECTOR, STACK, QUEUE, DEQUE, PRIORITY_QUEUE, SET, MAP, CMP, ITERATOR };
+
+static inline bool isContainerBT(BT b) {
+    return b == BT::VECTOR || b == BT::STACK || b == BT::QUEUE || b == BT::DEQUE ||
+           b == BT::PRIORITY_QUEUE || b == BT::SET || b == BT::MAP;
+}
 
 struct Type {
     BT b = BT::INT;
@@ -56,9 +61,11 @@ struct Type {
     bool isConst = false;
     vector<Type> args;
     string structName = ""; // 如果是 STRUCT，记录类名
+    bool minHeap = false;   // priority_queue 使用 greater 比较器
+    bool isAuto = false;    // auto 类型占位（解析声明时推断）
 
     bool operator==(const Type& o) const {
-        if (b != o.b || ptr != o.ptr || isUnsigned != o.isUnsigned || isConst != o.isConst || structName != o.structName) 
+        if (b != o.b || ptr != o.ptr || isUnsigned != o.isUnsigned || isConst != o.isConst || structName != o.structName || minHeap != o.minHeap) 
             return false;
         if (args.size() != o.args.size()) return false;
         for (size_t i = 0; i < args.size(); i++)
@@ -72,6 +79,9 @@ struct Type {
     bool isPair()   const { return b == BT::PAIR && ptr == 0; }
     bool isTuple()  const { return b == BT::TUPLE && ptr == 0; }
     bool isStruct() const { return b == BT::STRUCT && ptr == 0; }
+    bool isContainer() const { return ptr == 0 && isContainerBT(b); }
+    bool isIterator() const { return b == BT::ITERATOR && ptr == 0; }
+    bool isComposite() const { return ptr == 0 && (b == BT::PAIR || b == BT::TUPLE || b == BT::STRUCT || isContainerBT(b)); }
 
     bool isIntLike() const {
         return ptr == 0 && (b == BT::INT || b == BT::LL || b == BT::BOOL);
@@ -83,7 +93,7 @@ struct Type {
 // ============================================================
 enum class TK {
     END, ID, INT_LIT, DBL_LIT, STR_LIT,
-    K_INT, K_BOOL, K_CHAR, K_DOUBLE, K_LONG, K_VOID, K_UNSIGNED, K_CONST, K_INLINE,
+    K_INT, K_BOOL, K_CHAR, K_DOUBLE, K_LONG, K_VOID, K_UNSIGNED, K_CONST, K_INLINE, K_AUTO,
     K_IF, K_ELSE, K_FOR, K_WHILE, K_DO, K_RETURN, K_BREAK, K_CONTINUE,
     K_TRUE, K_FALSE,
     LP, RP, LB, RB, LSB, RSB,
@@ -105,6 +115,8 @@ struct Token {
     long long i = 0;
     unsigned long long ui = 0;
     bool isUnsigned = false;
+    bool isLL = false;
+    bool isChar = false;
     double d = 0;
     int line = 1;
 };
@@ -149,7 +161,7 @@ struct Lexer {
         static const map<string, TK> kws = {
             {"int", TK::K_INT}, {"bool", TK::K_BOOL}, {"char", TK::K_CHAR},
 			{"double", TK::K_DOUBLE}, {"long", TK::K_LONG}, {"void", TK::K_VOID},
-			{"unsigned", TK::K_UNSIGNED}, {"const", TK::K_CONST}, {"inline", TK::K_INLINE},
+			{"unsigned", TK::K_UNSIGNED}, {"const", TK::K_CONST}, {"inline", TK::K_INLINE}, {"auto", TK::K_AUTO},
             {"if", TK::K_IF}, {"else", TK::K_ELSE}, {"for", TK::K_FOR},
             {"while", TK::K_WHILE}, {"do", TK::K_DO}, {"return", TK::K_RETURN},
             {"break", TK::K_BREAK}, {"continue", TK::K_CONTINUE},
@@ -192,13 +204,14 @@ struct Lexer {
                     if (cur() == '+' || cur() == '-') { num += cur(); adv(); }
                     while (isdigit((unsigned char)cur())) { num += cur(); adv(); }
                 }
-                bool hasU = false;
+                bool hasU = false, hasL = false;
                 while (cur()=='u'||cur()=='U'||cur()=='l'||cur()=='L'||cur()=='f'||cur()=='F') {
                     if (cur()=='f'||cur()=='F') isF = true;
                     if (cur()=='u'||cur()=='U') hasU = true;
+                    if (cur()=='l'||cur()=='L') hasL = true;
                     adv();
                 }
-                Token t; t.line = line;
+                Token t; t.line = line; t.isLL = hasL;
                 if (isF) { t.k = TK::DBL_LIT; t.d = strtod(num.c_str(), nullptr); }
                 else { 
                     t.k = TK::INT_LIT; 
@@ -238,7 +251,7 @@ struct Lexer {
                     adv();
                 } else { v = cur(); adv(); }
                 if (cur() == '\'') adv();
-                Token t; t.k = TK::INT_LIT; t.i = (long long)(signed char)v; t.line = line;
+                Token t; t.k = TK::INT_LIT; t.i = (long long)(signed char)v; t.line = line; t.isChar = true;
                 out.push_back(t);
                 continue;
             }
@@ -338,6 +351,7 @@ struct EIndex  : Expr {
     EP b, i;
     vector<string> expandFields;   // pair/tuple 展开成多层
     vector<EP> multiIndex;         // EInitList 直接展开
+    bool isContainerIndex = false; // map/vector/deque 下标
 };
 struct ECast   : Expr { EP e; };
 struct EPostOp : Expr { string op; EP e; };
@@ -345,6 +359,8 @@ struct ECall : Expr {
     string name; 
     vector<EP> args; 
     bool isMethodCall = false;
+    bool isTypeQuery = false;
+    bool returnsRef = false;
 };
 struct EInitList : Expr { vector<EP> items; };
 
@@ -370,6 +386,7 @@ struct SIf     : Stmt { EP cond; SP thenS, elseS; };
 struct SWhile  : Stmt { EP cond; SP body; };
 struct SDoWhile: Stmt { SP body; EP cond; };
 struct SFor    : Stmt { SP init; EP cond; EP step; SP body; };
+struct SForRange : Stmt { EP cont; Var* var; Type elemTy; SP body; };
 struct SReturn : Stmt { EP e; };
 struct SBreak  : Stmt {};
 struct SContinue: Stmt {};
@@ -689,6 +706,8 @@ struct Compiler {
     vector<string> warnings;
 	set<string> calledFunctions;
     set<string> methodFuncs; // 记录类方法
+    set<string> dtorClasses; // 定义了析构函数的类
+    set<string> ctorClasses; // 定义了构造函数的类
     
     struct RecordDef {
         string name;
@@ -702,10 +721,15 @@ struct Compiler {
 
     // C 代码生成
     ostringstream ccode;
+    vector<string> globalInitStmts;
     ostringstream cfunc;
 	map<string, string> funcCodeMap; // 用 map 记录每个函数的代码
     ostringstream* cw = &cfunc;
     ostringstream typedefs;
+    ostringstream containerCode;
+    set<string> helperEmitted;
+    set<string> containerEmitting;
+    set<string> iterTypes;
 
     map<string, string> compositeTypes;
     map<string, FunctionSig> userFunctions;
@@ -903,6 +927,15 @@ struct Compiler {
                 for (auto& a : t.args) s += "_" + typeTag(a);
                 break;
             case BT::STRUCT: s = "S_" + t.structName; break;
+            case BT::VECTOR: s = "Vc_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::STACK: s = "Sk_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::QUEUE: s = "Qu_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::DEQUE: s = "Dq_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::PRIORITY_QUEUE: s = (t.minHeap ? "Pqm_" : "Pq_") + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::SET: s = "Se_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::MAP: s = "Mp_" + (t.args.empty() ? string("x") : typeTag(t.args[0])) + "_" + (t.args.size() < 2 ? string("x") : typeTag(t.args[1])); break;
+            case BT::CMP: s = "Cm_" + t.structName + "_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
+            case BT::ITERATOR: s = "It_" + (t.args.empty() ? string("x") : typeTag(t.args[0])); break;
             default: s = "v"; break;
         }
         s += string(t.ptr, 'p');
@@ -929,10 +962,649 @@ struct Compiler {
         return name;
     }
 
+    // ==========================================================
+    //  STL 容器支持（按具体类型生成 C 结构体与函数）
+    // ==========================================================
+    static bool isContainerName(const string& s) {
+        return s == "vector" || s == "stack" || s == "queue" || s == "deque" ||
+               s == "priority_queue" || s == "set" || s == "map";
+    }
+    static BT containerBT(const string& s) {
+        if (s == "vector") return BT::VECTOR;
+        if (s == "stack") return BT::STACK;
+        if (s == "queue") return BT::QUEUE;
+        if (s == "deque") return BT::DEQUE;
+        if (s == "priority_queue") return BT::PRIORITY_QUEUE;
+        if (s == "set") return BT::SET;
+        return BT::MAP;
+    }
+
+    string typeDisplayName(const Type& t) {
+        string s;
+        switch (t.b) {
+            case BT::VOID: s = "void"; break;
+            case BT::BOOL: s = "bool"; break;
+            case BT::CHAR: s = "char"; break;
+            case BT::INT:  s = t.isUnsigned ? "unsigned int" : "int"; break;
+            case BT::LL:   s = t.isUnsigned ? "unsigned long long" : "long long"; break;
+            case BT::DOUBLE: s = "double"; break;
+            case BT::STRUCT: s = t.structName; break;
+            case BT::PAIR:
+            case BT::TUPLE:
+                s = (t.b == BT::PAIR ? "pair<" : "tuple<");
+                for (size_t i = 0; i < t.args.size(); i++) { if (i) s += ", "; s += typeDisplayName(t.args[i]); }
+                s += ">"; break;
+            case BT::VECTOR: s = "vector<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::STACK: s = "stack<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::QUEUE: s = "queue<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::DEQUE: s = "deque<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::PRIORITY_QUEUE: s = "priority_queue<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::SET: s = "set<" + (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + ">"; break;
+            case BT::MAP:
+                s = "map<";
+                if (t.args.size() >= 2) s += typeDisplayName(t.args[0]) + ", " + typeDisplayName(t.args[1]);
+                s += ">"; break;
+            case BT::CMP:
+                s = t.structName;
+                if (!t.args.empty()) s += "<" + typeDisplayName(t.args[0]) + ">";
+                break;
+            case BT::ITERATOR:
+                s = (t.args.empty() ? string("") : typeDisplayName(t.args[0])) + "::iterator";
+                break;
+        }
+        for (int i = 0; i < t.ptr; i++) s += "*";
+        return s;
+    }
+
+    string queryTypeName(Expr* e) {
+        if (auto id = dynamic_cast<EIdent*>(e)) {
+            if (id->var && !id->var->dims.empty()) {
+                string s = typeDisplayName(id->var->ty);
+                for (int d : id->var->dims) s += "[" + (d > 0 ? to_string(d) : string("")) + "]";
+                return s;
+            }
+        }
+        return typeDisplayName(e->ty);
+    }
+
+    bool isCStringExpr(Expr* e) {
+        if (!e) return false;
+        if (dynamic_cast<EStrLit*>(e)) return true;
+        if (auto c = dynamic_cast<ECall*>(e)) if (c->isTypeQuery) return true;
+        if (e->ty.b == BT::CHAR && e->ty.ptr == 1) return true;
+        return false;
+    }
+
+    string ctypeNameNC(const Type& t) { Type c = t; c.isConst = false; return ctypeName(c); }
+
+    Type makeIterType(const Type& ct) {
+        Type it; it.b = BT::ITERATOR; it.args.push_back(ct); return it;
+    }
+
+    string ensureIteratorType(const Type& t) {
+        Type ct = t.args.empty() ? Type() : t.args[0];
+        string tag = typeTag(ct);
+        string name = "__sf_iter_" + tag;
+        if (iterTypes.count(tag)) return name;
+        iterTypes.insert(tag);
+        string cname = ensureContainerType(ct);
+        typedefs << "typedef struct { " << cname << "* c; int idx; } " << name << ";\n";
+        return name;
+    }
+
+    string ensureCopyFunc(const Type& t) {
+        string tag = typeTag(t);
+        string name = "__sf_copy_" + tag;
+        if (isContainerBT(t.b) && t.ptr == 0) {
+            if (!compositeTypes.count(tag)) { ensureContainerType(t); return name; }
+            if (!containerEmitting.count(tag) && helperEmitted.count("copy:" + tag)) return name;
+        }
+        if (helperEmitted.count("copy:" + tag)) return name;
+        helperEmitted.insert("copy:" + tag);
+        string ct = ctypeNameNC(t);
+        ostringstream& out = containerCode;
+        if (t.b == BT::ITERATOR && t.ptr == 0) {
+            out << "void " << name << "(" << ct << "* d, " << ct << "* s) { *d = *s; }\n";
+            return name;
+        }
+        if (t.ptr > 0 || t.b == BT::BOOL || t.b == BT::CHAR || t.b == BT::INT || t.b == BT::LL || t.b == BT::DOUBLE || t.b == BT::VOID) {
+            out << "void " << name << "(" << ct << "* d, " << ct << "* s) { *d = *s; }\n";
+            return name;
+        }
+        if (t.b == BT::PAIR || t.b == BT::TUPLE) {
+            vector<string> fields;
+            if (t.b == BT::PAIR) fields = {"first", "second"};
+            else for (size_t i = 0; i < t.args.size(); i++) fields.push_back("v" + to_string(i + 1));
+            vector<string> fns;
+            for (auto& a : t.args) fns.push_back(ensureCopyFunc(a));
+            out << "void " << name << "(" << ct << "* d, " << ct << "* s) {\n";
+            for (size_t i = 0; i < fields.size(); i++)
+                out << "    " << fns[i] << "(&d->" << fields[i] << ", &s->" << fields[i] << ");\n";
+            out << "}\n";
+            return name;
+        }
+        if (t.b == BT::STRUCT) {
+            auto it = records.find(t.structName);
+            if (it == records.end() || it->second.members.empty()) {
+                out << "void " << name << "(" << ct << "* d, " << ct << "* s) { *d = *s; }\n";
+                return name;
+            }
+            vector<pair<string, string> > fs;
+            for (auto& kv : it->second.members) fs.push_back(make_pair(kv.first, ensureCopyFunc(kv.second->ty)));
+            out << "void " << name << "(" << ct << "* d, " << ct << "* s) {\n";
+            for (auto& p : fs) out << "    " << p.second << "(&d->" << p.first << ", &s->" << p.first << ");\n";
+            out << "}\n";
+            return name;
+        }
+        if (t.b == BT::MAP) {
+            string kt = ctypeNameNC(t.args[0]), vt = ctypeNameNC(t.args[1]);
+            string kc = ensureCopyFunc(t.args[0]), vc = ensureCopyFunc(t.args[1]);
+            out << "void " << name << "(" << ct << "* d, " << ct << "* s) {\n";
+            out << "    d->keys = 0; d->vals = 0; d->sz = 0; d->cap = 0;\n";
+            out << "    if (s->sz > 0) {\n";
+            out << "        d->keys = (" << kt << "*)malloc(sizeof(" << kt << ") * s->sz);\n";
+            out << "        d->vals = (" << vt << "*)malloc(sizeof(" << vt << ") * s->sz);\n";
+            out << "        d->cap = s->sz;\n";
+            out << "        for (int _i = 0; _i < s->sz; _i++) {\n";
+            out << "            " << kc << "(&d->keys[_i], &s->keys[_i]);\n";
+            out << "            " << vc << "(&d->vals[_i], &s->vals[_i]);\n";
+            out << "        }\n        d->sz = s->sz;\n    }\n}\n";
+            return name;
+        }
+        string et = ctypeNameNC(t.args[0]);
+        string ec = ensureCopyFunc(t.args[0]);
+        bool ring = (t.b == BT::QUEUE || t.b == BT::DEQUE);
+        out << "void " << name << "(" << ct << "* d, " << ct << "* s) {\n";
+        out << "    d->data = 0; d->sz = 0; d->cap = 0;" << (ring ? " d->head = 0;" : "") << "\n";
+        out << "    if (s->sz > 0) {\n";
+        out << "        d->data = (" << et << "*)malloc(sizeof(" << et << ") * s->sz);\n";
+        out << "        d->cap = s->sz;\n";
+        out << "        for (int _i = 0; _i < s->sz; _i++) {\n";
+        if (ring) out << "            " << ec << "(&d->data[_i], &s->data[(s->head + _i) % s->cap]);\n";
+        else out << "            " << ec << "(&d->data[_i], &s->data[_i]);\n";
+        out << "        }\n        d->sz = s->sz;\n    }\n}\n";
+        return name;
+    }
+
+    string ensureAssignFunc(const Type& t) {
+        string tag = typeTag(t);
+        string name = "__sf_assign_" + tag;
+        if (isContainerBT(t.b) && t.ptr == 0) {
+            if (!compositeTypes.count(tag)) { ensureContainerType(t); return name; }
+            if (!containerEmitting.count(tag) && helperEmitted.count("assign:" + tag)) return name;
+        }
+        if (helperEmitted.count("assign:" + tag)) return name;
+        helperEmitted.insert("assign:" + tag);
+        string ct = ctypeNameNC(t);
+        string copyName = ensureCopyFunc(t);
+        ostringstream& out = containerCode;
+        out << "int " << name << "(" << ct << "* d, " << ct << "* s) {\n";
+        out << "    if (d == s) return 0;\n";
+        if (t.b == BT::MAP) out << "    free(d->keys); free(d->vals); d->keys = 0; d->vals = 0; d->sz = 0; d->cap = 0;\n";
+        else out << "    free(d->data); d->data = 0; d->sz = 0; d->cap = 0;" << ((t.b == BT::QUEUE || t.b == BT::DEQUE) ? " d->head = 0;" : "") << "\n";
+        out << "    " << copyName << "(d, s);\n    return 0;\n}\n";
+        return name;
+    }
+
+    string ensureLessFunc(const Type& t) {
+        string tag = typeTag(t);
+        string name = "__sf_less_" + tag;
+        if (isContainerBT(t.b) && t.ptr == 0 && !compositeTypes.count(tag)) { ensureContainerType(t); return name; }
+        if (helperEmitted.count("less:" + tag)) return name;
+        helperEmitted.insert("less:" + tag);
+        string ct = ctypeNameNC(t);
+        ostringstream& out = containerCode;
+        if (t.b == BT::ITERATOR && t.ptr == 0) {
+            out << "int " << name << "(" << ct << "* a, " << ct << "* b) { return a->idx < b->idx; }\n";
+            return name;
+        }
+        if (t.ptr > 0 || t.b == BT::BOOL || t.b == BT::CHAR || t.b == BT::INT || t.b == BT::LL || t.b == BT::DOUBLE || t.b == BT::VOID) {
+            out << "int " << name << "(" << ct << "* a, " << ct << "* b) { return *a < *b; }\n";
+            return name;
+        }
+        if (t.b == BT::PAIR || t.b == BT::TUPLE) {
+            vector<string> fields;
+            if (t.b == BT::PAIR) fields = {"first", "second"};
+            else for (size_t i = 0; i < t.args.size(); i++) fields.push_back("v" + to_string(i + 1));
+            vector<string> fns;
+            for (auto& a : t.args) fns.push_back(ensureLessFunc(a));
+            out << "int " << name << "(" << ct << "* a, " << ct << "* b) {\n";
+            for (size_t i = 0; i < fields.size(); i++) {
+                out << "    if (" << fns[i] << "(&a->" << fields[i] << ", &b->" << fields[i] << ")) return 1;\n";
+                out << "    if (" << fns[i] << "(&b->" << fields[i] << ", &a->" << fields[i] << ")) return 0;\n";
+            }
+            out << "    return 0;\n}\n";
+            return name;
+        }
+        if (t.b == BT::STRUCT) {
+            auto it = records.find(t.structName);
+            if (it == records.end() || it->second.members.empty()) {
+                out << "int " << name << "(" << ct << "* a, " << ct << "* b) { return memcmp(a, b, sizeof(" << ct << ")) < 0; }\n";
+                return name;
+            }
+            vector<pair<string, string> > fs;
+            for (auto& kv : it->second.members) fs.push_back(make_pair(kv.first, ensureLessFunc(kv.second->ty)));
+            out << "int " << name << "(" << ct << "* a, " << ct << "* b) {\n";
+            for (auto& p : fs) {
+                out << "    if (" << p.second << "(&a->" << p.first << ", &b->" << p.first << ")) return 1;\n";
+                out << "    if (" << p.second << "(&b->" << p.first << ", &a->" << p.first << ")) return 0;\n";
+            }
+            out << "    return 0;\n}\n";
+            return name;
+        }
+        if (t.b == BT::MAP) {
+            string kl = ensureLessFunc(t.args[0]), vl = ensureLessFunc(t.args[1]);
+            out << "int " << name << "(" << ct << "* a, " << ct << "* b) {\n";
+            out << "    if (a->sz != b->sz) return a->sz < b->sz;\n";
+            out << "    for (int _i = 0; _i < a->sz; _i++) {\n";
+            out << "        if (" << kl << "(&a->keys[_i], &b->keys[_i])) return 1;\n";
+            out << "        if (" << kl << "(&b->keys[_i], &a->keys[_i])) return 0;\n";
+            out << "    }\n";
+            out << "    for (int _i = 0; _i < a->sz; _i++) {\n";
+            out << "        if (" << vl << "(&a->vals[_i], &b->vals[_i])) return 1;\n";
+            out << "        if (" << vl << "(&b->vals[_i], &a->vals[_i])) return 0;\n";
+            out << "    }\n    return 0;\n}\n";
+            return name;
+        }
+        string el = ensureLessFunc(t.args[0]);
+        bool ring = (t.b == BT::QUEUE || t.b == BT::DEQUE);
+        out << "int " << name << "(" << ct << "* a, " << ct << "* b) {\n";
+        out << "    if (a->sz != b->sz) return a->sz < b->sz;\n";
+        out << "    for (int _i = 0; _i < a->sz; _i++) {\n";
+        if (ring) {
+            out << "        if (" << el << "(&a->data[(a->head + _i) % a->cap], &b->data[(b->head + _i) % b->cap])) return 1;\n";
+            out << "        if (" << el << "(&b->data[(b->head + _i) % b->cap], &a->data[(a->head + _i) % a->cap])) return 0;\n";
+        } else {
+            out << "        if (" << el << "(&a->data[_i], &b->data[_i])) return 1;\n";
+            out << "        if (" << el << "(&b->data[_i], &a->data[_i])) return 0;\n";
+        }
+        out << "    }\n    return 0;\n}\n";
+        return name;
+    }
+
+    string ensureContainerType(const Type& t) {
+        string tag = typeTag(t);
+        auto it = compositeTypes.find(tag);
+        if (it != compositeTypes.end()) return it->second;
+        string name = "__sf_" + tag;
+        compositeTypes[tag] = name;
+        containerEmitting.insert(tag);
+        ostringstream& out = containerCode;
+        bool isMap = (t.b == BT::MAP);
+        bool ring = (t.b == BT::QUEUE || t.b == BT::DEQUE);
+        string et = t.args.empty() ? string("int") : ctypeNameNC(t.args[0]);
+        string vt = (isMap && t.args.size() >= 2) ? ctypeNameNC(t.args[1]) : string("");
+        if (isMap)
+            typedefs << "typedef struct { " << et << "* keys; " << vt << "* vals; int sz; int cap; } " << name << ";\n";
+        else if (ring)
+            typedefs << "typedef struct { " << et << "* data; int sz; int cap; int head; } " << name << ";\n";
+        else
+            typedefs << "typedef struct { " << et << "* data; int sz; int cap; } " << name << ";\n";
+
+        string copyName = ensureCopyFunc(t);
+        string assignName = ensureAssignFunc(t);
+        (void)assignName;
+        string elemCopy = t.args.empty() ? string("") : ensureCopyFunc(t.args[0]);
+
+        auto emitReserveArray = [&]() {
+            out << "void " << name << "_reserve(" << name << "* self, int need) {\n"
+                << "    if (need <= self->cap) return;\n"
+                << "    int nc = self->cap ? self->cap * 2 : 4;\n"
+                << "    while (nc < need) nc *= 2;\n"
+                << "    self->data = (" << et << "*)realloc(self->data, sizeof(" << et << ") * nc);\n"
+                << "    self->cap = nc;\n}\n";
+        };
+        auto emitRingReserve = [&]() {
+            out << "void " << name << "_reserve(" << name << "* self, int need) {\n"
+                << "    if (need <= self->cap) return;\n"
+                << "    int nc = self->cap ? self->cap * 2 : 4;\n"
+                << "    while (nc < need) nc *= 2;\n"
+                << "    " << et << "* nd = (" << et << "*)malloc(sizeof(" << et << ") * nc);\n"
+                << "    for (int _i = 0; _i < self->sz; _i++) nd[_i] = self->data[(self->head + _i) % self->cap];\n"
+                << "    free(self->data);\n"
+                << "    self->data = nd; self->cap = nc; self->head = 0;\n}\n";
+        };
+        auto emitCommon = [&]() {
+            out << "int " << name << "_empty(" << name << "* self) { return self->sz == 0; }\n";
+            out << "int " << name << "_size(" << name << "* self) { return self->sz; }\n";
+            out << "void " << name << "_clear(" << name << "* self) { free(self->data); self->data = 0; self->sz = 0; self->cap = 0;" << (ring ? " self->head = 0;" : "") << " }\n";
+        };
+
+        if (t.b == BT::VECTOR) {
+            emitReserveArray();
+            out << "void " << name << "_push_back(" << name << "* self, " << et << " val) { " << name << "_reserve(self, self->sz + 1); " << elemCopy << "(&self->data[self->sz], &val); self->sz++; }\n";
+            out << "void " << name << "_pop_back(" << name << "* self) { if (self->sz > 0) self->sz--; }\n";
+            out << "" << et << "* " << name << "_back(" << name << "* self) { return &self->data[self->sz - 1]; }\n";
+            out << "" << et << "* " << name << "_front(" << name << "* self) { return &self->data[0]; }\n";
+            out << "" << et << "* " << name << "_at(" << name << "* self, int i) { return &self->data[i]; }\n";
+            emitCommon();
+        } else if (t.b == BT::STACK) {
+            emitReserveArray();
+            out << "void " << name << "_push(" << name << "* self, " << et << " val) { " << name << "_reserve(self, self->sz + 1); " << elemCopy << "(&self->data[self->sz], &val); self->sz++; }\n";
+            out << "void " << name << "_pop(" << name << "* self) { if (self->sz > 0) self->sz--; }\n";
+            out << "" << et << "* " << name << "_top(" << name << "* self) { return &self->data[self->sz - 1]; }\n";
+            emitCommon();
+        } else if (t.b == BT::PRIORITY_QUEUE) {
+            emitReserveArray();
+            string eless = ensureLessFunc(t.args[0]);
+            auto sw = [&](const string& parent, const string& child) -> string {
+                if (t.minHeap) return eless + "(&(" + child + "), &(" + parent + "))";
+                return eless + "(&(" + parent + "), &(" + child + "))";
+            };
+            out << "void " << name << "_push(" << name << "* self, " << et << " val) {\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    int _i = self->sz++;\n";
+            out << "    " << elemCopy << "(&self->data[_i], &val);\n";
+            out << "    while (_i > 0) {\n";
+            out << "        int _p = (_i - 1) / 2;\n";
+            out << "        if (!(" << sw("self->data[_p]", "self->data[_i]") << ")) break;\n";
+            out << "        " << et << " _t = self->data[_p]; self->data[_p] = self->data[_i]; self->data[_i] = _t;\n";
+            out << "        _i = _p;\n    }\n}\n";
+            out << "void " << name << "_pop(" << name << "* self) {\n";
+            out << "    if (self->sz == 0) return;\n";
+            out << "    self->sz--;\n";
+            out << "    if (self->sz == 0) return;\n";
+            out << "    self->data[0] = self->data[self->sz];\n";
+            out << "    int _i = 0;\n";
+            out << "    while (1) {\n";
+            out << "        int _l = 2 * _i + 1, _r = 2 * _i + 2, _b = _i;\n";
+            out << "        if (_l < self->sz && " << sw("self->data[_b]", "self->data[_l]") << ") _b = _l;\n";
+            out << "        if (_r < self->sz && " << sw("self->data[_b]", "self->data[_r]") << ") _b = _r;\n";
+            out << "        if (_b == _i) break;\n";
+            out << "        " << et << " _t = self->data[_i]; self->data[_i] = self->data[_b]; self->data[_b] = _t;\n";
+            out << "        _i = _b;\n    }\n}\n";
+            out << "" << et << "* " << name << "_top(" << name << "* self) { return &self->data[0]; }\n";
+            emitCommon();
+        } else if (t.b == BT::QUEUE || t.b == BT::DEQUE) {
+            emitRingReserve();
+            out << "void " << name << "_push_back(" << name << "* self, " << et << " val) {\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    " << elemCopy << "(&self->data[(self->head + self->sz) % self->cap], &val);\n";
+            out << "    self->sz++;\n}\n";
+            out << "void " << name << "_push_front(" << name << "* self, " << et << " val) {\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    self->head = (self->head - 1 + self->cap) % self->cap;\n";
+            out << "    " << elemCopy << "(&self->data[self->head], &val);\n";
+            out << "    self->sz++;\n}\n";
+            out << "void " << name << "_pop_back(" << name << "* self) { if (self->sz > 0) self->sz--; }\n";
+            out << "void " << name << "_pop_front(" << name << "* self) { if (self->sz > 0) { self->head = (self->head + 1) % self->cap; self->sz--; } }\n";
+            out << "" << et << "* " << name << "_front(" << name << "* self) { return &self->data[self->head]; }\n";
+            out << "" << et << "* " << name << "_back(" << name << "* self) { return &self->data[(self->head + self->sz - 1) % self->cap]; }\n";
+            out << "" << et << "* " << name << "_at(" << name << "* self, int i) { return &self->data[(self->head + i) % self->cap]; }\n";
+            if (t.b == BT::QUEUE) {
+                out << "void " << name << "_push(" << name << "* self, " << et << " val) { " << name << "_push_back(self, val); }\n";
+                out << "void " << name << "_pop(" << name << "* self) { " << name << "_pop_front(self); }\n";
+            }
+            emitCommon();
+        } else if (t.b == BT::SET) {
+            emitReserveArray();
+            string eless = ensureLessFunc(t.args[0]);
+            out << "int " << name << "_lb(" << name << "* self, " << et << "* v) {\n";
+            out << "    int lo = 0, hi = self->sz;\n";
+            out << "    while (lo < hi) { int mid = (lo + hi) / 2; if (" << eless << "(&self->data[mid], v)) lo = mid + 1; else hi = mid; }\n";
+            out << "    return lo;\n}\n";
+            out << "void " << name << "_insert(" << name << "* self, " << et << " val) {\n";
+            out << "    int pos = " << name << "_lb(self, &val);\n";
+            out << "    if (pos < self->sz && !" << eless << "(&self->data[pos], &val) && !" << eless << "(&val, &self->data[pos])) return;\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    for (int i = self->sz; i > pos; i--) self->data[i] = self->data[i - 1];\n";
+            out << "    " << elemCopy << "(&self->data[pos], &val);\n";
+            out << "    self->sz++;\n}\n";
+            out << "void " << name << "_erase(" << name << "* self, " << et << " val) {\n";
+            out << "    int pos = " << name << "_lb(self, &val);\n";
+            out << "    if (pos < self->sz && !" << eless << "(&self->data[pos], &val) && !" << eless << "(&val, &self->data[pos])) {\n";
+            out << "        for (int i = pos; i + 1 < self->sz; i++) self->data[i] = self->data[i + 1];\n";
+            out << "        self->sz--;\n    }\n}\n";
+            out << "int " << name << "_count(" << name << "* self, " << et << " val) {\n";
+            out << "    int pos = " << name << "_lb(self, &val);\n";
+            out << "    return pos < self->sz && !" << eless << "(&self->data[pos], &val) && !" << eless << "(&val, &self->data[pos]);\n}\n";
+            emitCommon();
+        } else if (t.b == BT::MAP) {
+            string kt = et, vtv = vt;
+            string kcopy = ensureCopyFunc(t.args[0]);
+            string vcopy = ensureCopyFunc(t.args[1]);
+            string kless = ensureLessFunc(t.args[0]);
+            out << "int " << name << "_lb(" << name << "* self, " << kt << "* k) {\n";
+            out << "    int lo = 0, hi = self->sz;\n";
+            out << "    while (lo < hi) { int mid = (lo + hi) / 2; if (" << kless << "(&self->keys[mid], k)) lo = mid + 1; else hi = mid; }\n";
+            out << "    return lo;\n}\n";
+            out << "void " << name << "_reserve(" << name << "* self, int need) {\n";
+            out << "    if (need <= self->cap) return;\n";
+            out << "    int nc = self->cap ? self->cap * 2 : 4;\n";
+            out << "    while (nc < need) nc *= 2;\n";
+            out << "    self->keys = (" << kt << "*)realloc(self->keys, sizeof(" << kt << ") * nc);\n";
+            out << "    self->vals = (" << vtv << "*)realloc(self->vals, sizeof(" << vtv << ") * nc);\n";
+            out << "    self->cap = nc;\n}\n";
+            out << "" << vtv << "* " << name << "_at(" << name << "* self, " << kt << " key) {\n";
+            out << "    int pos = " << name << "_lb(self, &key);\n";
+            out << "    if (pos < self->sz && !" << kless << "(&self->keys[pos], &key) && !" << kless << "(&key, &self->keys[pos])) return &self->vals[pos];\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    for (int i = self->sz; i > pos; i--) { self->keys[i] = self->keys[i - 1]; self->vals[i] = self->vals[i - 1]; }\n";
+            out << "    " << kcopy << "(&self->keys[pos], &key);\n";
+            out << "    " << vtv << " _def = {0};\n";
+            out << "    " << vcopy << "(&self->vals[pos], &_def);\n";
+            out << "    self->sz++;\n    return &self->vals[pos];\n}\n";
+            out << "int " << name << "_count(" << name << "* self, " << kt << " key) {\n";
+            out << "    int pos = " << name << "_lb(self, &key);\n";
+            out << "    return pos < self->sz && !" << kless << "(&self->keys[pos], &key) && !" << kless << "(&key, &self->keys[pos]);\n}\n";
+            out << "void " << name << "_erase(" << name << "* self, " << kt << " key) {\n";
+            out << "    int pos = " << name << "_lb(self, &key);\n";
+            out << "    if (pos < self->sz && !" << kless << "(&self->keys[pos], &key) && !" << kless << "(&key, &self->keys[pos])) {\n";
+            out << "        for (int i = pos; i + 1 < self->sz; i++) { self->keys[i] = self->keys[i + 1]; self->vals[i] = self->vals[i + 1]; }\n";
+            out << "        self->sz--;\n    }\n}\n";
+            out << "int " << name << "_insert(" << name << "* self, " << kt << " key, " << vtv << " val) {\n";
+            out << "    int pos = " << name << "_lb(self, &key);\n";
+            out << "    if (pos < self->sz && !" << kless << "(&self->keys[pos], &key) && !" << kless << "(&key, &self->keys[pos])) return 0;\n";
+            out << "    " << name << "_reserve(self, self->sz + 1);\n";
+            out << "    for (int i = self->sz; i > pos; i--) { self->keys[i] = self->keys[i - 1]; self->vals[i] = self->vals[i - 1]; }\n";
+            out << "    " << kcopy << "(&self->keys[pos], &key);\n";
+            out << "    " << vcopy << "(&self->vals[pos], &val);\n";
+            out << "    self->sz++;\n    return 1;\n}\n";
+            out << "int " << name << "_empty(" << name << "* self) { return self->sz == 0; }\n";
+            out << "int " << name << "_size(" << name << "* self) { return self->sz; }\n";
+            out << "void " << name << "_clear(" << name << "* self) { free(self->keys); free(self->vals); self->keys = 0; self->vals = 0; self->sz = 0; self->cap = 0; }\n";
+        }
+        containerEmitting.erase(tag);
+        return name;
+    }
+
+    void collectOutputArgs(const Type& t, const string& ex, vector<string>& args) {
+        if (t.isPair()) {
+            collectOutputArgs(t.args[0], "(" + ex + ").first", args);
+            collectOutputArgs(t.args[1], "(" + ex + ").second", args);
+        } else if (t.isTuple()) {
+            for (size_t i = 0; i < t.args.size(); i++)
+                collectOutputArgs(t.args[i], "(" + ex + ").v" + to_string(i + 1), args);
+        } else if (t.isContainer()) {
+            error("output 暂不支持嵌套容器元素（" + typeDisplayName(t) + "）");
+            args.push_back("0");
+        } else if (t.isStruct()) {
+            error("output 暂不支持结构体元素（" + typeDisplayName(t) + "）");
+            args.push_back("0");
+        } else {
+            args.push_back("(" + ex + ")");
+        }
+    }
+
+    string genContainerOutput(ECall* call, const Type& base, const string& objp, const string& cname) {
+        if (call->args.size() < 2) { error("output 需要一个格式字符串"); return "0"; }
+        auto lit = dynamic_cast<EStrLit*>(call->args[1].get());
+        if (!lit) {
+            error("第 " + to_string(call->line) + " 行: output 的格式参数必须是字符串字面量");
+            return "0";
+        }
+        string fmt = lit->s;
+        size_t lastEnd = 0; bool hasSpec = false;
+        for (size_t i = 0; i < fmt.size();) {
+            if (fmt[i] != '%') { i++; continue; }
+            if (i + 1 < fmt.size() && fmt[i + 1] == '%') { i += 2; continue; }
+            size_t st = i; i++;
+            while (i < fmt.size() && string("-+ #0123456789.hlLzjt").find(fmt[i]) != string::npos) i++;
+            if (i < fmt.size()) { i++; lastEnd = i; hasSpec = true; }
+            else { lastEnd = fmt.size(); break; }
+        }
+        if (!hasSpec) return "printf(\"" + escapeCString(fmt) + "\")";
+        string valuePart = fmt.substr(0, lastEnd);
+        string suffix = fmt.substr(lastEnd);
+        bool suffixNewline = suffix.find('\n') != string::npos;
+
+        string tmp = "__oc_" + to_string(++tempId);
+        string idx = "__oi_" + to_string(++tempId);
+        ostringstream body;
+        if (base.b == BT::PRIORITY_QUEUE) {
+            string copyFn = ensureCopyFunc(base);
+            string popFn = cname + "_pop";
+            body << "({ " << cname << "* " << tmp << " = " << objp << "; " << cname << " " << idx << " = {0}; " << copyFn << "(&" << idx << ", " << tmp << "); ";
+            body << "while (" << idx << ".sz > 0) { ";
+            vector<string> pargs;
+            collectOutputArgs(base.args[0], idx + ".data[0]", pargs);
+            body << "printf(\"" << escapeCString(valuePart) << "\"";
+            for (auto& a : pargs) body << ", " << a;
+            body << "); ";
+            if (!suffix.empty()) {
+                if (suffixNewline) body << "printf(\"" << escapeCString(suffix) << "\"); ";
+                else body << "if (" << idx << ".sz > 1) printf(\"" << escapeCString(suffix) << "\"); ";
+            }
+            body << popFn << "(&" << idx << "); } })";
+            return body.str();
+        }
+        body << "({ " << cname << "* " << tmp << " = " << objp << "; ";
+        body << "for (int " << idx << " = 0; " << idx << " < " << tmp << "->sz; " << idx << "++) { ";
+        vector<string> args;
+        if (base.b == BT::MAP) {
+            string kex = tmp + "->keys[" + idx + "]";
+            string vex = tmp + "->vals[" + idx + "]";
+            collectOutputArgs(base.args[0], kex, args);
+            collectOutputArgs(base.args[1], vex, args);
+        } else {
+            string elemExpr;
+            if (base.b == BT::DEQUE || base.b == BT::QUEUE)
+                elemExpr = tmp + "->data[(" + tmp + "->head + " + idx + ") % " + tmp + "->cap]";
+            else
+                elemExpr = tmp + "->data[" + idx + "]";
+            collectOutputArgs(base.args.empty() ? Type() : base.args[0], elemExpr, args);
+        }
+        body << "printf(\"" << escapeCString(valuePart) << "\"";
+        for (auto& a : args) body << ", " << a;
+        body << "); ";
+        if (!suffix.empty()) {
+            if (suffixNewline) body << "printf(\"" << escapeCString(suffix) << "\"); ";
+            else body << "if (" << idx << " + 1 < " << tmp << "->sz) printf(\"" << escapeCString(suffix) << "\"); ";
+        }
+        body << "} })";
+        return body.str();
+    }
+
+    string genContainerCall(ECall* call, const Type& base, const Type& objTy) {
+        string cname = ensureContainerType(base);
+        string objp = (objTy.ptr > 0) ? genExprC(call->args[0].get()) : ("&(" + genExprC(call->args[0].get()) + ")");
+        const string& m = call->name;
+        if (m == "begin" || m == "end" || m == "cbegin" || m == "cend") {
+            Type itTy = makeIterType(base);
+            string itName = ensureIteratorType(itTy);
+            string tmp = "__ic_" + to_string(++tempId);
+            string idx = (m == "begin" || m == "cbegin") ? "0" : (tmp + "->sz");
+            return "({ " + cname + "* " + tmp + " = " + objp + "; (" + itName + "){ " + tmp + ", " + idx + " }; })";
+        }
+        if (m == "output") return genContainerOutput(call, base, objp, cname);
+        string s = cname + "_" + m + "(" + objp;
+        for (size_t i = 1; i < call->args.size(); i++) s += ", " + genExprC(call->args[i].get());
+        s += ")";
+        if (m == "top" || m == "front" || m == "back" || m == "at") return "(*" + s + ")";
+        return s;
+    }
+
+    bool resolveContainerMethod(ECall* call, const Type& ct) {
+        const string& m = call->name;
+        int n = (int)call->args.size() - 1;
+        auto need = [&](int k) {
+            if (n != k) error("第 " + to_string(call->line) + " 行: 容器方法 '" + m + "' 需要 " + to_string(k) + " 个参数，但传入了 " + to_string(n) + " 个");
+        };
+        Type T = ct.args.empty() ? Type() : ct.args[0];
+        Type V = (ct.b == BT::MAP && ct.args.size() >= 2) ? ct.args[1] : Type();
+        call->ty = Type();
+        auto unknown = [&]() {
+            error("第 " + to_string(call->line) + " 行: " + typeDisplayName(ct) + " 不支持方法 '" + m + "'");
+            call->ty.b = BT::INT;
+            return false;
+        };
+        switch (ct.b) {
+            case BT::STACK: case BT::PRIORITY_QUEUE:
+                if (m == "push") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "pop") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "top") { need(0); call->ty = T; call->returnsRef = true; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else return unknown();
+                return true;
+            case BT::QUEUE:
+                if (m == "push") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "pop") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "front" || m == "back") { need(0); call->ty = T; call->returnsRef = true; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else return unknown();
+                return true;
+            case BT::DEQUE:
+                if (m == "push_back" || m == "push_front") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "pop_back" || m == "pop_front") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "front" || m == "back" || m == "at") { need(m == "at" ? 1 : 0); call->ty = T; call->returnsRef = true; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "begin" || m == "end" || m == "cbegin" || m == "cend") { need(0); call->ty = makeIterType(ct); }
+                else return unknown();
+                return true;
+            case BT::VECTOR:
+                if (m == "push_back") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "pop_back") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "front" || m == "back" || m == "at") { need(m == "at" ? 1 : 0); call->ty = T; call->returnsRef = true; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "begin" || m == "end" || m == "cbegin" || m == "cend") { need(0); call->ty = makeIterType(ct); }
+                else return unknown();
+                return true;
+            case BT::SET:
+                if (m == "insert" || m == "erase") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "count") { need(1); call->ty.b = BT::INT; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "begin" || m == "end" || m == "cbegin" || m == "cend") { need(0); call->ty = makeIterType(ct); }
+                else return unknown();
+                return true;
+            case BT::MAP:
+                if (m == "at") { need(1); call->ty = V; call->returnsRef = true; }
+                else if (m == "count") { need(1); call->ty.b = BT::INT; }
+                else if (m == "erase") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "insert") { need(2); call->ty.b = BT::BOOL; }
+                else if (m == "empty") { need(0); call->ty.b = BT::BOOL; }
+                else if (m == "size") { need(0); call->ty.b = BT::INT; }
+                else if (m == "clear") { need(0); call->ty.b = BT::VOID; }
+                else if (m == "output") { need(1); call->ty.b = BT::VOID; }
+                else if (m == "begin" || m == "end" || m == "cbegin" || m == "cend") { need(0); call->ty = makeIterType(ct); }
+                else return unknown();
+                return true;
+            default: return false;
+        }
+    }
+
     // 深拷贝函数
     EP cloneExpr(Expr* e) {
         if (!e) return nullptr;
-        if (auto x = dynamic_cast<EIntLit*>(e)) return make_unique<EIntLit>(x->v);
+        if (auto x = dynamic_cast<EIntLit*>(e)) {
+            auto r = make_unique<EIntLit>(x->v);
+            r->uv = x->uv; r->isUnsigned = x->isUnsigned; r->ty = x->ty;
+            return r;
+        }
         if (auto x = dynamic_cast<EDblLit*>(e)) return make_unique<EDblLit>(x->v);
         if (auto x = dynamic_cast<EBoolLit*>(e)) return make_unique<EBoolLit>(x->v);
         if (auto x = dynamic_cast<EStrLit*>(e)) return make_unique<EStrLit>(x->s);
@@ -983,8 +1655,17 @@ struct Compiler {
             case BT::LL:   base = t.isUnsigned ? "unsigned long long" : "long long"; break;
             case BT::DOUBLE: base = "double"; break;
             case BT::VOID: base = "void"; break;
-            case BT::PAIR: base = ensureCompositeType(t); break;
-            case BT::TUPLE: base = ensureCompositeType(t); break;
+            case BT::PAIR: case BT::TUPLE: {
+                Type bt = t; bt.ptr = 0; bt.isConst = false;
+                base = ensureCompositeType(bt); break;
+            }
+            case BT::VECTOR: case BT::STACK: case BT::QUEUE: case BT::DEQUE:
+            case BT::PRIORITY_QUEUE: case BT::SET: case BT::MAP: {
+                Type bt = t; bt.ptr = 0; bt.isConst = false;
+                base = ensureContainerType(bt); break;
+            }
+            case BT::CMP: base = "int"; break;
+            case BT::ITERATOR: base = ensureIteratorType(t); break;
             case BT::STRUCT: base = t.structName; break; // 直接返回类名
         }
         string qualifier = t.isConst ? "const " : "";
@@ -1262,15 +1943,21 @@ struct Compiler {
 
     // ---------- 类型解析 ----------
     bool isTypeStart() {
-        if (is(TK::K_CONST)) return true;
+        if (is(TK::K_CONST) || is(TK::K_AUTO)) return true;
+        if (is(TK::ID) && tk().s == "std" && tk(1).k == TK::COLONCOLON && tk(2).k == TK::ID &&
+            (tk(2).s == "pair" || tk(2).s == "tuple" || isContainerName(tk(2).s)) && tk(3).k == TK::LT)
+            return true;
         return is(TK::K_INT) || is(TK::K_BOOL) || is(TK::K_CHAR) || is(TK::K_DOUBLE) ||
                is(TK::K_LONG) || is(TK::K_VOID) || is(TK::K_UNSIGNED) ||
                (is(TK::ID) && records.count(tk().s)) ||
-               (is(TK::ID) && (tk().s == "pair" || tk().s == "tuple") && tk(1).k == TK::LT);
+               (is(TK::ID) && (tk().s == "pair" || tk().s == "tuple" || isContainerName(tk().s)) && tk(1).k == TK::LT);
     }
 
     bool tryParseType(Type& t, bool allowPtr = true) {
         if (is(TK::K_CONST)) { p++; t.isConst = true; }
+        if (is(TK::K_AUTO)) { p++; t.isAuto = true; return true; }
+        if (is(TK::ID) && tk().s == "std" && tk(1).k == TK::COLONCOLON && tk(2).k == TK::ID &&
+            (isContainerName(tk(2).s) || tk(2).s == "pair" || tk(2).s == "tuple") && tk(3).k == TK::LT) p += 2;
         if (is(TK::K_UNSIGNED)) {
             p++;
             t.isUnsigned = true;
@@ -1292,11 +1979,15 @@ struct Compiler {
         else if (is(TK::K_DOUBLE)) { p++; t.b = BT::DOUBLE; }
         else if (is(TK::K_LONG)) { p++; if (is(TK::K_LONG)) p++; t.b = BT::LL; }
         else if (is(TK::K_VOID)) { p++; t.b = BT::VOID; }
-        // 识别 pair 和 tuple
-        else if (is(TK::ID) && (tk().s == "pair" || tk().s == "tuple") && tk(1).k == TK::LT) {
+        // 识别 pair / tuple / STL 容器 / greater / less
+        else if (is(TK::ID) && (tk().s == "pair" || tk().s == "tuple" || isContainerName(tk().s) ||
+                                tk().s == "greater" || tk().s == "less") && tk(1).k == TK::LT) {
             string kw = tk().s;
             p += 2;
-            t.b = (kw == "pair") ? BT::PAIR : BT::TUPLE;
+            if (kw == "pair") t.b = BT::PAIR;
+            else if (kw == "tuple") t.b = BT::TUPLE;
+            else if (kw == "greater" || kw == "less") { t.b = BT::CMP; t.structName = kw; }
+            else t.b = containerBT(kw);
             while (true) {
                 Type elem;
                 if (!tryParseType(elem)) break;
@@ -1311,6 +2002,27 @@ struct Compiler {
                 toks.insert(toks.begin() + p + 1, nt);
                 p++;
             } else error("模板参数缺少 >");
+            // 规范化 map / priority_queue / 比较器
+            if (t.b == BT::MAP) {
+                if (t.args.size() == 1) t.args.push_back(t.args[0]);
+                else if (t.args.size() > 2) { error("map 最多接受两个模板参数"); t.args.resize(2); }
+            }
+            if (t.b == BT::PRIORITY_QUEUE) {
+                Type elemTy; bool hasElem = false, minH = false;
+                for (auto& a : t.args) {
+                    if (a.b == BT::CMP) { if (a.structName == "greater") minH = true; }
+                    else if (a.b == BT::VECTOR) { /* 底层容器，忽略 */ }
+                    else if (!hasElem) { elemTy = a; hasElem = true; }
+                }
+                if (!hasElem) { error("priority_queue 缺少元素类型"); t.b = BT::INT; }
+                else { t.args.clear(); t.args.push_back(elemTy); t.minHeap = minH; }
+            }
+            if (t.b == BT::CMP && t.args.size() != 1) { error("greater/less 需要一个模板参数"); t.b = BT::INT; }
+            if ((t.b == BT::PAIR && t.args.size() != 2) || (t.b == BT::TUPLE && t.args.empty()) ||
+                (isContainerBT(t.b) && t.b != BT::MAP && t.args.empty())) {
+                error("模板参数数量不正确");
+                t.b = BT::INT;
+            }
         }
         // 识别用户自定义的 struct / class 名称
         else if (is(TK::ID) && records.count(tk().s)) {
@@ -1319,6 +2031,16 @@ struct Compiler {
             p++;
         }
         else return false; // 不是类型
+
+        // 容器迭代器类型：vector<int>::iterator / map<int,int>::const_iterator
+        if (isContainerBT(t.b) && is(TK::COLONCOLON) && tk(1).k == TK::ID &&
+            (tk(1).s == "iterator" || tk(1).s == "const_iterator")) {
+            p += 2;
+            Type cont = t;
+            t = Type();
+            t.b = BT::ITERATOR;
+            t.args.push_back(cont);
+        }
 
         if (is(TK::K_CONST)) { p++; t.isConst = true; } // 支持 int const x
 
@@ -1349,9 +2071,15 @@ struct Compiler {
     // ==========================================================
     EP parseExpr() { return parseAssign(); }
 
+    static Type promoteChar(Type t) {
+        if (t.ptr == 0 && t.b == BT::CHAR) t.b = BT::INT;
+        return t;
+    }
+
     bool isLValue(Expr* e) {
-        if (dynamic_cast<EIdent*>(e) || dynamic_cast<EIndex*>(e)) return true;
+        if (dynamic_cast<EIdent*>(e) || dynamic_cast<EIndex*>(e) || dynamic_cast<EMemberAccess*>(e)) return true;
         if (auto u = dynamic_cast<EUnOp*>(e)) return u->op == "*";
+        if (auto c = dynamic_cast<ECall*>(e)) return c->returnsRef;
         return false;
     }
 
@@ -1401,7 +2129,7 @@ struct Compiler {
         while (is(TK::PIPE)) { int ln = tk().line; p++;
             auto e = make_unique<EBinOp>();
             e->op = "|"; e->l = move(l); e->r = parseBitXor();
-            e->ty = e->l->ty; e->line = ln;
+            e->ty = promoteChar(e->l->ty); e->line = ln;
             if (e->l->ty.isDouble() || e->r->ty.isDouble())
                 error("第 " + to_string(ln) + " 行: 位运算不支持 double");
             l = move(e);
@@ -1413,7 +2141,7 @@ struct Compiler {
         while (is(TK::CARET)) { int ln = tk().line; p++;
             auto e = make_unique<EBinOp>();
             e->op = "^"; e->l = move(l); e->r = parseBitAnd();
-            e->ty = e->l->ty; e->line = ln;
+            e->ty = promoteChar(e->l->ty); e->line = ln;
             if (e->l->ty.isDouble() || e->r->ty.isDouble())
                 error("第 " + to_string(ln) + " 行: 位运算不支持 double");
             l = move(e);
@@ -1425,7 +2153,7 @@ struct Compiler {
         while (is(TK::AMP)) { int ln = tk().line; p++;
             auto e = make_unique<EBinOp>();
             e->op = "&"; e->l = move(l); e->r = parseEq();
-            e->ty = e->l->ty; e->line = ln;
+            e->ty = promoteChar(e->l->ty); e->line = ln;
             if (e->l->ty.isDouble() || e->r->ty.isDouble())
                 error("第 " + to_string(ln) + " 行: 位运算不支持 double");
             l = move(e);
@@ -1471,7 +2199,7 @@ struct Compiler {
             string op = tk().s; int ln = tk().line; p++;
             auto e = make_unique<EBinOp>();
             e->op = op; e->l = move(l); e->r = parseAdd();
-            e->ty = e->l->ty; e->line = ln;
+            e->ty = promoteChar(e->l->ty); e->line = ln;
             if (e->l->ty.isDouble() || e->r->ty.isDouble())
                 error("第 " + to_string(ln) + " 行: 位移不支持 double");
             l = move(e);
@@ -1484,8 +2212,11 @@ struct Compiler {
             string op = tk().s; int ln = tk().line; p++;
             auto e = make_unique<EBinOp>();
             e->op = op; e->l = move(l); e->r = parseMul();
-            if (e->l->ty.isDouble() || e->r->ty.isDouble()) e->ty.b = BT::DOUBLE;
-            else e->ty = e->l->ty;
+            if (e->l->ty.isIterator() && e->r->ty.isIterator() && op == "-") e->ty.b = BT::INT;
+            else if (e->l->ty.isIterator()) e->ty = e->l->ty;
+            else if (e->r->ty.isIterator() && op == "+") e->ty = e->r->ty;
+            else if (e->l->ty.isDouble() || e->r->ty.isDouble()) e->ty.b = BT::DOUBLE;
+            else e->ty = promoteChar(e->l->ty);
             e->line = ln;
             l = move(e);
         }
@@ -1499,7 +2230,7 @@ struct Compiler {
             e->op = "^^";
             e->l = move(l);
             e->r = parsePow();                 // 右结合：2^^3^^2 == 2^^(3^^2)
-            e->ty = e->l->ty;
+            e->ty = promoteChar(e->l->ty);
             if (e->l->ty.isDouble() || e->r->ty.isDouble()) e->ty.b = BT::DOUBLE;
             e->line = ln;
             // 整数幂只支持非负整数指数；浮点幂交给 math.h 的 pow
@@ -1520,7 +2251,7 @@ struct Compiler {
             auto e = make_unique<EBinOp>();
             e->op = op; e->l = move(l); e->r = parsePow();
             if (e->l->ty.isDouble() || e->r->ty.isDouble()) e->ty.b = BT::DOUBLE;
-            else e->ty = e->l->ty;
+            else e->ty = promoteChar(e->l->ty);
             e->line = ln;
             if (op == "%" && e->ty.isDouble())
                 error("第 " + to_string(ln) + " 行: double 不支持 % 运算");
@@ -1534,7 +2265,7 @@ struct Compiler {
         if (is(TK::MINUS)) {
             int ln = tk().line; p++;
             auto e = make_unique<EUnOp>();
-            e->op = "-"; e->e = parseUnary(); e->ty = e->e->ty; e->line = ln;
+            e->op = "-"; e->e = parseUnary(); e->ty = promoteChar(e->e->ty); e->line = ln;
             return e;
         }
         if (is(TK::NOT)) {
@@ -1546,7 +2277,7 @@ struct Compiler {
         if (is(TK::TILDE)) {
             int ln = tk().line; p++;
             auto e = make_unique<EUnOp>();
-            e->op = "~"; e->e = parseUnary(); e->ty = e->e->ty; e->line = ln;
+            e->op = "~"; e->e = parseUnary(); e->ty = promoteChar(e->e->ty); e->line = ln;
             if (e->ty.isDouble()) error("第 " + to_string(ln) + " 行: ~ 不支持 double");
             return e;
         }
@@ -1554,9 +2285,18 @@ struct Compiler {
             int ln = tk().line; p++;
             auto e = make_unique<EUnOp>();
             e->op = "*"; e->e = parseUnary();
-            e->ty = e->e->ty;
-            if (e->ty.ptr > 0) e->ty.ptr--;
-            else error("第 " + to_string(ln) + " 行: 对非指针解引用");
+            if (e->e->ty.isIterator()) {
+                Type ct = e->e->ty.args[0];
+                if (ct.b == BT::MAP) {
+                    Type pt; pt.b = BT::PAIR;
+                    pt.args.push_back(ct.args[0]); pt.args.push_back(ct.args[1]);
+                    e->ty = pt;
+                } else e->ty = ct.args.empty() ? Type() : ct.args[0];
+            } else {
+                e->ty = e->e->ty;
+                if (e->ty.ptr > 0) e->ty.ptr--;
+                else error("第 " + to_string(ln) + " 行: 对非指针解引用");
+            }
             e->line = ln;
             return e;
         }
@@ -1602,6 +2342,23 @@ struct Compiler {
                 ix->b = move(e);
                 ix->line = ln;
 
+                // 迭代器下标：it[i] 等价于 *(it + i)
+                if (ix->b->ty.isIterator()) {
+                    Type ct = ix->b->ty.args[0];
+                    Type elemTy;
+                    if (ct.b == BT::MAP) {
+                        elemTy.b = BT::PAIR;
+                        elemTy.args.push_back(ct.args[0]); elemTy.args.push_back(ct.args[1]);
+                    } else elemTy = ct.args.empty() ? Type() : ct.args[0];
+                    auto add = make_unique<EBinOp>();
+                    add->op = "+"; add->l = move(ix->b); add->r = move(idx);
+                    add->ty = add->l->ty; add->line = ln;
+                    auto dr = make_unique<EUnOp>();
+                    dr->op = "*"; dr->e = move(add); dr->ty = elemTy; dr->line = ln;
+                    e = move(dr);
+                    continue;
+                }
+
                 // 1[a] 换位与警告
                 if (ix->b->ty.ptr == 0 && idx->ty.ptr > 0) {
                     // 只要触发了交换，就说明标量在前面
@@ -1609,6 +2366,21 @@ struct Compiler {
                     swap(ix->b, idx);
                 }
 
+                // 容器下标：map / vector / deque
+                if (ix->b->ty.ptr == 0 && ix->b->ty.b == BT::MAP) {
+                    ix->i = move(idx);
+                    ix->ty = ix->b->ty.args.size() >= 2 ? ix->b->ty.args[1] : Type{};
+                    ix->isContainerIndex = true;
+                    e = move(ix);
+                    continue;
+                }
+                if (ix->b->ty.ptr == 0 && (ix->b->ty.b == BT::VECTOR || ix->b->ty.b == BT::DEQUE)) {
+                    ix->i = move(idx);
+                    ix->ty = ix->b->ty.args[0];
+                    ix->isContainerIndex = true;
+                    e = move(ix);
+                    continue;
+                }
                 // pair/tuple 下标
                 if (idx->ty.isPair() || idx->ty.isTuple()) {
                     ix->i = move(idx);
@@ -1781,6 +2553,24 @@ struct Compiler {
                 ma->isArrow = isArrow;
                 ma->line = ln;
                 
+                // 迭代器成员访问：it->x 等价于 (*it).x
+                if (ma->obj->ty.isIterator()) {
+                    if (!isArrow) error("第 " + to_string(ln) + " 行: 迭代器请使用 -> 访问成员");
+                    Type ct = ma->obj->ty.args[0];
+                    Type elemTy;
+                    if (ct.b == BT::MAP) {
+                        elemTy.b = BT::PAIR;
+                        elemTy.args.push_back(ct.args[0]); elemTy.args.push_back(ct.args[1]);
+                    } else elemTy = ct.args.empty() ? Type() : ct.args[0];
+                    auto dr = make_unique<EUnOp>();
+                    dr->op = "*"; dr->e = move(ma->obj); dr->ty = elemTy; dr->line = ln;
+                    ma->obj = move(dr);
+                    isArrow = false;
+                    ma->isArrow = false;
+                }
+
+                Type maBase = ma->obj->ty;
+                if (maBase.ptr > 0) maBase.ptr--;
                 if (ma->obj->ty.isStruct()) {
                     string sname = ma->obj->ty.structName;
                     auto it = records.find(sname);
@@ -1793,10 +2583,19 @@ struct Compiler {
                             error("第 " + to_string(ln) + " 行: 类 '" + sname + "' 没有成员 '" + member + "'");
                         }
                     }
-                } else if (ma->obj->ty.ptr > 0 && ma->obj->ty.b == BT::STRUCT) {
-                    // 如果是指针，允许 -> 访问，退化成普通结构体
-                    Type t = ma->obj->ty; t.ptr--;
-                    // 类似上面的查表逻辑，略...
+                } else if (maBase.isPair() || maBase.isTuple()) {
+                    bool found = false;
+                    if (maBase.isPair()) {
+                        if (member == "first") { ma->ty = maBase.args[0]; found = true; }
+                        else if (member == "second") { ma->ty = maBase.args[1]; found = true; }
+                    } else {
+                        for (size_t k = 0; k < maBase.args.size(); k++)
+                            if (member == "v" + to_string(k + 1)) { ma->ty = maBase.args[k]; found = true; break; }
+                    }
+                    if (!found) error("第 " + to_string(ln) + " 行: 没有成员 '" + member + "'");
+                } else if (maBase.isContainer()) {
+                    if (tk().k != TK::LP)
+                        error("第 " + to_string(ln) + " 行: 容器类型没有成员 '" + member + "'，请使用成员函数");
                 }
                 e = move(ma);
                 continue;
@@ -1809,6 +2608,13 @@ struct Compiler {
     }
 
     void resolveCallType(ECall* call) {
+        // 0. type(x)
+        if (call->name == "type" && !call->isMethodCall) {
+            if (call->args.size() != 1) error("第 " + to_string(call->line) + " 行: type() 需要且仅需要一个参数");
+            call->ty = Type(); call->ty.b = BT::CHAR; call->ty.ptr = 1;
+            call->isTypeQuery = true;
+            return;
+        }
         // 1. 处理成员方法调用
         if (call->isMethodCall) {
             if (call->args.empty()) return;
@@ -1818,6 +2624,7 @@ struct Compiler {
             Type baseTy = objTy;
             if (baseTy.ptr > 0) baseTy.ptr--;
             
+            if (baseTy.isContainer()) { resolveContainerMethod(call, baseTy); return; }
             if (baseTy.isStruct()) {
                 string clsName = baseTy.structName;
                 auto it = records.find(clsName);
@@ -1941,9 +2748,13 @@ struct Compiler {
             auto e = make_unique<EIntLit>(tk().i); 
             e->uv = tk().ui;
             e->isUnsigned = tk().isUnsigned;
-            if (e->isUnsigned) {
+            if (tk().isChar) {
+                e->ty.b = BT::CHAR;
+            } else if (e->isUnsigned) {
                 e->ty.b = BT::LL;
                 e->ty.isUnsigned = true;
+            } else if (tk().isLL) {
+                e->ty.b = BT::LL;
             }
             e->line = tk().line; p++; return e;
         }
@@ -2383,6 +3194,47 @@ struct Compiler {
     SP parseFor() {
         int ln = tk().line; p++;
         expect(TK::LP, "(");
+        // 范围 for: for (Type x : cont) / for (auto x : cont)
+        {
+            int save = p;
+            Type rt;
+            if (isTypeStart() && tryParseType(rt, false)) {
+                while (is(TK::STAR)) { p++; rt.ptr++; }
+                if (is(TK::AMP)) p++;
+                if (is(TK::ID) && tk(1).k == TK::COLON) {
+                    string vn = tk().s; int vln = tk().line; p++;
+                    p++; // 吃掉 ':'
+                    EP cont = parseExpr();
+                    expect(TK::RP, ")");
+                    scopes.push_back({});
+                    scopeObjects.push_back({});
+                    Type base = cont->ty;
+                    if (base.ptr > 0) base.ptr--;
+                    Type elemTy;
+                    if (base.isContainer()) {
+                        if (base.b == BT::MAP) {
+                            elemTy.b = BT::PAIR;
+                            elemTy.args.push_back(base.args[0]);
+                            elemTy.args.push_back(base.args[1]);
+                        } else elemTy = base.args.empty() ? Type() : base.args[0];
+                    } else {
+                        error("第 " + to_string(ln) + " 行: 范围 for 的右侧不是容器");
+                    }
+                    Type vty = rt.isAuto ? elemTy : rt;
+                    if (scopes.back().count(vn)) error("第 " + to_string(vln) + " 行: 重复定义 '" + vn + "'");
+                    Var* v = newVar(vn, vty, {}, false);
+                    scopes.back()[vn] = v;
+                    if (vty.isStruct()) scopeObjects.back().push_back(v);
+                    auto rf = make_unique<SForRange>();
+                    rf->line = ln; rf->cont = move(cont); rf->var = v; rf->elemTy = elemTy;
+                    rf->body = parseStmt();
+                    scopeObjects.pop_back();
+                    scopes.pop_back();
+                    return rf;
+                }
+            }
+            p = save;
+        }
         auto s = make_unique<SFor>();
         s->line = ln;
         scopes.push_back({});
@@ -2444,6 +3296,22 @@ struct Compiler {
                 expect(TK::RSB, "]");
             }
 
+            bool wasAuto = varType.isAuto;
+            EP autoInit;
+            if (wasAuto) {
+                if (!eat(TK::ASSIGN)) {
+                    error("第 " + to_string(ln) + " 行: auto 变量 '" + name + "' 需要初始化");
+                }
+                autoInit = parseAssign();
+                if (autoInit) {
+                    varType = autoInit->ty;
+                    varType.isAuto = false;
+                    if (base.isConst) varType.isConst = true;
+                    if (autoInit->ty.isVoid())
+                        error("第 " + to_string(ln) + " 行: 不能将 void 类型的返回值赋给变量 '" + name + "'");
+                } else varType.b = BT::INT;
+            }
+
             Var* v = newVar(name, varType, dims, false);
             scopes.back()[name] = v;
 
@@ -2454,7 +3322,9 @@ struct Compiler {
             }
 
             SDecl::Item item; item.v = v;
-            if (eat(TK::ASSIGN)) {
+            if (wasAuto) {
+                item.init = move(autoInit);
+            } else if (eat(TK::ASSIGN)) {
                 if (!dims.empty() && is(TK::LB)) {
                     p++;
                     item.hasList = true;
@@ -2471,6 +3341,19 @@ struct Compiler {
                     }
                 }
             } 
+            // 支持容器花括号直接初始化：vector<int> a{1, 2, 3};
+            else if (varType.isContainer() && is(TK::LB)) {
+                int bl = tk().line;
+                p++;
+                auto il = make_unique<EInitList>();
+                il->line = bl;
+                while (!is(TK::RB) && !is(TK::END)) {
+                    il->items.push_back(parseAssign());
+                    if (!eat(TK::COMMA)) break;
+                }
+                expect(TK::RB, "}");
+                item.init = move(il);
+            }
             // 支持括号构造
             else if (varType.isStruct() && is(TK::LP)) {
                 p++;
@@ -2520,7 +3403,11 @@ struct Compiler {
                 if (n == "endl") { p += 3; it.special = "endl"; isSpecial = true; }
                 else if (n == "flush") { p += 3; it.special = "flush"; isSpecial = true; }
             }
-            if (!isSpecial) it.e = parseAdd();
+            if (!isSpecial) {
+                it.e = parseAdd();
+                if (it.e && it.e->ty.isContainer())
+                    error("第 " + to_string(it.e->line) + " 行: 不支持直接用 cout/cerr 输出容器类型");
+            }
             s->items.push_back(move(it));
         }
         expect(TK::SEMI, ";");
@@ -2715,15 +3602,17 @@ struct Compiler {
 
         // 生成对应的 C 函数
         string cFuncName = clsName + "_" + (isDtor ? "dtor" : (funcName == clsName ? "ctor" : funcName));
+        if (isDtor) dtorClasses.insert(clsName);
+        if (!isDtor && funcName == clsName) ctorClasses.insert(clsName);
         if (!isDtor && funcName == clsName) cFuncName = clsName + "_ctor";
 
         // 暂存到 stringstream，然后存入 map
         ostringstream complete;
-        if (forceInline) complete << "inline __attribute__((always_inline)) ";
+        if (forceInline) complete << "static inline __attribute__((always_inline)) ";
         complete << ctypeName(ret) << " " << cFuncName << "(" << clsName << "* this";
         for (size_t i = 0; i < params.size(); i++) {
             if (i) complete << ", ";
-            complete << ctypeName(params[i].ty) << " " << params[i].name;
+            complete << ctypeName(params[i].ty) << " " << (params[i].ty.isContainer() ? "__arg_" : "") << params[i].name;
         }
         complete << ") {\n";
 
@@ -2731,6 +3620,13 @@ struct Compiler {
         auto saved = cw; 
         cw = &funcBuf;
         if (optLevel >= 2) constVars.clear();
+        for (auto& pd : params) {
+            if (pd.ty.isContainer()) {
+                string copyFn = ensureCopyFunc(pd.ty);
+                funcBuf << "    " << ctypeName(pd.ty) << " " << pd.name << ";\n";
+                funcBuf << "    " << copyFn << "(&" << pd.name << ", &__arg_" << pd.name << ");\n";
+            }
+        }
         genStmtC(blk.get());
         cw = saved;
         
@@ -2793,17 +3689,24 @@ struct Compiler {
         auto saved = cw; 
         cw = &funcBuf;
         if (optLevel >= 2) constVars.clear();
+        for (auto& pd : params) {
+            if (pd.ty.isContainer()) {
+                string copyFn = ensureCopyFunc(pd.ty);
+                funcBuf << "    " << ctypeName(pd.ty) << " " << pd.name << ";\n";
+                funcBuf << "    " << copyFn << "(&" << pd.name << ", &__arg_" << pd.name << ");\n";
+            }
+        }
         genStmtC(blk.get());
         cw = saved;
 
         ostringstream complete;
-        if (forceInline) complete << "inline __attribute__((always_inline)) ";
-        else if (optLevel >= 2) complete << "inline ";
+        if (forceInline) complete << "static inline __attribute__((always_inline)) ";
+        else if (optLevel >= 2) complete << "static inline ";
         complete << ctypeName(ret) << " " << name << "(";
         if (params.empty()) complete << "void";
         else for (size_t i = 0; i < params.size(); i++) {
             if (i) complete << ", ";
-            complete << ctypeName(params[i].ty) << " " << params[i].name;
+            complete << ctypeName(params[i].ty) << " " << (params[i].ty.isContainer() ? "__arg_" : "") << params[i].name;
         }
         complete << ") {\n" << funcBuf.str() << "}\n";
         
@@ -2839,6 +3742,15 @@ struct Compiler {
                     initExpr = parseAssign();
                 }
             }
+            else if (base.isContainer() && is(TK::LB)) {
+                p++;
+                hasList = true;
+                while (!is(TK::RB) && !is(TK::END)) {
+                    initList.push_back(parseAssign());
+                    if (!eat(TK::COMMA)) break;
+                }
+                expect(TK::RB, "}");
+            }
 
             string baseStr = ctypeName(base);
             ccode << baseStr << " g_" << name; 
@@ -2846,17 +3758,36 @@ struct Compiler {
                 if (d > 0) ccode << "[" << d << "]";
                 else ccode << "[]";
             }
-            if (hasList) {
+            if (hasList && base.isContainer()) {
+                ccode << " = {0}";
+                auto il = make_unique<EInitList>();
+                for (auto& e : initList) il->items.push_back(move(e));
+                string cname = ensureContainerType(base);
+                ostringstream gs;
+                appendContainerListInits(gs, base, cname, "g_" + name, il.get());
+                if (!gs.str().empty()) globalInitStmts.push_back(gs.str());
+            } else if (hasList) {
                 ccode << " = {";
                 for (size_t i = 0; i < initList.size(); i++) {
                     if (i) ccode << ", ";
                     ccode << genExprC(initList[i].get());
                 }
                 ccode << "}";
+            } else if (initExpr && (base.isContainer() || base.isPair() || base.isTuple() || base.isStruct())) {
+                ccode << " = {0}";
+                if (base.isContainer()) {
+                    string copyFn = ensureCopyFunc(base);
+                    string tmp = "__init_" + to_string(++tempId);
+                    globalInitStmts.push_back("{ " + ctypeName(base) + " " + tmp + " = " + genExprC(initExpr.get()) + "; " + copyFn + "(&g_" + name + ", &" + tmp + "); }");
+                } else {
+                    globalInitStmts.push_back("g_" + name + " = " + genExprC(initExpr.get()) + ";");
+                }
             } else if (initExpr) {
                 ccode << " = " << genExprC(initExpr.get());
             } else if (!dims.empty()) {
                 // 数组不初始化
+            } else if (base.isStruct() || base.isPair() || base.isTuple() || base.isContainer() || base.isIterator()) {
+                ccode << " = {0}";
             } else {
                 // 标量：默认零初始化
                 ccode << " = 0";
@@ -2951,6 +3882,48 @@ struct Compiler {
         return false;
     }
 
+    // 把 { ... } 初始化列表展开成对容器变量的逐元素 push/insert 语句
+    void appendContainerListInits(ostringstream& os, const Type& ct, const string& cname, const string& varName, EInitList* il) {
+        for (auto& ie : il->items) {
+            if (ct.b == BT::MAP) {
+                string kexpr, vexpr;
+                Type kt = ct.args.size() >= 1 ? ct.args[0] : Type();
+                Type vt = ct.args.size() >= 2 ? ct.args[1] : kt;
+                if (auto sub = dynamic_cast<EInitList*>(ie.get())) {
+                    if (sub->items.size() >= 2) { kexpr = genInitElemC(kt, sub->items[0].get()); vexpr = genInitElemC(vt, sub->items[1].get()); }
+                    else if (sub->items.size() == 1) { kexpr = vexpr = genInitElemC(kt, sub->items[0].get()); }
+                    else continue;
+                } else {
+                    string pe = genExprC(ie.get());
+                    kexpr = "(" + pe + ").first"; vexpr = "(" + pe + ").second";
+                }
+                os << cname << "_insert(&" << varName << ", " << kexpr << ", " << vexpr << "); ";
+            } else {
+                Type elemTy = ct.args.empty() ? Type() : ct.args[0];
+                string fn = (ct.b == BT::SET) ? "insert" : ((ct.b == BT::STACK || ct.b == BT::QUEUE || ct.b == BT::PRIORITY_QUEUE) ? "push" : "push_back");
+                os << cname << "_" << fn << "(&" << varName << ", " << genInitElemC(elemTy, ie.get()) << "); ";
+            }
+        }
+    }
+
+    // 将初始化列表元素转换为目标类型的 C 表达式（支持嵌套容器、pair/tuple/struct）
+    string genInitElemC(const Type& t, Expr* e) {
+        auto il = dynamic_cast<EInitList*>(e);
+        if (!il) return genExprC(e);
+        if (t.isContainer()) {
+            string cname = ensureContainerType(t);
+            string tmp = "__il_" + to_string(++tempId);
+            ostringstream ss;
+            ss << "({ " << ctypeName(t) << " " << tmp << " = {0}; ";
+            appendContainerListInits(ss, t, cname, tmp, il);
+            ss << tmp << "; })";
+            return ss.str();
+        }
+        if (t.isPair() || t.isTuple() || t.isStruct()) return genInitListAs(t, il);
+        if (!il->items.empty()) return genExprC(il->items[0].get());
+        return "0";
+    }
+
     string genInitListAs(const Type& target, EInitList* il) {
         string st = ctypeName(target);
         string r = "(" + st + "){";
@@ -3002,6 +3975,18 @@ struct Compiler {
         }
         // 生成成员访问
         if (auto x = dynamic_cast<EMemberAccess*>(e)) {
+            if (!x->isArrow) {
+                if (auto u = dynamic_cast<EUnOp*>(x->obj.get())) {
+                    if (u->op == "*" && u->e->ty.isIterator()) {
+                        Type ct = u->e->ty.args[0];
+                        if (ct.b == BT::MAP && (x->memberName == "first" || x->memberName == "second")) {
+                            string it = genExprC(u->e.get());
+                            string field = (x->memberName == "first") ? "keys" : "vals";
+                            return "((" + it + ").c->" + field + "[(" + it + ").idx])";
+                        }
+                    }
+                }
+            }
             string op = x->isArrow ? "->" : ".";
             return "(" + genExprC(x->obj.get()) + op + x->memberName + ")";
         }
@@ -3018,6 +4003,27 @@ struct Compiler {
         if (auto x = dynamic_cast<EBinOp*>(e)) {
             string L = genExprC(x->l.get());
             string R = genExprC(x->r.get());
+
+            if (x->l->ty.isIterator() || x->r->ty.isIterator()) {
+                bool lIt = x->l->ty.isIterator(), rIt = x->r->ty.isIterator();
+                if (lIt && rIt) {
+                    if (x->op == "-") return "((" + L + ").idx - (" + R + ").idx)";
+                    return "((" + L + ").idx " + x->op + " (" + R + ").idx)";
+                }
+                if ((x->op == "+" || x->op == "-") && lIt) {
+                    string tmp = "__ia_" + to_string(++tempId);
+                    string delta = (x->op == "+") ? " += " : " -= ";
+                    return "({ __typeof__(" + L + ") " + tmp + " = " + L + "; " + tmp + ".idx" + delta + "(" + R + "); " + tmp + "; })";
+                }
+                if (x->op == "+" && rIt) {
+                    string tmp = "__ia_" + to_string(++tempId);
+                    return "({ __typeof__(" + R + ") " + tmp + " = " + R + "; " + tmp + ".idx += (" + L + "); " + tmp + "; })";
+                }
+            }
+
+            if ((x->op == "==" || x->op == "!=") && isCStringExpr(x->l.get()) && isCStringExpr(x->r.get())) {
+                return "(strcmp(" + L + ", " + R + ") " + (x->op == "==" ? "== 0)" : "!= 0)");
+            }
             
             // -O1 优化：常量折叠
             if (optLevel >= 1) {
@@ -3179,6 +4185,24 @@ struct Compiler {
         }
         if (auto x = dynamic_cast<EUnOp*>(e)) {
             string E = genExprC(x->e.get());
+            if (x->op == "*" && x->e->ty.isIterator()) {
+                Type ct = x->e->ty.args[0];
+                if (ct.b == BT::MAP) {
+                    Type pt; pt.b = BT::PAIR;
+                    pt.args.push_back(ct.args[0]); pt.args.push_back(ct.args[1]);
+                    string ptName = ctypeName(pt);
+                    string kc = ensureCopyFunc(ct.args[0]);
+                    string vc = ensureCopyFunc(ct.args[1]);
+                    string tmp = "__ii_" + to_string(++tempId);
+                    string pv = "__pv_" + to_string(++tempId);
+                    return "({ __typeof__(" + E + ") " + tmp + " = " + E + "; " + ptName + " " + pv + "; " +
+                           kc + "(&" + pv + ".first, &" + tmp + ".c->keys[" + tmp + ".idx]); " +
+                           vc + "(&" + pv + ".second, &" + tmp + ".c->vals[" + tmp + ".idx]); " + pv + "; })";
+                }
+                if (ct.b == BT::DEQUE || ct.b == BT::QUEUE)
+                    return "((" + E + ").c->data[((" + E + ").c->head + (" + E + ").idx) % (" + E + ").c->cap])";
+                return "((" + E + ").c->data[(" + E + ").idx])";
+            }
             if (x->op == "&") {
                 if (auto id = dynamic_cast<EIdent*>(x->e.get())) {
                     string nm = (id->var && id->var->isGlobal) ? ("g_" + id->name) : id->name;
@@ -3190,6 +4214,12 @@ struct Compiler {
             if (x->op == "!")  return "(!(" + E + "))";
             if (x->op == "~")  return "(~(" + E + "))";
             if (x->op == "-")  return "(-(" + E + "))";
+            if ((x->op == "++" || x->op == "--") && x->e->ty.isIterator()) {
+                string LV = genLValueC(x->e.get());
+                string tmp = "__ip_" + to_string(++tempId);
+                string delta = (x->op == "++") ? "++" : "--";
+                return "({ __typeof__(" + LV + ") *" + tmp + " = &(" + LV + "); " + delta + "(" + tmp + "->idx); *" + tmp + "; })";
+            }
             if (x->op == "++" || x->op == "--") {
                 if (optLevel >= 2) {
                     if (auto id = dynamic_cast<EIdent*>(x->e.get())) constVars.erase(id->var);
@@ -3201,6 +4231,15 @@ struct Compiler {
             }
         }
         if (auto x = dynamic_cast<EAssign*>(e)) {
+            if (x->l->ty.isIterator() && (x->op == "+=" || x->op == "-=")) {
+                return "((" + genLValueC(x->l.get()) + ").idx " + x->op + " (" + genExprC(x->r.get()) + "))";
+            }
+            if (x->op == "=" && x->l->ty.isContainer()) {
+                string lv = genLValueC(x->l.get());
+                string rv = genExprC(x->r.get());
+                string assignFn = ensureAssignFunc(x->l->ty);
+                return "({ __typeof__(" + rv + ") __t = " + rv + "; " + assignFn + "(&(" + lv + "), &__t); })";
+            }
             if (optLevel >= 2) {
                 if (x->op == "=") {
                     if (auto id = dynamic_cast<EIdent*>(x->l.get())) {
@@ -3224,6 +4263,14 @@ struct Compiler {
             return "((" + genLValueC(x->l.get()) + ") " + x->op + " (" + genExprC(x->r.get()) + "))";
         }
         if (auto x = dynamic_cast<EIndex*>(e)) {
+            if (x->isContainerIndex) {
+                Type bt = x->b->ty;
+                bool isPtr = bt.ptr > 0;
+                if (isPtr) bt.ptr--;
+                string cname = ensureContainerType(bt);
+                string objp = isPtr ? genExprC(x->b.get()) : ("&(" + genExprC(x->b.get()) + ")");
+                return "(*" + cname + "_at(" + objp + ", " + genExprC(x->i.get()) + "))";
+            }
             if (!x->multiIndex.empty()) {
                 string base = genExprC(x->b.get());
                 for (auto& idx : x->multiIndex) base += "[" + genExprC(idx.get()) + "]";
@@ -3244,6 +4291,13 @@ struct Compiler {
             if (optLevel >= 2 && (x->op == "++" || x->op == "--")) {
                 if (auto id = dynamic_cast<EIdent*>(x->e.get())) constVars.erase(id->var);
                 else constVars.clear();
+            }
+            if (x->e->ty.isIterator() && (x->op == "++" || x->op == "--")) {
+                string LV = genLValueC(x->e.get());
+                string tmp = "__iq_" + to_string(++tempId);
+                string old = "__io_" + to_string(++tempId);
+                string delta = (x->op == "++") ? "++" : "--";
+                return "({ __typeof__(" + LV + ") *" + tmp + " = &(" + LV + "); __typeof__(*" + tmp + ") " + old + " = *" + tmp + "; " + delta + "(" + tmp + "->idx); " + old + "; })";
             }
             return "((" + genLValueC(x->e.get()) + ")" + x->op + ")";
         }
@@ -3322,6 +4376,10 @@ struct Compiler {
 
     string genCallC(ECall* call) {
         const string& n = call->name;
+        if (call->isTypeQuery) {
+            string nm = call->args.empty() ? string("") : queryTypeName(call->args[0].get());
+            return "\"" + escapeCString(nm) + "\"";
+        }
 
         if (n == "printf" && call->args.size() >= 2) {
             string composite = genPrintfWithComposite(call);
@@ -3344,9 +4402,15 @@ struct Compiler {
             if (call->args.empty()) return "0";
             
             Type objTy = call->args[0]->ty;
+            {
+                Type baseTy = objTy;
+                if (baseTy.ptr > 0) baseTy.ptr--;
+                if (baseTy.isContainer()) return genContainerCall(call, baseTy, objTy);
+            }
             string cls = objTy.structName;
             
             // 析构函数特判：直接拼上类名
+            if (n == "dtor" && !dtorClasses.count(cls)) return "0";
             string fname = (n == "dtor") ? (cls + "_dtor") : (cls + "_" + n);
             
             string s = fname + "(";
@@ -3526,6 +4590,7 @@ struct Compiler {
             Type baseTy = x->items[0].v->ty;
             baseTy.ptr = 0; // 只保留基础类型
             *cw << ctypeName(baseTy) << " ";
+            vector<string> postInit;
             for (size_t k = 0; k < x->items.size(); k++) {
                 if (k != 0) *cw << ", ";
                 auto& it = x->items[k];
@@ -3551,7 +4616,19 @@ struct Compiler {
                         if (evalConstVal(it.init.get(), cv)) constVars[v] = cv;
                         else constVars[v] = CVal();
                     }
-                    if (auto il = dynamic_cast<EInitList*>(it.init.get())) {
+                    if (v->ty.isContainer()) {
+                        if (auto il = dynamic_cast<EInitList*>(it.init.get())) {
+                            *cw << " = {0}";
+                            string cname = ensureContainerType(v->ty);
+                            ostringstream ps;
+                            appendContainerListInits(ps, v->ty, cname, v->name, il);
+                            if (!ps.str().empty()) postInit.push_back(ps.str());
+                        } else {
+                            string copyFn = ensureCopyFunc(v->ty);
+                            string tmp = "__init_" + to_string(++tempId);
+                            postInit.push_back("{ " + ctypeName(v->ty) + " " + tmp + " = " + genExprC(it.init.get()) + "; " + copyFn + "(&" + v->name + ", &" + tmp + "); }");
+                        }
+                    } else if (auto il = dynamic_cast<EInitList*>(it.init.get())) {
                         *cw << " = " << genInitListAs(v->ty, il);
                     } else if (v->ty.isStruct()) {
                         *cw << ";\n";
@@ -3564,9 +4641,12 @@ struct Compiler {
                     } else {
                         *cw << " = " << genExprC(it.init.get());
                     }
+                } else if (v->ty.isContainer() || v->ty.isIterator() || (v->ty.isStruct() && !ctorClasses.count(v->ty.structName))) {
+                    *cw << " = {0}";
                 }
             }
             *cw << ";\n";
+            for (auto& ps : postInit) *cw << "    " << ps << "\n";
         }
         else if (auto x = dynamic_cast<SIf*>(s)) {
             *cw << "    if (" << genExprC(x->cond.get()) << ") {\n";
@@ -3660,6 +4740,48 @@ struct Compiler {
                 *cw << "    }\n";
             }
         }
+        else if (auto x = dynamic_cast<SForRange*>(s)) {
+            Type ct = x->cont->ty;
+            bool isPtr = ct.ptr > 0;
+            Type base = ct;
+            if (isPtr) base.ptr--;
+            string cname = ensureContainerType(base);
+            string tmp = "__rg_" + to_string(++tempId);
+            string idx = "__ri_" + to_string(++tempId);
+            string contExpr = genExprC(x->cont.get());
+            if (isPtr) *cw << "    " << cname << "* " << tmp << " = " << contExpr << ";\n";
+            else       *cw << "    " << cname << " " << tmp << " = " << contExpr << ";\n";
+            string sep = isPtr ? "->" : ".";
+            *cw << "    for (int " << idx << " = 0; " << idx << " < " << tmp << sep << "sz; " << idx << "++) {\n";
+            string vname = x->var->name;
+            if (base.b == BT::MAP) {
+                Type pt; pt.b = BT::PAIR;
+                pt.args.push_back(base.args[0]); pt.args.push_back(base.args[1]);
+                string ptName = ctypeName(pt);
+                string kc = ensureCopyFunc(base.args[0]);
+                string vc = ensureCopyFunc(base.args[1]);
+                *cw << "        " << ptName << " " << vname << ";\n";
+                *cw << "        " << kc << "(&" << vname << ".first, &" << tmp << sep << "keys[" << idx << "]);\n";
+                *cw << "        " << vc << "(&" << vname << ".second, &" << tmp << sep << "vals[" << idx << "]);\n";
+            } else {
+                string elemLv;
+                if (base.b == BT::DEQUE || base.b == BT::QUEUE)
+                    elemLv = tmp + sep + "data[(" + tmp + sep + "head + " + idx + ") % " + tmp + sep + "cap]";
+                else
+                    elemLv = tmp + sep + "data[" + idx + "]";
+                Type et = base.args.empty() ? Type() : base.args[0];
+                if (et.isComposite()) {
+                    string etName = ctypeName(et);
+                    string cp = ensureCopyFunc(et);
+                    *cw << "        " << etName << " " << vname << ";\n";
+                    *cw << "        " << cp << "(&" << vname << ", &" << elemLv << ");\n";
+                } else {
+                    *cw << "        " << ctypeName(et) << " " << vname << " = " << elemLv << ";\n";
+                }
+            }
+            genStmtC(x->body.get());
+            *cw << "    }\n";
+        }
         else if (auto x = dynamic_cast<SReturn*>(s)) {
             *cw << "    return ";
             if (x->e) *cw << genExprC(x->e.get());
@@ -3686,7 +4808,7 @@ struct Compiler {
                     if (t.isPair() || t.isTuple()) {
                         *cw << "        " << genPrintOneC(t, ex, x->isCerr) << ";\n";
                     }
-                    else if (dynamic_cast<EStrLit*>(it.e.get())) {
+                    else if (isCStringExpr(it.e.get())) {
                         if (x->isCerr) *cw << "        fputs(" << ex << ", stderr);\n";
                         else           *cw << "        printf(\"%s\", " << ex << ");\n";
                     }
@@ -3734,6 +4856,8 @@ struct Compiler {
                 else if (t.b == BT::LL)
                     *cw << "        scanf(\"" << (t.isUnsigned ? "%llu" : "%lld")
                         << "\", &(" << a << "));\n";
+                else if (t.b == BT::CHAR)
+                    *cw << "        scanf(\" %c\", &(" << a << "));\n";
                 else if (t.b == BT::BOOL)
                     *cw << "        { int _b; scanf(\"%d\", &_b); (" << a << ") = (_b != 0); }\n";
                 else
@@ -3944,6 +5068,7 @@ struct Compiler {
         string userCode;
         userCode += "/* 自动生成的复合类型 */\n";
         userCode += typedefs.str();
+        userCode += containerCode.str();
         userCode += "\n/* 用户代码 */\n";
         userCode += ccode.str();
         for (auto& _pr : funcCodeMap) {
@@ -3956,6 +5081,11 @@ struct Compiler {
             }
         }
         userCode += cfunc.str();
+        if (!globalInitStmts.empty()) {
+            userCode += "\nstatic void __attribute__((constructor)) __cpp_global_init(void) {\n";
+            for (auto& gs : globalInitStmts) userCode += "    " + gs + "\n";
+            userCode += "}\n";
+        }
 
         string includes;
         string builtin = buildBuiltinCode(userCode, includes);
@@ -4056,7 +5186,7 @@ struct Compiler {
                 error("第 " + to_string(call->line) + " 行: '" + call->name + "' 的第 " + to_string(i+1) + " 个参数期望非指针，但传入了指针");
             } else if (pt.ptr != at.ptr) {
                 warn("第 " + to_string(call->line) + " 行: '" + call->name + "' 的第 " + to_string(i+1) + " 个参数指针层级不匹配");
-            } else if (pt.b != at.b) {
+            } else if (pt.b != at.b && !(at.b == BT::CHAR && (pt.b == BT::INT || pt.b == BT::LL))) {
                 warn("第 " + to_string(call->line) + " 行: '" + call->name + "' 的第 " + to_string(i+1) + " 个参数类型不匹配，将发生隐式转换");
             }
         }
