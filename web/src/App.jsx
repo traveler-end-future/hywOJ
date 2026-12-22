@@ -57,6 +57,8 @@ const ROUTE_LOADERS = {
   '/paintboard': () => import('./pages/Paintboard.jsx'),
   '/teams': () => import('./pages/Teams.jsx'),
   '/team': () => import('./pages/Team.jsx'),
+  '/team-discuss-new': () => import('./pages/TeamDiscussNew.jsx'),
+  '/team-discussion': () => import('./pages/TeamDiscussion.jsx'),
   '/search': () => import('./pages/Search.jsx'),
 };
 
@@ -95,6 +97,8 @@ const Admin = lazy(ROUTE_LOADERS['/admin']);
 const Paintboard = lazy(ROUTE_LOADERS['/paintboard']);
 const Teams = lazy(ROUTE_LOADERS['/teams']);
 const Team = lazy(ROUTE_LOADERS['/team']);
+const TeamDiscussNew = lazy(ROUTE_LOADERS['/team-discuss-new']);
+const TeamDiscussion = lazy(ROUTE_LOADERS['/team-discussion']);
 const Search = lazy(ROUTE_LOADERS['/search']);
 // 底栏静态页（帮助中心 / 协议 / 管理名单 / 陶片 / 关于）共用一个按需 chunk。
 const DocsLazy = lazy(() => import('./pages/Docs.jsx'));
@@ -120,6 +124,9 @@ function loaderKeyForPath(pathname) {
   if (pathname === '/article/new') return '/article-new';
   if (pathname === '/lists/new' || /^\/list\/\d+\/edit$/.test(pathname)) return '/list-edit';
   if (pathname === '/teams/new' || /^\/team\/\d+\/edit$/.test(pathname)) return '/team-edit';
+  // 团队讨论的发布页/详情页各自一个 chunk，别落到 /team 上。
+  if (/^\/team\/\d+\/discussions\/new$/.test(pathname)) return '/team-discuss-new';
+  if (/^\/team\/\d+\/discussions\/\d+$/.test(pathname)) return '/team-discussion';
   if (pathname === '/tickets/new' || /^\/ticket\/\d+\/edit$/.test(pathname)) return '/ticket-edit';
   if (pathname === '/contests/new') return '/contest-edit';
   return Object.keys(ROUTE_LOADERS)
@@ -596,6 +603,8 @@ export default function App() {
                     <Route path="/teams/new" element={<TeamEdit />} />
                     <Route path="/team/:id" element={<Team />} />
                     <Route path="/team/:id/edit" element={<TeamEdit />} />
+                    <Route path="/team/:id/discussions/new" element={<TeamDiscussNew />} />
+                    <Route path="/team/:id/discussions/:pid" element={<TeamDiscussion />} />
                     <Route path="/team/:id/:tab" element={<Team />} />
                     <Route path="/messages" element={<Messages />} />
                     <Route path="/notifications" element={<Notifications />} />

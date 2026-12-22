@@ -40,6 +40,7 @@ export function renameCooldown(uid) {
 const DENORM_TABLES = [
   ['submissions', 'uid', 'username'], ['articles', 'uid', 'username'],
   ['discussions', 'uid', 'username'], ['discussion_replies', 'uid', 'username'],
+  ['team_discussions', 'uid', 'username'], ['team_discussion_replies', 'uid', 'username'],
   ['tickets', 'uid', 'username'], ['ticket_replies', 'uid', 'username'],
   ['vp_sessions', 'uid', 'username'], ['rating_history', 'uid', 'username'],
 ];
@@ -180,6 +181,7 @@ export function uidBulk(action, spec, actorUid, reason = '', confirm = '') {
 export function purgeUser(uid) {
   const tables = ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems',
     'articles', 'discussions', 'discussion_replies', 'tickets', 'ticket_replies', 'problem_lists',
+    'team_discussions', 'team_discussion_replies',
     'vp_sessions', 'rating_history', 'sessions', 'punishments'];
   db.transaction(() => {
     for (const t of tables) {

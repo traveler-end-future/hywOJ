@@ -1,11 +1,15 @@
 import {
-  listTeams, teamById, teamOfOwner, teamMembers, teamCounts, teamRole,
+  listTeams, teamById, teamOfOwner, teamMembers, teamCounts, teamRole, teamMember,
   teamCanManage, teamIsOwner,
   listTeamProblems, listTeamContests, listTeamLists, teamContestPendingTicket,
   createTeam, updateTeam, joinTeam, leaveTeam, addTeamMember, removeTeamMember, setTeamMemberRole,
   addTeamProblem, removeTeamProblem, addTeamList, removeTeamList, addTeamContest, removeTeamContest,
   applyTeamContestPublic, TEAM_ROLES, TEAM_ROLE_LABELS, TEAM_JOIN_MODES,
 } from '../core/teams.js';
+import {
+  listTeamDiscussions, getTeamDiscussion, createTeamDiscussion, replyTeamDiscussion,
+  pinTeamDiscussion, deleteTeamDiscussion, deleteTeamReply,
+} from '../core/teamDiscussions.js';
 import { ok, fail, needLogin, parseId } from './router.js';
 
 function teamView(team, user) {
@@ -85,6 +89,70 @@ export function registerTeamRoutes(r) {
   r.post('/api/teams/:id/members/:uid/role', ctx => {
     const u = needLogin(ctx);
     setTeamMemberRole(parseId(ctx, 'id'), u, parseId(ctx, 'uid'), ctx.body.role);
+    return ok({ ok: true });
+  });
+
+  // ---------- 团队讨论 ----------
+  // 讨论归属团队：读接口跟随团队页的可见性（与题库/题单/比赛一致），
+  // 发帖、回复、删除等写操作要求是本团队成员。
+  const needTeamFor = (ctx, teamId) => {
+    const team = teamById(teamId);
+    if (!team) fail('团队不存在', 404);
+    return team;
+  };
+  const needTeamMember = (ctx, team) => {
+    const u = needLogin(ctx);
+    if (!teamMember(team.id, u.uid)) fail('只有团队成员可以发布或回复团队讨论', 403);
+    return u;
+  };
+
+  r.get('/api/teams/:id/discussions', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    return ok({
+      ...listTeamDiscussions(team.id, { page: ctx.query.page, size: 20 }),
+      can_post: !!ctx.user && !!teamMember(team.id, ctx.user.uid),
+      can_manage: teamCanManage(team, ctx.user),
+    });
+  });
+
+  r.get('/api/teams/:id/discussions/:pid', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    return ok({
+      ...getTeamDiscussion(team.id, parseId(ctx, 'pid'), { page: ctx.query.page, size: 50 }),
+      can_manage: teamCanManage(team, ctx.user),
+    });
+  });
+
+  r.post('/api/teams/:id/discussions', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    const u = needTeamMember(ctx, team);
+    return ok({ id: createTeamDiscussion(team, u, ctx.body) }, { status: 201 });
+  });
+
+  r.post('/api/teams/:id/discussions/:pid/reply', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    const u = needTeamMember(ctx, team);
+    return ok({ id: replyTeamDiscussion(team, u, parseId(ctx, 'pid'), ctx.body.content) }, { status: 201 });
+  });
+
+  r.post('/api/teams/:id/discussions/:pid/pin', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    const u = needTeamMember(ctx, team);
+    pinTeamDiscussion(team, u, parseId(ctx, 'pid'), ctx.body.pinned !== false);
+    return ok({ ok: true });
+  });
+
+  r.del('/api/teams/:id/discussions/:pid', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    const u = needTeamMember(ctx, team);
+    deleteTeamDiscussion(team, u, parseId(ctx, 'pid'));
+    return ok({ ok: true });
+  });
+
+  r.del('/api/teams/:id/discussions/:pid/replies/:rid', ctx => {
+    const team = needTeamFor(ctx, parseId(ctx, 'id'));
+    const u = needTeamMember(ctx, team);
+    deleteTeamReply(team, u, parseId(ctx, 'pid'), parseId(ctx, 'rid'));
     return ok({ ok: true });
   });
 

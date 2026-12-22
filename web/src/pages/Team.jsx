@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Empty, UserLink, LoadError } from '../components/Common.jsx';
+import { Card, Empty, UserLink, LoadError, Pager, Loading } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appConfirm } from '../alert.js';
 
@@ -23,6 +23,10 @@ export default function Team() {
   const [canManage, setCanManage] = useState(false);
   const [pending, setPending] = useState({});
   const [addValue, setAddValue] = useState('');
+  // 团队讨论只挂在团队首页，不进入全站讨论列表。
+  const [posts, setPosts] = useState(null);
+  const [postPage, setPostPage] = useState(1);
+  const [postTotal, setPostTotal] = useState(0);
   const meUid = me?.uid || 0;
 
   const load = useCallback(async () => {
@@ -50,11 +54,18 @@ export default function Team() {
           }));
           setPending(statuses);
         }
+      } else {
+        // 团队首页：拉取本团队的讨论列表。
+        try {
+          const d = await get(`/teams/${id}/discussions?page=${postPage}`);
+          setPosts(d.posts || []); setPostTotal(d.total || 0);
+        } catch { setPosts([]); setPostTotal(0); }
       }
     } catch (e) { setTeam(null); setLoadError(e); }
-  }, [id, tab, toast, meUid]);
+  }, [id, tab, toast, meUid, postPage]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setAddValue(''); }, [tab]);
+  useEffect(() => { setPostPage(1); }, [id]);
 
   async function act(path, body, msg) {
     try {
@@ -96,6 +107,26 @@ export default function Team() {
           <span>题单 <b>{team.counts.lists}</b></span>
           <span>比赛 <b>{team.counts.contests}</b></span>
         </div>
+      </Card>
+      <Card title="团队讨论" extra={team.my_role
+        ? <a className="btn primary sm" href={`/team/${id}/discussions/new`} target="_blank" rel="noreferrer">发帖</a>
+        : null}>
+        {posts === null ? <Loading /> : posts.length ? <>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>标题</th><th>作者</th><th>回复</th><th>时间</th></tr></thead>
+            <tbody>{posts.map(p => <tr key={p.id}>
+              <td>
+                {p.pinned ? <span className="tag orange">置顶</span> : null}
+                <Link to={`/team/${id}/discussions/${p.id}`}>{p.title}</Link>
+              </td>
+              <td className="meta"><UserLink uid={p.uid} name={p.username} /></td>
+              <td className="num meta">{p.replies}</td>
+              <td className="meta">{p.created_at}</td>
+            </tr>)}</tbody>
+          </table></div>
+          <Pager page={postPage} size={20} total={postTotal} onChange={setPostPage} />
+        </> : <Empty text="还没有团队讨论" />}
+        {!team.my_role && <p className="meta" style={{ marginTop: 8 }}>加入团队后可以发布讨论。</p>}
       </Card>
     </>}
 

@@ -69,6 +69,9 @@ const CAP_ACTION_PATHS = [
   { method: 'POST', re: /^\/api\/auth\/(login|register)$/ },
   { method: 'POST', re: /^\/api\/discussions$/ },
   { method: 'POST', re: /^\/api\/discussions\/\d+\/reply$/ },
+  // 团队讨论的发帖/回复与全站讨论同一档点击验证。
+  { method: 'POST', re: /^\/api\/teams\/\d+\/discussions$/ },
+  { method: 'POST', re: /^\/api\/teams\/\d+\/discussions\/\d+\/reply$/ },
   { method: 'POST', re: /^\/api\/tickets$/ },
   { method: 'POST', re: /^\/api\/tickets\/\d+\/reply$/ },
   { re: /^\/api\/problems(?:\/|$)/ },

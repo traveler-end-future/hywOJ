@@ -236,7 +236,7 @@ export function registerAdminRoutes(r) {
     if (!ctx.user.is_senior && !isSuperUser(ctx.user)) fail('只有高级管理可以永久删除账号', 403);
     const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
     if (!o) fail(msg, 403);
-    for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'tickets', 'sessions']) {
+    for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'team_discussions', 'team_discussion_replies', 'tickets', 'sessions']) {
       try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* some tables have no uid column */ }
     }
     db.prepare('DELETE FROM users WHERE uid=?').run(uid);

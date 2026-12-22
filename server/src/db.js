@@ -346,6 +346,23 @@ CREATE TABLE IF NOT EXISTS team_contests (
   UNIQUE(team_id, contest_id)
 );
 CREATE INDEX IF NOT EXISTS idx_team_contests_team ON team_contests(team_id);
+-- 团队讨论：独立于全站 discussions 表，因此不会出现在全站首页、讨论区列表或站内搜索里。
+CREATE TABLE IF NOT EXISTS team_discussions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id INTEGER NOT NULL,
+  uid INTEGER NOT NULL, username TEXT NOT NULL,
+  title TEXT NOT NULL, content TEXT NOT NULL,
+  pinned INTEGER DEFAULT 0, pinned_at TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_team_discussions_team ON team_discussions(team_id, id);
+CREATE TABLE IF NOT EXISTS team_discussion_replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL,
+  uid INTEGER NOT NULL, username TEXT NOT NULL, content TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_team_discussion_replies_post ON team_discussion_replies(post_id, id);
 CREATE TABLE IF NOT EXISTS checkins (
   uid INTEGER PRIMARY KEY,
   streak INTEGER NOT NULL DEFAULT 0,

@@ -379,6 +379,7 @@ const SHIFT_REFS = {
   teams: [
     ['team_members', 'team_id'], ['team_problems', 'team_id'],
     ['team_lists', 'team_id'], ['team_contests', 'team_id'],
+    ['team_discussions', 'team_id'],
   ],
 };
 
