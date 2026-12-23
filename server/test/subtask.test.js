@@ -7,7 +7,7 @@ import { Router } from '../src/routes/router.js';
 import { registerProblemRoutes } from '../src/routes/problems.js';
 import {
   createProblem, addCase, getCaseView, updateCase, loadSubtaskCfg, saveSubtaskCfg,
-  subtaskIdsOf, clearSubtaskCfg, problemDir,
+  subtaskIdsOf, clearSubtaskCfg, batchSetCaseSubtask, problemDir,
 } from '../src/core/problems.js';
 import {
   parseSubtaskId, isValidSubtaskId, normalizeSubtaskDefs, sanitizeSubtaskConfig,
@@ -382,6 +382,61 @@ test('测试点子任务字段与子任务配置：读写、校验与接口', ()
   clearSubtaskCfg(pid);
   const cfgFile2 = JSON.parse(fs.readFileSync(path.join(problemDir(pid), 'config.json'), 'utf8'));
   assert.deepEqual(cfgFile2.subtasks, []);
+});
+
+test('批量设置/移出测试点子任务编号（含路由）', () => {
+  const owner = makeUser('batch');
+  const pid = createProblem(owner, {
+    title: `SUBTEST BATCH ${tag}`, description: 'batch subtask cases',
+    sample_in: '1 2', sample_out: '3', time_limit: 1000, memory_limit: 128 * 1048576,
+    domain: 'private',
+  });
+  created.problems.push(pid);
+  const a = addCase(pid, '1', '1', {});
+  const b = addCase(pid, '2', '2', {});
+  const c = addCase(pid, '3', '3', {});
+  assert.deepEqual([a, b, c], [1, 2, 3]);
+
+  // 批量设为子任务 5
+  let r = callRoute('POST', '/api/problems/:pid/cases/batch-subtask', owner, { pid: String(pid) }, { seqs: [a, b], subtask: '5' });
+  assert.deepEqual(r.json, { updated: 2, subtask: '5' });
+  assert.deepEqual(subtaskIdsOf(pid), ['5']);
+  assert.deepEqual(loadSubtaskCfg(pid), [{ id: '5', bundled: false, depends_on: [] }]);
+  let view = getCaseView(pid);
+  assert.equal(view.find(x => x.seq === a).subtask, '5');
+  assert.equal(view.find(x => x.seq === b).subtask, '5');
+  assert.equal(view.find(x => x.seq === c).subtask, '');
+
+  // 包含样例点时自动忽略样例，只处理正式测试点
+  r = callRoute('POST', '/api/problems/:pid/cases/batch-subtask', owner, { pid: String(pid) }, { seqs: [0, c], subtask: '7' });
+  assert.deepEqual(r.json, { updated: 1, subtask: '7' });
+  view = getCaseView(pid);
+  assert.equal(view.find(x => x.seq === 0).subtask, '');
+  assert.equal(view.find(x => x.seq === c).subtask, '7');
+
+  // 批量移出子任务（subtask 为空）
+  r = callRoute('POST', '/api/problems/:pid/cases/batch-subtask', owner, { pid: String(pid) }, { seqs: [a, b], subtask: '' });
+  assert.deepEqual(r.json, { updated: 2, subtask: '' });
+  assert.deepEqual(subtaskIdsOf(pid), ['7']);
+  view = getCaseView(pid);
+  assert.equal(view.find(x => x.seq === a).subtask, '');
+  assert.equal(view.find(x => x.seq === b).subtask, '');
+  assert.equal(view.find(x => x.seq === c).subtask, '7');
+
+  // 批量改到另一个子任务并合并
+  r = callRoute('POST', '/api/problems/:pid/cases/batch-subtask', owner, { pid: String(pid) }, { seqs: [a, c], subtask: '3' });
+  assert.deepEqual(r.json, { updated: 2, subtask: '3' });
+  assert.deepEqual(subtaskIdsOf(pid), ['3']);
+  assert.deepEqual(getCaseView(pid).filter(x => x.subtask === '3').map(x => x.seq), [a, c]);
+
+  // 参数校验
+  assert.throws(() => batchSetCaseSubtask(pid, [], '1'), /至少选择一个/);
+  assert.throws(() => batchSetCaseSubtask(pid, [0], '1'), /样例/);
+  assert.throws(() => batchSetCaseSubtask(pid, [999], '1'), /不存在/);
+  assert.throws(() => batchSetCaseSubtask(pid, [a], 'A'), /子任务编号/);
+  assert.throws(() => batchSetCaseSubtask(pid, [a], '0'), /子任务编号/);
+  assert.throws(() => batchSetCaseSubtask(pid, ['x'], '1'), /序号不合法/);
+  assert.throws(() => callRoute('POST', '/api/problems/:pid/cases/batch-subtask', owner, { pid: String(pid) }, { seqs: [a], subtask: '01' }), /子任务编号/);
 });
 
 test('normalizeJob 保留 subtasks 配置字段', () => {

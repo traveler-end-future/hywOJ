@@ -6,7 +6,7 @@ import {
   createProblem, updateProblem, deleteProblem, problemView, listProblems,
   canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, addCases, deleteCase,
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
-  caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg,
+  caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg, batchSetCaseSubtask,
 } from '../core/problems.js';
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
@@ -149,6 +149,11 @@ export function registerProblemRoutes(r) {
     guardTotalTime(ctx.user, pid, caseTotalTime(pid) + count * problemTime);
     const seqs = addCases(pid, count);
     return ok({ added: seqs.length, seqs }, { status: 201 });
+  });
+  // 批量对正式测试点设置/清除子任务编号（subtask 为空字符串表示移出子任务）。
+  r.post('/api/problems/:pid/cases/batch-subtask', ctx => {
+    const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
+    return ok(batchSetCaseSubtask(pid, ctx.body.seqs, ctx.body.subtask));
   });
   r.post('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);

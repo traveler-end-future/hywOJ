@@ -539,6 +539,29 @@ export function updateCase(pid, seq, patch) {
   return true;
 }
 
+// 批量设置/清除正式测试点的子任务编号（一次保存 testcases.json）。
+export function batchSetCaseSubtask(pid, seqs, subtask) {
+  const { p, cfg } = loadCaseCfg(pid);
+  const sid = parseSubtaskId(subtask);
+  if (!Array.isArray(seqs) || !seqs.length) throw new ValueError('请至少选择一个测试点');
+  if (seqs.length > 2000) throw new ValueError('一次最多批量操作 2000 个测试点');
+  const want = [...new Set(seqs.map(v => Number(v)))];
+  if (want.some(v => !Number.isInteger(v) || v < 0)) throw new ValueError('测试点序号不合法');
+  const targets = [];
+  for (const seq of want) {
+    const item = cfg[seq];
+    if (!item) throw new ValueError(`测试点不存在：${seq + 1}`);
+    if (!item.is_sample) targets.push(seq);
+  }
+  if (!targets.length) throw new ValueError('所选测试点都是样例，无法设置子任务编号');
+  for (const seq of targets) {
+    if (sid) cfg[seq].subtask = sid;
+    else delete cfg[seq].subtask;
+  }
+  saveCaseCfg(p, cfg);
+  return { updated: targets.length, subtask: sid };
+}
+
 export function addCase(pid, input = '', output = '', limits = {}) {
   const { p, cfg } = loadCaseCfg(pid);
   const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
