@@ -11,10 +11,10 @@ const LEVEL_LABELS = { super: '超级管理员', senior: '高级管理', admin: 
 const ARTICLE_CATS = { solution: '题解', travel: '游记', other: '其他' };
 const GUZHI_ITEMS = [
   ['credit', '基础信用', '正常使用账号获得基础分；账号被封禁清零，禁言等处罚扣分，之后随时间逐步恢复'],
-  ['community', '社区贡献', '通过审核的题解、专栏文章、讨论与举办公开赛；长期无贡献会缓慢下降'],
+  ['community', '社区贡献', '通过审核的题解、专栏文章与举办公开赛；讨论与回复不计入。长期无贡献会缓慢下降'],
   ['contest', '比赛情况', '参加计入 Rating 的比赛即可加分，名次越高分越多；长期不参赛会缓慢下降'],
-  ['practice', '练习情况', '在公开题库通过题目，按题目难度非线性加分；长期不刷题会缓慢下降'],
-  ['achievement', '获得成就', '通过高难度题、题解人气、比赛前三名、Rating 峰值等站内成就'],
+  ['practice', '练习情况', '在公开题库通过题目，按题目难度加权并逐渐饱和；长期不刷题会缓慢下降'],
+  ['achievement', '获得成就', '与 CSP 等奖项认证挂钩（尚未接入认证，当前均为 0）'],
 ];
 
 export default function UserPage({ settings = false }) {
@@ -321,9 +321,9 @@ export default function UserPage({ settings = false }) {
     {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无估值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
       <Card title="用户估值（咕值）" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
         <div className={`gz-total ${guzhi.level?.class || ''}`}>{guzhi.total ?? 0} <span className="gz-legend">/ 500 · {guzhi.level?.name || '灰名'}</span></div>
-        <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~119</span> ·
-          <span className="gz-blue">蓝名 120~159</span> · <span className="gz-green">绿名 160~209</span> ·
-          <span className="gz-orange">橙名 210~269</span> · <span className="gz-red">红名 270~500</span>；
+        <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~99</span> ·
+          <span className="gz-blue">蓝名 100~119</span> · <span className="gz-green">绿名 120~169</span> ·
+          <span className="gz-orange">橙名 170~229</span> · <span className="gz-red">红名 230~500</span>；
           作弊者固定棕名，管理成员默认紫名（可在个人设置开启「藏紫」改按估值颜色显示）。正常情况下每周重算一次。</p>
       </Card>
       <Card title="分项明细">

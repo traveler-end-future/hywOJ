@@ -437,6 +437,10 @@ html[data-sidebar-collapsed='true'] .nav-link { justify-content: center; padding
 .btn.grey { background: var(--surface-3); border-color: var(--border); }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .btn.danger:hover { color: #fff; filter: brightness(1.05); border-color: var(--danger); }
+.btn.success { background: var(--success); border-color: var(--success); color: #fff; }
+.btn.success:hover { color: #fff; filter: brightness(1.05); border-color: var(--success); }
+.btn.warning { background: var(--warning); border-color: var(--warning); color: #fff; }
+.btn.warning:hover { color: #fff; filter: brightness(1.05); border-color: var(--warning); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .btn.ghost:hover { background: var(--surface-2); color: var(--primary); border-color: transparent; box-shadow: none; transform: none; }
 .btn.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }

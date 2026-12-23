@@ -212,7 +212,7 @@ export function revokePunish(actorUid, uid) {
   if (!u) throw new ValueError('用户不存在');
   const before = Number(u.credit || 100);
   const after = Math.min(100, before + 20);
-  db.prepare('UPDATE users SET credit=?,is_cheater=0,cheat_reason="",cheated_at="" WHERE uid=?').run(after, uid);
+  db.prepare('UPDATE users SET credit=?,is_cheater=0,cheat_reason=?,cheated_at=? WHERE uid=?').run(after, '', '', uid);
   db.prepare('INSERT INTO punishments(uid,by_uid,reason,credit_before,credit_after,credit_delta,action,created_at) VALUES(?,?,?,?,?,?,?,?)')
     .run(uid, actorUid, '撤销处罚', before, after, after - before, 'revoke', nowStr());
   return true;

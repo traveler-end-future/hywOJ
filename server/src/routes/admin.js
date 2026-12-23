@@ -8,7 +8,7 @@ import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMa
 import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK } from '../permissions.js';
 import { listUsers, publicUser, banUser, muteUser, punish, revokePunish } from '../core/users.js';
 import { autoSettleRatings } from '../core/contests.js';
-import { ipStats } from '../core/extra.js';
+import { ipStats, recalcAllGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
 
@@ -215,6 +215,25 @@ export function registerAdminRoutes(r) {
   r.post('/api/admin/users/:uid/ban', ctx => { needPerm(ctx, 'ticket'); banUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.banned !== false, ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/mute', ctx => { needPerm(ctx, 'ticket'); muteUser(ctx.user.uid, parseId(ctx, 'uid'), intOr(ctx.body.days), ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/punish', ctx => { needPerm(ctx, 'ticket'); punish(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.reason); return ok({ ok: true }); });
+  // 强制重新结算全站估值：每位管理成员（含超管）每天限一次。
+  const guzhiRecalcKey = uid => `guzhi_recalc_uid_${uid}`;
+  const guzhiRecalcInfo = uid => {
+    const today = nowStr().slice(0, 10);
+    const last = setting(guzhiRecalcKey(uid), '');
+    return { today, last_date: last, can_recalc: last !== today };
+  };
+  r.get('/api/admin/guzhi-recalc', ctx => {
+    const u = needAdminUser(ctx);
+    return ok(guzhiRecalcInfo(u.uid));
+  });
+  r.post('/api/admin/guzhi-recalc', ctx => {
+    const u = needAdminUser(ctx);
+    const info = guzhiRecalcInfo(u.uid);
+    if (!info.can_recalc) fail('今天已经执行过强制重新结算估值，每位管理成员每天限一次', 429);
+    const count = recalcAllGuzhi();
+    setSetting(guzhiRecalcKey(u.uid), info.today);
+    return ok({ ok: true, count, ...guzhiRecalcInfo(u.uid) });
+  });
   r.get('/api/admin/punishments', ctx => {
     needPerm(ctx, 'ticket');
     const limit = Math.min(100, Math.max(1, intOr(ctx.query.limit, 30)));

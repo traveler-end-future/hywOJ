@@ -204,10 +204,20 @@ function decay(value, last, floor = 0.6, halfDays = 180) {
   return Math.max(0, Math.round(value * Math.max(floor, Math.pow(0.5, (d - 30) / halfDays))));
 }
 export function guzhiLevel(total) {
-  const levels = [[0, '灰名', 'gz-gray'], [120, '蓝名', 'gz-blue'], [160, '绿名', 'gz-green'], [210, '橙名', 'gz-orange'], [270, '红名', 'gz-red']];
+  const levels = [[0, '灰名', 'gz-gray'], [100, '蓝名', 'gz-blue'], [120, '绿名', 'gz-green'], [170, '橙名', 'gz-orange'], [230, '红名', 'gz-red']];
   let cur = levels[0];
   for (const lv of levels) if (total >= lv[0]) cur = lv;
   return { name: cur[1], class: cur[2], min: cur[0] };
+}
+
+// 练习情况：按公开题 AC 的难度权重累加后做饱和曲线，普遍压低分数（5 道低难度题远达不到满分）。
+// 下标即 difficultyLevelOf 的九档 + 暂无评定（0 档不计分）。
+export const PRACTICE_WEIGHTS = [0, 1, 2, 3, 5, 8, 13, 21, 34, 55];
+const PRACTICE_SCALE = 300;
+export function practiceScore(weight) {
+  const w = Number(weight) || 0;
+  if (w <= 0) return 0;
+  return Math.min(100, Math.round(100 * (1 - Math.exp(-w / PRACTICE_SCALE))));
 }
 
 export function calcGuzhi(uid, save = true) {
@@ -228,28 +238,25 @@ export function calcGuzhi(uid, save = true) {
     credit = Math.max(0, Math.round(credit * Math.max(0, Math.min(100, intOr(u.credit, 100))) / 100));
   }
   if (u.is_cheater) credit = 0;
+  // 社区贡献：只计通过审核的题解、专栏文章与举办公开赛；讨论与回复不计入（防止水帖刷分）。
   const sol = db.prepare("SELECT COUNT(*) n FROM articles WHERE uid=? AND category='solution' AND COALESCE(audit_status,'approved')='approved'").get(uid).n;
   const arts = db.prepare("SELECT COUNT(*) n FROM articles WHERE uid=? AND category!='solution'").get(uid).n;
-  const posts = db.prepare('SELECT COUNT(*) n FROM discussions WHERE uid=?').get(uid).n;
-  const replies = db.prepare('SELECT COUNT(*) n FROM discussion_replies WHERE uid=?').get(uid).n;
   const pubCt = db.prepare("SELECT COUNT(*) n FROM contests WHERE owner_uid=? AND domain='public'").get(uid).n;
   const lastContrib = db.prepare(`SELECT MAX(d) d FROM (
     SELECT MAX(created_at) d FROM articles WHERE uid=? UNION ALL
-    SELECT MAX(created_at) d FROM discussions WHERE uid=? UNION ALL
-    SELECT MAX(created_at) d FROM contests WHERE owner_uid=?)`).get(uid, uid, uid).d;
-  const community = decay(Math.min(100, Math.round(18 * sol + 6 * arts + 1.5 * posts + 0.5 * replies + 12 * pubCt)), lastContrib);
+    SELECT MAX(created_at) d FROM contests WHERE owner_uid=? AND domain='public')`).get(uid, uid).d;
+  const community = decay(Math.min(100, Math.round(15 * sol + 4 * arts + 10 * pubCt)), lastContrib);
   const hs = db.prepare('SELECT rank,created_at FROM rating_history WHERE uid=?').all(uid);
   const contest = decay(Math.min(100, hs.reduce((s, h) => s + Math.max(1, 30 - 5 * (intOr(h.rank, 1) - 1)), 0)),
     hs.map(h => h.created_at).sort().pop() || '', 0.5, 150);
   const ac = db.prepare(`SELECT DISTINCT p.id,p.difficulty FROM submissions s JOIN problems p ON s.problem_id=p.id
     WHERE s.uid=? AND s.status='AC' AND COALESCE(p.domain,'public')='public'`).all(uid);
-  const weight = ac.reduce((s, r) => s + 1 + diffIndex(r.difficulty), 0);
+  const weight = ac.reduce((s, r) => s + (PRACTICE_WEIGHTS[diffIndex(r.difficulty)] || 0), 0);
   const lastAc = db.prepare("SELECT MAX(created_at) d FROM submissions WHERE uid=? AND status='AC'").get(uid).d;
-  const practice = decay(Math.min(100, Math.round(22 * Math.sqrt(weight))), lastAc);
-  const views = db.prepare('SELECT COALESCE(SUM(views),0) n FROM articles WHERE uid=?').get(uid).n;
-  const top3 = db.prepare('SELECT COUNT(*) n FROM rating_history WHERE uid=? AND rank<=3').get(uid).n;
-  const achievement = Math.min(100, Math.round(8 * ac.filter(r => diffIndex(r.difficulty) >= 6).length + Math.min(40, Math.floor(views / 10)) + 10 * top3 + Math.max(0, (intOr(u.rating_max, 1500) - 1500) / 20)));
-  const items = { credit, community, contest, practice, achievement: Math.max(0, achievement) };
+  const practice = decay(practiceScore(weight), lastAc);
+  // 获得成就：后续与 CSP 等奖项认证挂钩；目前尚未接入，统一为 0。
+  const achievement = 0;
+  const items = { credit, community, contest, practice, achievement };
   for (const k of Object.keys(items)) items[k] = Math.max(0, Math.min(100, Math.round(items[k])));
   const total = Object.values(items).reduce((a, b) => a + b, 0);
   const detail = { uid, items, total, level: guzhiLevel(total), updated_at: nowStr() };
@@ -264,6 +271,14 @@ export function ensureGuzhi(uid, force = false) {
     try { return JSON.parse(u.guzhi_detail); } catch { /* recalculate */ }
   }
   return calcGuzhi(uid, true);
+}
+
+export function recalcAllGuzhi() {
+  const rows = db.prepare('SELECT uid FROM users').all();
+  let n = 0;
+  for (const r of rows) { try { if (calcGuzhi(r.uid, true)) n++; } catch { /* ignore */ } }
+  guzhiRefreshTs = Date.now();
+  return n;
 }
 
 let guzhiRefreshTs = 0;

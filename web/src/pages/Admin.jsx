@@ -36,6 +36,8 @@ export default function Admin() {
   const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState({ users: [], total: 0 });
   const [punishRows, setPunishRows] = useState([]);
+  const [guzhiRecalc, setGuzhiRecalc] = useState(null);
+  const [guzhiBusy, setGuzhiBusy] = useState(false);
   const [uq, setUq] = useState({ q: '', page: 1 });
   const [subs, setSubs] = useState({ submissions: [], total: 0 });
   const [discuss, setDiscuss] = useState({ posts: [], total: 0 });
@@ -109,6 +111,7 @@ export default function Admin() {
       if (t === 'users') {
         setUsers(await get(`/admin/users?q=${encodeURIComponent(uq.q)}&page=${uq.page}`));
         try { setPunishRows((await get('/admin/punishments?limit=30')).rows || []); } catch { /* 记录读取失败不阻塞用户列表 */ }
+        try { setGuzhiRecalc(await get('/admin/guzhi-recalc')); } catch { /* ignore */ }
       }
       if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20`));
       if (t === 'submissions') { setSubs(await get(`/submissions?page=${sq.page}&vp=all`)); setJob(null); }
@@ -320,7 +323,7 @@ export default function Admin() {
                 onChange={e => call(() => put(`/problems/${p.id}`, { domain: e.target.value }), '可见性已更新')}>
                 <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
               </select>
-              <button className="btn sm" onClick={() => call(() => post(`/problems/${p.id}/lock`, { locked: !p.locked }), p.locked ? '已解锁' : '已加锁')}>
+              <button className={`btn sm ${p.locked ? 'success' : 'warning'}`} onClick={() => call(() => post(`/problems/${p.id}/lock`, { locked: !p.locked }), p.locked ? '已解锁' : '已加锁')}>
                 {p.locked ? '解锁' : '加锁'}</button>
               <button className="btn sm danger" onClick={async () => {
                 if (!(await appConfirm(`删除题目 P${p.id}「${p.title}」？题面与测试数据都会删除。`, { title: '删除题目', danger: true, confirmText: '删除' }))) return;
@@ -589,6 +592,29 @@ export default function Admin() {
       </>}
 
       {tab === 'users' && <>
+        <Card title="估值管理" extra={<span className="meta">{guzhiRecalc ? (guzhiRecalc.can_recalc ? '今日尚未执行' : '今日已执行') : ''}</span>}>
+          <p className="meta" style={{ marginTop: 0 }}>
+            强制重新结算全站用户的估值（咕值）。每位管理成员（含超级管理员）每天只能执行一次，执行后立即对所有用户生效。
+          </p>
+          <div className="row wrap">
+            <button className="btn sm primary" disabled={guzhiBusy || !guzhiRecalc?.can_recalc} onClick={async () => {
+              if (!(await appConfirm('强制重新结算全站用户的估值？每位管理成员每天仅可执行一次。', { title: '重新结算估值', confirmText: '执行' }))) return;
+              setGuzhiBusy(true);
+              try {
+                const r = await post('/admin/guzhi-recalc', {});
+                toast(`已重新结算 ${r.count || 0} 位用户的估值`, 'success');
+                setGuzhiRecalc(r);
+                loadTab('users');
+              } catch (e) { toast(e.message, 'error'); }
+              finally { setGuzhiBusy(false); }
+            }}>{guzhiBusy ? '结算中…' : '强制重新结算估值'}</button>
+            <span className="meta">
+              {guzhiRecalc?.can_recalc
+                ? '今日尚未执行，点击后立即重算全部用户估值。'
+                : `你已于 ${guzhiRecalc?.last_date || '今日'} 执行过，明天可再次执行。`}
+            </span>
+          </div>
+        </Card>
         <Card title="用户管理" extra={<input className="input" style={{ width: 220 }} placeholder="搜索用户" value={uq.q} onChange={e => setUq(o => ({ ...o, q: e.target.value, page: 1 }))} onKeyDown={e => e.key === 'Enter' && loadTab('users')} />}>
           {!loaded.users ? <Loading /> : <div className="table-wrap"><table className="tbl">
             <thead><tr><th>UID</th><th>用户名</th><th>身份</th><th>Rating</th><th>最后登录 IP</th><th>状态</th><th>操作</th></tr></thead>
@@ -615,7 +641,7 @@ export default function Admin() {
                   call(() => post(`/admin/users/${u.uid}/mute`, { days: days || 0, reason: '' }), '已禁言');
                 }}>禁言</button>}
                 {u.uid !== 1 && (u.is_cheater
-                  ? <button className="btn sm" onClick={async () => {
+                  ? <button className="btn sm success" onClick={async () => {
                     const yes = await appConfirm(`撤销对 ${u.username} 的处罚？棕名会移除，信用分恢复满分（历史处罚记录保留）。`, { title: '撤销处罚', confirmText: '撤销处罚' });
                     if (!yes) return;
                     call(() => post(`/admin/users/${u.uid}/revoke`, {}), '已撤销处罚');
