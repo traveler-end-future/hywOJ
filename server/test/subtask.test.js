@@ -43,18 +43,25 @@ test.after(() => {
 });
 
 // ---------- 纯逻辑 ----------
-test('子任务编号校验：字母/数字/_/-，1~16 位', () => {
+test('子任务编号校验：纯数字（正整数，最多 16 位）', () => {
   assert.equal(isValidSubtaskId('1'), true);
-  assert.equal(isValidSubtaskId('A_1-b'), true);
+  assert.equal(isValidSubtaskId('1234567890123456'), true);
+  assert.equal(isValidSubtaskId('A_1-b'), false);
+  assert.equal(isValidSubtaskId('A'), false);
+  assert.equal(isValidSubtaskId('0'), false);
+  assert.equal(isValidSubtaskId('01'), false);
   assert.equal(isValidSubtaskId(''), false);
   assert.equal(isValidSubtaskId('has space'), false);
-  assert.equal(isValidSubtaskId('a'.repeat(17)), false);
+  assert.equal(isValidSubtaskId('1'.repeat(17)), false);
   assert.equal(isValidSubtaskId('中文'), false);
   assert.equal(parseSubtaskId(' 2 '), '2');
   assert.equal(parseSubtaskId(''), '');
   assert.equal(parseSubtaskId(null), '');
   assert.throws(() => parseSubtaskId('bad id'), /子任务编号/);
-  assert.throws(() => parseSubtaskId('x'.repeat(17)), /子任务编号/);
+  assert.throws(() => parseSubtaskId('A1'), /子任务编号/);
+  assert.throws(() => parseSubtaskId('0'), /子任务编号/);
+  assert.throws(() => parseSubtaskId('01'), /子任务编号/);
+  assert.throws(() => parseSubtaskId('1'.repeat(17)), /子任务编号/);
 });
 
 test('子任务配置校验：默认值、非法引用、自身依赖、循环依赖', () => {
@@ -150,16 +157,16 @@ test('捆绑子任务：遇到首个非 AC 后跳过剩余测试点，并标记 
 
 test('非捆绑子任务：失败不跳过同组其余测试点', async () => {
   const cases = [
-    ['a', 'a', 1000, 256 * 1024 * 1024, 0, 'X'],
-    ['b', 'b', 1000, 256 * 1024 * 1024, 0, 'X'],
-    ['c', 'c', 1000, 256 * 1024 * 1024, 0, 'X'],
+    ['a', 'a', 1000, 256 * 1024 * 1024, 0, '5'],
+    ['b', 'b', 1000, 256 * 1024 * 1024, 0, '5'],
+    ['c', 'c', 1000, 256 * 1024 * 1024, 0, '5'],
   ];
   const calls = [];
   const runCase = async i => {
     calls.push(i);
     return { case: i + 1, ...(i === 1 ? WA : AC) };
   };
-  const { results, subtasks } = await runWithSubtasks(cases, [{ id: 'X', bundled: false, depends_on: [] }], runCase, { workers: 3 });
+  const { results, subtasks } = await runWithSubtasks(cases, [{ id: '5', bundled: false, depends_on: [] }], runCase, { workers: 3 });
   assert.deepEqual([...calls].sort((x, y) => x - y), [0, 1, 2]);
   assert.deepEqual(results.map(r => r.status), ['AC', 'WA', 'AC']);
   assert.equal(subtasks[0].passed, false);
@@ -169,10 +176,10 @@ test('非捆绑子任务：失败不跳过同组其余测试点', async () => {
 
 test('依赖子任务未通过：整个子任务跳过，且不实际运行任何点', async () => {
   const cases = [
-    ['a', 'a', 1000, 256 * 1024 * 1024, 0, 'A'],
-    ['b', 'b', 1000, 256 * 1024 * 1024, 0, 'A'],
-    ['c', 'c', 1000, 256 * 1024 * 1024, 0, 'B'],
-    ['d', 'd', 1000, 256 * 1024 * 1024, 0, 'B'],
+    ['a', 'a', 1000, 256 * 1024 * 1024, 0, '1'],
+    ['b', 'b', 1000, 256 * 1024 * 1024, 0, '1'],
+    ['c', 'c', 1000, 256 * 1024 * 1024, 0, '2'],
+    ['d', 'd', 1000, 256 * 1024 * 1024, 0, '2'],
   ];
   const calls = [];
   const runCase = async i => {
@@ -180,8 +187,8 @@ test('依赖子任务未通过：整个子任务跳过，且不实际运行任�
     return { case: i + 1, ...(i === 3 ? WA : AC) };
   };
   const defs = [
-    { id: 'A', bundled: false, depends_on: ['B'] },
-    { id: 'B', bundled: false, depends_on: [] },
+    { id: '1', bundled: false, depends_on: ['2'] },
+    { id: '2', bundled: false, depends_on: [] },
   ];
   const { results, subtasks } = await runWithSubtasks(cases, defs, runCase, { workers: 2 });
   assert.deepEqual([...calls].sort((x, y) => x - y), [2, 3]);
@@ -189,37 +196,37 @@ test('依赖子任务未通过：整个子任务跳过，且不实际运行任�
   assert.equal(results[1].status, 'SKIP');
   assert.equal(results[2].status, 'AC');
   assert.equal(results[3].status, 'WA');
-  assert.match(results[0].detail, /依赖子任务 #B 未通过/);
+  assert.match(results[0].detail, /依赖子任务 #2 未通过/);
   const byId = Object.fromEntries(subtasks.map(s => [s.id, s]));
-  assert.equal(byId.A.passed, false);
-  assert.equal(byId.A.skipped, 2);
-  assert.deepEqual(byId.A.cases, [1, 2]);
-  assert.equal(byId.B.passed, false);
-  assert.deepEqual(byId.B.failed, [4]);
+  assert.equal(byId['1'].passed, false);
+  assert.equal(byId['1'].skipped, 2);
+  assert.deepEqual(byId['1'].cases, [1, 2]);
+  assert.equal(byId['2'].passed, false);
+  assert.deepEqual(byId['2'].failed, [4]);
 });
 
 test('依赖子任务通过后才评测本子任务（链式依赖）', async () => {
   const cases = [
-    ['a', 'a', 1000, 256 * 1024 * 1024, 0, 'A'],
-    ['b', 'b', 1000, 256 * 1024 * 1024, 0, 'B'],
-    ['c', 'c', 1000, 256 * 1024 * 1024, 0, 'C'],
+    ['a', 'a', 1000, 256 * 1024 * 1024, 0, '1'],
+    ['b', 'b', 1000, 256 * 1024 * 1024, 0, '2'],
+    ['c', 'c', 1000, 256 * 1024 * 1024, 0, '3'],
   ];
   const defs = [
-    { id: 'A', bundled: false, depends_on: ['B'] },
-    { id: 'B', bundled: true, depends_on: ['C'] },
-    { id: 'C', bundled: false, depends_on: [] },
+    { id: '1', bundled: false, depends_on: ['2'] },
+    { id: '2', bundled: true, depends_on: ['3'] },
+    { id: '3', bundled: false, depends_on: [] },
   ];
   const callsPass = [];
   const { results, subtasks } = await runWithSubtasks(cases, defs, async i => {
     callsPass.push(i);
     return { case: i + 1, ...AC };
   }, { workers: 1 });
-  // 只有 C 先跑完后 B 才跑，最后 A 才跑
+  // 只有 3 先跑完后 2 才跑，最后 1 才跑
   assert.deepEqual(callsPass, [2, 1, 0]);
   assert.deepEqual(results.map(r => r.status), ['AC', 'AC', 'AC']);
   assert.equal(subtasks.every(s => s.passed), true);
 
-  // C 失败：B 依赖 C 未通过被跳过，A 依赖 B 未通过也被跳过
+  // 子任务 3 失败：2 依赖 3 未通过被跳过，1 依赖 2 未通过也被跳过
   const callsFail = [];
   const failed = await runWithSubtasks(cases, defs, async i => {
     callsFail.push(i);
@@ -228,11 +235,11 @@ test('依赖子任务通过后才评测本子任务（链式依赖）', async ()
   assert.deepEqual(callsFail, [2]);
   assert.deepEqual(failed.results.map(r => r.status), ['SKIP', 'SKIP', 'WA']);
   const byId = Object.fromEntries(failed.subtasks.map(s => [s.id, s]));
-  assert.equal(byId.A.passed, false);
-  assert.equal(byId.B.passed, false);
-  assert.equal(byId.C.passed, false);
-  assert.match(failed.results[1].detail, /依赖子任务 #C 未通过/);
-  assert.match(failed.results[0].detail, /依赖子任务 #B 未通过/);
+  assert.equal(byId['1'].passed, false);
+  assert.equal(byId['2'].passed, false);
+  assert.equal(byId['3'].passed, false);
+  assert.match(failed.results[1].detail, /依赖子任务 #3 未通过/);
+  assert.match(failed.results[0].detail, /依赖子任务 #2 未通过/);
 });
 
 test('普通测试点与子任务共用并发额度，且不受子任务规则影响', async () => {
@@ -300,6 +307,8 @@ test('测试点子任务字段与子任务配置：读写、校验与接口', ()
   const s3 = addCase(pid, '3', '3', {});
   assert.equal(s1, 1); assert.equal(s2, 2); assert.equal(s3, 3);
   assert.throws(() => addCase(pid, '4', '4', { subtask: 'bad id' }), /子任务编号/);
+  assert.throws(() => addCase(pid, '4', '4', { subtask: 'A' }), /子任务编号/);
+  assert.throws(() => addCase(pid, '4', '4', { subtask: '0' }), /子任务编号/);
 
   // 样例点不能归入子任务；非法编号拒绝
   updateCase(pid, sampleSeq, { subtask: '1' });
@@ -309,6 +318,8 @@ test('测试点子任务字段与子任务配置：读写、校验与接口', ()
   assert.equal(view[s2].subtask, '2');
   assert.equal(view[s3].subtask, '');
   assert.throws(() => updateCase(pid, s1, { subtask: 'x y' }), /子任务编号/);
+  assert.throws(() => updateCase(pid, s1, { subtask: 'A' }), /子任务编号/);
+  assert.throws(() => updateCase(pid, s1, { subtask: '01' }), /子任务编号/);
   assert.deepEqual(subtaskIdsOf(pid), ['1', '2']);
   assert.deepEqual(loadSubtaskCfg(pid), [
     { id: '1', bundled: false, depends_on: [] },
@@ -330,27 +341,28 @@ test('测试点子任务字段与子任务配置：读写、校验与接口', ()
   assert.throws(() => saveSubtaskCfg(pid, [{ id: '1', bundled: true, depends_on: ['2'] }, { id: '2', bundled: true, depends_on: ['1'] }]), /形成环/);
   assert.throws(() => saveSubtaskCfg(pid, [{ id: '1', depends_on: ['nope'] }]), /不存在的子任务/);
   assert.throws(() => saveSubtaskCfg(pid, [{ id: '9', depends_on: [] }]), /没有对应/);
+  assert.throws(() => saveSubtaskCfg(pid, [{ id: 'A', bundled: true, depends_on: [] }]), /子任务编号/);
 
   // 路由：GET cases 返回 subtasks 与各点 subtask；PUT subtasks 保存
   let r = callRoute('GET', '/api/problems/:pid/cases', owner, { pid: String(pid) });
   assert.equal(r.json.subtasks.length, 2);
   assert.equal(r.json.subtasks[0].bundled, true);
   assert.equal(r.json.cases.find(c => c.seq === s1).subtask, '1');
-  r = callRoute('PUT', '/api/problems/:pid/cases/:seq', owner, { pid: String(pid), seq: String(s2) }, { subtask: 'B' });
+  r = callRoute('PUT', '/api/problems/:pid/cases/:seq', owner, { pid: String(pid), seq: String(s2) }, { subtask: '3' });
   assert.deepEqual(r.json, { ok: true });
-  assert.equal(getCaseView(pid).find(c => c.seq === s2).subtask, 'B');
-  assert.deepEqual(subtaskIdsOf(pid), ['1', 'B']);
-  // 原 '2' 已无对应测试点：读取时自动过滤，只剩 '1'（其依赖 2 也被过滤）与 B
+  assert.equal(getCaseView(pid).find(c => c.seq === s2).subtask, '3');
+  assert.deepEqual(subtaskIdsOf(pid), ['1', '3']);
+  // 原 '2' 已无对应测试点：读取时自动过滤，只剩 '1'（其依赖 2 也被过滤）与 3
   assert.deepEqual(loadSubtaskCfg(pid), [
     { id: '1', bundled: true, depends_on: [] },
-    { id: 'B', bundled: false, depends_on: [] },
+    { id: '3', bundled: false, depends_on: [] },
   ]);
   r = callRoute('PUT', '/api/problems/:pid/subtasks', owner, { pid: String(pid) }, {
-    subtasks: [{ id: '1', bundled: false, depends_on: ['B'] }, { id: 'B', bundled: true, depends_on: [] }],
+    subtasks: [{ id: '1', bundled: false, depends_on: ['3'] }, { id: '3', bundled: true, depends_on: [] }],
   });
   assert.deepEqual(r.json.subtasks, [
-    { id: '1', bundled: false, depends_on: ['B'] },
-    { id: 'B', bundled: true, depends_on: [] },
+    { id: '1', bundled: false, depends_on: ['3'] },
+    { id: '3', bundled: true, depends_on: [] },
   ]);
   assert.throws(() => callRoute('PUT', '/api/problems/:pid/subtasks', owner, { pid: String(pid) }, {
     subtasks: [{ id: '1', depends_on: ['1'] }],
@@ -361,7 +373,7 @@ test('测试点子任务字段与子任务配置：读写、校验与接口', ()
   assert.deepEqual(subtaskIdsOf(pid), ['1']);
   assert.deepEqual(loadSubtaskCfg(pid), [{ id: '1', bundled: false, depends_on: [] }]);
   // 设为样例后清除子任务编号
-  updateCase(pid, s1, { subtask: 'Z', is_sample: 1 });
+  updateCase(pid, s1, { subtask: '4', is_sample: 1 });
   let v2 = getCaseView(pid);
   assert.equal(v2.find(c => c.seq === s1).is_sample, true);
   assert.equal(v2.find(c => c.seq === s1).subtask, '');

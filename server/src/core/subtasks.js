@@ -10,7 +10,8 @@
 //   - 未归入任何子任务的测试点不受影响，按原有方式并行评测。
 import { intOr, ValueError } from '../util.js';
 
-export const SUBTASK_ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
+// 子任务编号只允许纯数字（正整数，最多 16 位，不允许前导零）。
+export const SUBTASK_ID_RE = /^[1-9]\d{0,15}$/;
 export const DEFAULT_CASE_MEM = 256 * 1024 * 1024;
 
 export function isValidSubtaskId(id) {
@@ -21,7 +22,7 @@ export function isValidSubtaskId(id) {
 export function parseSubtaskId(value) {
   const s = String(value ?? '').trim();
   if (!s) return '';
-  if (!isValidSubtaskId(s)) throw new ValueError('子任务编号只能包含字母、数字、下划线、连字符，长度 1~16 位');
+  if (!isValidSubtaskId(s)) throw new ValueError('子任务编号只能使用数字编号（正整数，最多 16 位，不能以 0 开头）');
   return s;
 }
 
@@ -77,7 +78,7 @@ export function sanitizeSubtaskConfig(list, existingIds = []) {
   for (const item of Array.isArray(list) ? list : []) {
     if (!item || typeof item !== 'object') throw new ValueError('子任务配置格式错误');
     const id = String(item.id ?? '').trim();
-    if (!isValidSubtaskId(id)) throw new ValueError('子任务编号只能包含字母、数字、下划线、连字符，长度 1~16 位');
+    if (!isValidSubtaskId(id)) throw new ValueError('子任务编号只能使用数字编号（正整数，最多 16 位，不能以 0 开头）');
     if (!idSet.has(id)) throw new ValueError(`子任务 ${id} 没有对应的正式测试点`);
     if (byId.has(id)) throw new ValueError(`子任务 ${id} 重复配置`);
     if (item.depends_on !== undefined && item.depends_on !== null && !Array.isArray(item.depends_on)) {

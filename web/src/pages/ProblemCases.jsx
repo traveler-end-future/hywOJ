@@ -356,10 +356,10 @@ export default function ProblemCases() {
           <input className="input" type="number" value={form.memory_limit} onChange={e => setForm(f => ({ ...f, memory_limit: e.target.value }))} /></label>
       </div>
       {(adding || !editingCase?.is_sample) && <label className="field" style={{ marginTop: 0 }}>
-        <span>子任务编号（可选；字母 / 数字 / _ / -，1~16 位）</span>
-        <input className="input" list="subtask-id-options" maxLength={16} value={form.subtask || ''}
+        <span>子任务编号（可选；正整数，最多 16 位）</span>
+        <input className="input" list="subtask-id-options" inputMode="numeric" maxLength={16} value={form.subtask || ''}
           placeholder="例如 1；留空表示不归入子任务"
-          onChange={e => setForm(f => ({ ...f, subtask: e.target.value }))} />
+          onChange={e => setForm(f => ({ ...f, subtask: e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 16) }))} />
         <datalist id="subtask-id-options">{subtaskIdList.map(id => <option key={id} value={id} />)}</datalist>
       </label>}
       {showSampleToggle && <label className="row" style={{ gap: 8, marginBottom: 12 }}>
