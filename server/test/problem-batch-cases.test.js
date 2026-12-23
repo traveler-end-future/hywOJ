@@ -147,12 +147,19 @@ test('题目级时空限制修改会同步到所有测试点与 config.json', ()
   assert.equal(conf.memory_limit, 512 * 1048576);
 });
 
-test('空限单位换算错误（超大值/负数/0/低于 1MB）会被接口拒绝', () => {
+test('普通用户不能新建题目，空限单位换算错误（超大值/负数/0/低于 1MB）仍会被拒绝', () => {
   const owner = makeUser('memguard');
+  const adminInfo = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_memadmin`, 'memadmin', 'salt', 'hash', PERM_BITS.problem, 0);
+  const admin = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(adminInfo.lastInsertRowid));
   const bad = [268435456 * 1048576, 281474976710656, 295147905179352830000, -1048576, 0, 1048575, 65 * 1024 * 1048576, 'abc'];
+  assert.throws(
+    () => call('/api/problems', owner, 'POST', { title: 'BATCHTEST denied', description: 'x', memory_limit: 128 * 1048576 }),
+    e => e.status === 403 && /权限/.test(e.message),
+  );
   for (const memory_limit of bad) {
     assert.throws(
-      () => call('/api/problems', owner, 'POST', { title: `BATCHTEST bad ${memory_limit}`, description: 'x', memory_limit }),
+      () => call('/api/problems', admin, 'POST', { title: `BATCHTEST bad ${memory_limit}`, description: 'x', memory_limit }),
       e => e.status === 400 && /空间限制/.test(e.message),
     );
   }

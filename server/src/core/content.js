@@ -399,6 +399,7 @@ function ticketSubtreeIds(conn, tid) {
 }
 
 export function linkChildTicket(user, parentId, childId) {
+  if (!hasPerm(user, 'ticket') && !hasPerm(user, 'discuss')) throw new ValueError('只有工单/讨论管理员可以关联工单');
   parentId = intOr(parentId); childId = intOr(childId);
   if (parentId <= 0 || childId <= 0) throw new ValueError('请填写有效的工单号');
   if (parentId === childId) throw new ValueError('不能把工单关联到自己');
@@ -423,6 +424,7 @@ export function linkChildTicket(user, parentId, childId) {
 }
 
 export function unlinkChildTicket(user, parentId, childId) {
+  if (!hasPerm(user, 'ticket') && !hasPerm(user, 'discuss')) throw new ValueError('只有工单/讨论管理员可以解除关联');
   parentId = intOr(parentId); childId = intOr(childId);
   const c = db.prepare('SELECT id,parent_id FROM tickets WHERE id=?').get(childId);
   if (!c || intOr(c.parent_id) !== parentId) throw new ValueError('该工单不是当前工单的子工单');

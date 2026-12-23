@@ -54,6 +54,7 @@ export default function Ticket() {
   if (!data) return <Card>加载中…</Card>;
   const t = data.ticket;
   const canManageTicket = !!(me && ['admin', 'senior', 'super'].includes(me.level) && (me.level === 'super' || me.perms?.ticket));
+  const canManageLinks = !!(me?.perms?.ticket || me?.perms?.discuss);
   let requestedPerms = [];
   if (['permission', 'perm'].includes(t.kind) && t.perm_items) {
     try { const arr = JSON.parse(t.perm_items); if (Array.isArray(arr)) requestedPerms = arr; } catch { /* ignore legacy */ }
@@ -107,7 +108,7 @@ export default function Ticket() {
         母工单：<Link to={`/ticket/${data.parent.id}`}>#{data.parent.id} {data.parent.title}</Link>
         <span className={`tag ${ticketStatusInfo(data.parent.status).cls}`}>{ticketStatusInfo(data.parent.status).label}</span>
       </div>}
-      {(data.children?.length > 0 || me) && <>
+      {(data.children?.length > 0 || canManageLinks) && <>
         <div className="divider" />
         <div className="ticket-children">
           <div className="ticket-children-head">
@@ -116,9 +117,9 @@ export default function Ticket() {
           </div>
           {data.children?.map(c => <div key={c.id} className="ticket-child-row">
             <span className="col"><Link to={`/ticket/${c.id}`}>#{c.id} {c.title}</Link> <span className={`tag ${ticketStatusInfo(c.status).cls}`}>{ticketStatusInfo(c.status).label}</span></span>
-            <button className="btn sm ghost" onClick={() => unlinkChild(c.id)}><i className="fa-solid fa-link-slash" aria-hidden="true" /> 解除</button>
+            {canManageLinks && <button className="btn sm ghost" onClick={() => unlinkChild(c.id)}><i className="fa-solid fa-link-slash" aria-hidden="true" /> 解除</button>}
           </div>)}
-          {me && <div className="row wrap ticket-child-form">
+          {canManageLinks && <div className="row wrap ticket-child-form">
             <input className="input" style={{ flex: '1 1 200px', maxWidth: 260 }} placeholder="输入子工单号，如 42" value={childId} onChange={e => setChildId(e.target.value)} />
             <button className="btn sm" onClick={linkChild} disabled={!childId.trim()}><i className="fa-solid fa-link" aria-hidden="true" /> 关联子工单</button>
           </div>}

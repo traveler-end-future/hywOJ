@@ -294,7 +294,7 @@ export default function Admin() {
             <option value="">全部可见性</option><option value="public">公开</option>
             <option value="link">仅链接</option><option value="private">隐藏</option>
           </select>
-          <Link className="btn sm primary" to="/create_problem" target="_blank" rel="noreferrer">+ 创建题目</Link>
+          {(me?.level === 'super' || me?.perms?.problem) && <Link className="btn sm primary" to="/create_problem" target="_blank" rel="noreferrer">+ 创建题目</Link>}
           <Link className="btn sm" to="/tags" target="_blank" rel="noreferrer">标签管理</Link>
           <button className="btn sm" onClick={() => loadTab('problems')}>刷新</button>
         </div>}>

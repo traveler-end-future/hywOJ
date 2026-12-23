@@ -55,9 +55,7 @@ export function registerProblemRoutes(r) {
   })));
 
   r.post('/api/problems', ctx => {
-    const u = needLogin(ctx);
-    const n = db.prepare('SELECT COUNT(*) n FROM problems WHERE owner_uid=?').get(u.uid).n;
-    if (n >= 50 && !hasPerm(u, 'problem')) fail('普通用户最多创建 50 道题目', 403);
+    const u = needPerm(ctx, 'problem');
     guardMemoryLimit(ctx.body.memory_limit);
     return ok({ id: createProblem(u, ctx.body) }, { status: 201 });
   });

@@ -23,15 +23,17 @@ export default function ProblemEdit() {
   const { pid } = useParams();
   const isNew = !pid;
   const nav = useNavigate();
-  const { toast } = useApp();
+  const { toast, me } = useApp();
   const [form, setForm] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [origMode, setOrigMode] = useState('static');
+  const canCreate = !!(me && (me.level === 'super' || me.perms?.problem));
 
   useEffect(() => {
     if (isNew) {
+      if (!canCreate) return;
       setOrigMode('static');
       setForm({
         title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 256,
@@ -57,7 +59,7 @@ export default function ProblemEdit() {
       });
       setLoadError(null);
     }).catch(e => { setForm(null); setLoadError(e); });
-  }, [pid, loadTick]);
+  }, [pid, loadTick, isNew, canCreate]);
 
   const preview = useMemo(() => {
     if (!form) return '';
@@ -66,6 +68,9 @@ export default function ProblemEdit() {
   }, [form]);
 
   if (loadError) return <Card><LoadError error={loadError} onRetry={() => setLoadTick(t => t + 1)} /></Card>;
+  if (isNew && !canCreate) return <Card>
+    <div className="empty">没有权限创建题目，仅拥有「题目管理」权限的管理员可以新建题目。<div style={{ marginTop: 12 }}><Link to="/problems">返回题库</Link></div></div>
+  </Card>;
   if (!form) return <Card>加载中…</Card>;
 
   const setS = (k, v) => setForm(f => ({ ...f, statement: { ...f.statement, [k]: v } }));

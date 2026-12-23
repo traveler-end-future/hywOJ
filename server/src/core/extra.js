@@ -17,10 +17,7 @@ export function quotaCheck(uid, kind) {
   const u = userRow(uid);
   if (!u) return [false, '用户不存在'];
   if (isSuperUser(u) || hasPerm(u, kind)) return [true, '管理权限无限制'];
-  if (kind === 'problem') {
-    const n = db.prepare('SELECT COUNT(*) n FROM problems WHERE owner_uid=?').get(uid).n;
-    return [n < 50, `普通用户最多创建 50 道题目（当前 ${n} 道）`];
-  }
+  if (kind === 'problem') return [false, '普通用户不能创建题目'];
   if (kind === 'contest') return [true, '创建比赛数量不限制'];
   return [false, '未知类型'];
 }
