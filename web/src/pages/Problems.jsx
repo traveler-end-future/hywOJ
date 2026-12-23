@@ -72,7 +72,7 @@ export default function Problems() {
     </div>
 
     <form className="form-row" style={{ marginBottom: 16, alignItems: 'flex-end' }} onSubmit={submitSearch}>
-      <label className="field" style={{ flex: 2, margin: 0 }}><span>搜索（编号 / 标题 / 标签）</span>
+      <label className="field field-wide" style={{ flex: 2, margin: 0 }}><span>搜索（编号 / 标题 / 标签）</span>
         <input className="input" name="q" defaultValue={query.q} placeholder="如：斐波那契" /></label>
       <label className="field" style={{ margin: 0 }}><span>难度</span>
         <select className="select" name="difficulty" defaultValue={query.difficulty}>
@@ -101,8 +101,8 @@ export default function Problems() {
         <div className="table-wrap"><table className="tbl">
           <thead><tr>
             <th className="pv-cell">通过</th><th style={{ width: 70 }}>编号</th><th>题目</th>
-            <th style={{ width: 130 }}>难度</th><th>标签</th><th>出题人</th>
-            {isAdmin && <th>域</th>}<th className="pv-cell">题解</th>
+            <th style={{ width: 130 }}>难度</th><th>标签</th><th className="hide-sm">出题人</th>
+            {isAdmin && <th className="hide-sm">域</th>}<th className="pv-cell hide-sm">题解</th>
           </tr></thead>
           <tbody>{data.problems.map(p => <tr key={p.id}>
             <td className="pv-cell">{p.mark === 'ac'
@@ -115,10 +115,10 @@ export default function Problems() {
             <td>{p.contest_hidden ? <span className="meta">—</span> : (p.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
               <TagPill key={t} name={t} color={tagColor.get(t)} />
             ))}</td>
-            <td className="meta">{p.owner_name || `UID ${p.owner_uid}`}</td>
-            {isAdmin && <td><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
+            <td className="meta hide-sm">{p.owner_name || `UID ${p.owner_uid}`}</td>
+            {isAdmin && <td className="hide-sm"><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
               {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span></td>}
-            <td className="pv-cell">{p.contest_hidden ? <span className="meta">—</span> : (p.allow_solution === 0
+            <td className="pv-cell hide-sm">{p.contest_hidden ? <span className="meta">—</span> : (p.allow_solution === 0
               ? <span className="pv pv-wa" title="未开放题解通道">✗</span>
               : <span className="pv pv-ac" title="题解通道开放">✓</span>)}</td>
           </tr>)}</tbody>

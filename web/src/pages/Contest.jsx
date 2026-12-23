@@ -195,15 +195,15 @@ export default function Contest() {
       {problems.length ? <div className="table-wrap"><table className="tbl contest-problem-table">
         <thead><tr>
           <th style={{ width: 64 }}>题号</th><th>题目</th>
-          {!hideMeta && <><th style={{ width: 110 }}>难度</th><th style={{ width: 220 }}>标签</th></>}
+          {!hideMeta && <><th style={{ width: 110 }} className="hide-sm">难度</th><th style={{ width: 220 }} className="hide-sm">标签</th></>}
           <th style={{ width: 80 }}>满分</th>
         </tr></thead>
         <tbody>{problems.map(p => <tr key={p.id}>
           <td className="num"><b>{letterOf(p.id)}</b></td>
           <td><Link to={`/problem/${p.id}${contestQuery}`} className="contest-problem-title">{p.title}</Link></td>
           {!hideMeta && <>
-            <td><DifficultyTag value={p.difficulty} /></td>
-            <td>{String(p.tags || '').trim() ? <span className="row wrap" style={{ gap: 5 }}>{tagList(p.tags, tagColors)}</span> : <span className="meta">—</span>}</td>
+            <td className="hide-sm"><DifficultyTag value={p.difficulty} /></td>
+            <td className="hide-sm">{String(p.tags || '').trim() ? <span className="row wrap" style={{ gap: 5 }}>{tagList(p.tags, tagColors)}</span> : <span className="meta">—</span>}</td>
           </>}
           <td className="num">{data.settings.scores?.[p.id] ?? 100}</td>
         </tr>)}</tbody>

@@ -22,15 +22,15 @@ export default function Discuss() {
     </div>
     {data === null ? <Loading /> : data.posts?.length ? <>
       <div className="table-wrap"><table className="tbl">
-        <thead><tr><th>标题</th><th>板块</th><th>作者</th><th>回复</th><th>时间</th></tr></thead>
+        <thead><tr><th>标题</th><th className="hide-sm">板块</th><th>作者</th><th>回复</th><th className="hide-sm">时间</th></tr></thead>
         <tbody>{data.posts.map(p => <tr key={p.id}>
           <td>
             {p.pinned ? <span className="tag orange">置顶</span> : null}
             {p.kind === 'poll' ? <span className="tag blue" style={{ marginRight: 5 }}>投票</span> : null}
             <Link to={`/discussion/${p.id}`}>{p.title}</Link>
           </td>
-          <td className="meta">{{ academic: '学术', problem: '题目', notice: '站务' }[p.board] || p.board}</td>
-          <td className="meta"><UserLink uid={p.uid} name={p.username} /></td><td className="num meta">{p.replies}</td><td className="meta">{p.created_at}</td>
+          <td className="meta hide-sm">{{ academic: '学术', problem: '题目', notice: '站务' }[p.board] || p.board}</td>
+          <td className="meta"><UserLink uid={p.uid} name={p.username} /></td><td className="num meta">{p.replies}</td><td className="meta hide-sm">{p.created_at}</td>
         </tr>)}</tbody>
       </table></div>
       <Pager page={q.page} size={PAGE_SIZE} total={data.total} onChange={page => setQ(o => ({ ...o, page }))} />

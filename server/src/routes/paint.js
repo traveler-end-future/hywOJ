@@ -1,8 +1,11 @@
 import { hasPerm } from '../auth.js';
 import {
   paintEnabled, setPaintEnabled, initPaintboard, shutdownPaintboard,
-  getPaintStatus, resetPaintboard, adminPaintPixels,
+  getPaintStatus, resetPaintboard, adminPaintPixels, paintRgbaImage,
 } from '../core/paintboard.js';
+import {
+  fetchRemoteImage, decodeRemoteImage, computeImageTarget, resizeRgba,
+} from '../core/remoteImage.js';
 import { ok, fail, needLogin, parseId } from './router.js';
 import { myAccessKey, listAccessKeys, createAdminKey, revokeKey, batchAccessKeys } from '../core/paint.js';
 
@@ -52,6 +55,48 @@ export function registerPaintRoutes(r) {
     if (!Array.isArray(pixels) || !pixels.length) fail('请提供像素数据', 400);
     if (pixels.length > 10000) fail('一次最多绘制 10000 个像素', 400);
     return ok({ painted: adminPaintPixels(pixels) });
+  });
+
+  // Import an external image (PNG/JPEG) by URL and paint it onto the board.
+  // Body: { url, scale?, width?, height?, x?, y? }. Same placement semantics
+  // as the admin console's local-image import; requires paint permission.
+  r.post('/api/admin/paint/image', async ctx => {
+    if (!ctx.user || !hasPerm(ctx.user, 'paint')) fail('没有绘版管理权限', 403);
+    if (!paintEnabled()) fail('画板未启用', 409);
+    const url = String(ctx.body?.url || '').trim();
+    if (!url) fail('请提供图片地址 url', 400);
+    let fetched, decoded, target;
+    try {
+      fetched = await fetchRemoteImage(url);
+    } catch (e) {
+      fail(e.message || '获取远程图片失败', e.status || 502);
+    }
+    try {
+      decoded = decodeRemoteImage(fetched.buffer);
+    } catch (e) {
+      fail(e.message || '图片解码失败', e.status || 422);
+    }
+    try {
+      target = computeImageTarget(decoded.width, decoded.height, {
+        scale: ctx.body?.scale,
+        width: ctx.body?.width,
+        height: ctx.body?.height,
+        x: ctx.body?.x,
+        y: ctx.body?.y,
+      });
+    } catch (e) {
+      fail(e.message || '图片尺寸参数无效', e.status || 400);
+    }
+    const resized = resizeRgba(decoded.rgba, decoded.width, decoded.height, target.width, target.height);
+    const painted = paintRgbaImage(resized, target.width, target.height, target.x, target.y);
+    return ok({
+      url: fetched.finalUrl,
+      format: decoded.format,
+      source: { width: decoded.width, height: decoded.height },
+      x: target.x, y: target.y, width: target.width, height: target.height,
+      painted,
+      total: target.width * target.height,
+    });
   });
 
   function paintAdmin(ctx) {

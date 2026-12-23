@@ -39,16 +39,16 @@ export default function Submissions() {
     </div>
     {data === null ? <Loading /> : data.submissions?.length ? <>
       <div className="table-wrap"><table className="tbl">
-        <thead><tr><th>编号</th><th>用户</th><th>题目</th><th>状态</th><th>得分</th><th>用时</th><th>语言</th><th>提交时间</th></tr></thead>
+        <thead><tr><th>编号</th><th>用户</th><th>题目</th><th>状态</th><th className="hide-sm">得分</th><th className="hide-sm">用时</th><th className="hide-sm">语言</th><th className="hide-sm">提交时间</th></tr></thead>
         <tbody>{data.submissions.map(s => <tr key={s.id}>
           <td className="num"><Link to={`/submission/${s.id}`}>#{s.id}</Link></td>
           <td><UserLink uid={s.uid} name={s.username} /></td>
           <td><Link to={`/problem/${s.problem_id}`}>#{s.problem_id}</Link>{s.contest_id > 0 && <span className="tag grey" style={{ marginLeft: 6 }}>赛</span>}</td>
           <td><StatusTag value={s.status} /></td>
-          <td className="num">{s.score}</td>
-          <td className="num meta">{s.runtime}ms</td>
-          <td className="meta">{s.language}</td>
-          <td className="meta">{s.created_at}</td>
+          <td className="num hide-sm">{s.score}</td>
+          <td className="num meta hide-sm">{s.runtime}ms</td>
+          <td className="meta hide-sm">{s.language}</td>
+          <td className="meta hide-sm">{s.created_at}</td>
         </tr>)}</tbody>
       </table></div>
       <Pager page={q.page} size={PAGE_SIZE} total={data.total} onChange={page => setQ(o => ({ ...o, page }))} />

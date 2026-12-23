@@ -275,8 +275,8 @@ function Topbar({ collapsed, onToggleNav }) {
           <span className="topbar-brand-name">hywOJ</span>
         </Link>
         {inContest && (
-          <Link to="/contests" className="topbar-back">
-            <i className="fa-solid fa-arrow-left" aria-hidden="true" />返回比赛
+          <Link to="/contests" className="topbar-back" title="返回比赛" aria-label="返回比赛">
+            <i className="fa-solid fa-arrow-left" aria-hidden="true" /><span className="topbar-back-text">返回比赛</span>
           </Link>
         )}
       </div>

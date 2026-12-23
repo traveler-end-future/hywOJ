@@ -81,6 +81,45 @@ hywOJ 主站接口（非代理），需登录。返回 `{ "access_key": "...", "
 | `POST /api/admin/paint/reset` | 清零画布与 Token 并重建默认图案 |
 | `POST /api/admin/paint/keys/batch` | `{ "uids": [1,2,3] }` 批量获取/签发 Access Key，最多 200 个；已有有效 Key 原样复用，新签发的为 UUID |
 | `POST /api/admin/paint/pixels` | `{ "pixels": [[x,y,r,g,b], ...] }` 管理端批量绘制接口，**无 Token、无冷却**，一次最多 10000 像素；写入后同样向所有连接广播 `0xFA`（管理面板页面改用 WS 管理连接直接发送 `0xFE` 帧） |
+| `POST /api/admin/paint/image` | `{ "url": "...", "scale": 1, "x": 0, "y": 0 }` 服务端抓取外部图床图片并绘制到画板，仅支持 **PNG / JPEG**，最多 20MB、每边 12000 像素、1600 万像素；无 Token、无冷却，详见 3.5 |
+
+### 3.5 投放外部图床图片 `POST /api/admin/paint/image`
+
+需要登录并拥有「绘版管理」权限，且画板已启用。请求体（JSON）：
+
+```json
+{
+  "url": "https://example.com/image.png",
+  "scale": 1,
+  "x": 100,
+  "y": 50
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `url` | 是 | 外部图片地址，仅支持 `http://` / `https://`，只接受成品 PNG / JPEG（不支持 SVG / WebP / GIF） |
+| `scale` | 否 | 缩放倍数，默认 `1`（原始尺寸）；与 `width` / `height` 同时给出时优先 `width` / `height` |
+| `width` / `height` | 否 | 指定目标宽度或高度（按原图比例计算另一边），会受画板尺寸自动等比收缩约束 |
+| `x` / `y` | 否 | 左上角坐标；省略时居中，超出画板时自动夹紧到画板范围内 |
+
+行为说明：
+
+- 图片按双线性插值缩放到目标尺寸，超出 `2500 × 500` 时自动等比缩小；半透明像素与当前画板颜色做 Alpha 混合，完全透明像素跳过。
+- 与画板已有颜色相同的像素不会重复绘制，写入的像素会立即向所有绘版连接广播 `0xFA`。
+- 服务端抓图带 20 秒超时、最多 5 次重定向、20MB 体积上限，并在 DNS 解析与每次重定向后校验目标地址，**禁止访问回环、内网、链路本地、保留组播等非公网地址**，防止 SSRF。
+- 成功响应示例：
+
+```json
+{
+  "url": "https://example.com/image.png",
+  "format": "png",
+  "source": { "width": 640, "height": 480 },
+  "x": 930, "y": 10, "width": 640, "height": 480,
+  "painted": 123456,
+  "total": 307200
+}
+```
 
 ## 4. WebSocket 协议
 

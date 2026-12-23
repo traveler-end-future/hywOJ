@@ -1351,3 +1351,81 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
   object-fit: contain;
   image-rendering: auto;
 }
+
+/* ---------- 移动端适配补丁（2026-12-23） ---------- */
+/* 列表页在窄屏隐藏次要列，避免表格被挤成一字一行；保留列仍需横向滚动时由 .table-wrap 承担。 */
+.table-wrap { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; max-width: 100%; }
+.msgs-layout > * { min-width: 0; }
+.msg-convs .card { min-width: 0; }
+.msg-bubble > div:first-child { overflow-wrap: anywhere; }
+.field-wide { grid-column: 1 / -1; }
+.tag, .st { white-space: nowrap; }
+/* 网格/卡片子项允许收缩，避免内部 nowrap 文本或宽图片把整列撑出屏幕 */
+.grid > *, .card { min-width: 0; }
+.md img { max-width: 100%; height: auto; }
+
+@media (max-width: 640px) {
+  .hide-sm { display: none !important; }
+  table.tbl th, table.tbl td { padding: 8px 8px; }
+
+  /* 窄屏卡片式表格：每行一条记录，字段名在左、值在右 */
+  .tbl-cards { display: block; width: 100%; }
+  .tbl-cards thead { display: none; }
+  .tbl-cards tbody { display: block; }
+  .tbl-cards tr { display: block; padding: 10px 4px; border-bottom: 1px solid var(--border); }
+  .tbl-cards tr:last-child { border-bottom: none; }
+  .tbl-cards td { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; text-align: right; }
+  .tbl-cards td::before { content: attr(data-label); color: var(--text-3); font-size: 12px; font-weight: 600; flex: none; }
+  .tbl-cards td.cell-main { display: block; text-align: left; font-size: 15px; padding: 0 0 6px; }
+  .tbl-cards td.cell-main::before { display: none; }
+  .tbl-cards td:empty { display: none; }
+
+  /* 表单在手机上尽量两列排布，搜索框等宽字段独占一行 */
+  .form-row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .form-row > .row { grid-column: 1 / -1; }
+
+  /* 概览统计 / 测试点等小卡片保持两列，不再全部堆成一列 */
+  .grid.cols-4, .grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .grid.cols-2 { grid-template-columns: 1fr; }
+  .stat-box { padding: 12px 6px; }
+  .stat-box b { font-size: 22px; }
+
+  /* 比赛页顶部「返回比赛」在窄屏只显示箭头，避免把顶栏图标挤出屏幕 */
+  .topbar-left { gap: 6px; }
+  .topbar-back { width: 40px; height: 36px; padding: 0; margin-left: 0; justify-content: center; }
+  .topbar-back-text { display: none; }
+
+  /* 管理面板左侧标签栏改为顶部吸顶横向滚动条，节省首屏空间 */
+  .admin-layout { gap: 12px; }
+  .admin-tabs {
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+    padding: 8px; margin-bottom: 0; overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    position: sticky; top: calc(var(--topbar-h) + 6px); z-index: 30;
+  }
+  .admin-tabs::-webkit-scrollbar { display: none; }
+  .admin-tabs .btn {
+    flex: 0 0 auto; width: auto !important; margin: 0 !important;
+    padding: 6px 11px; font-size: 12.5px; text-align: center !important;
+  }
+  .admin-content { min-width: 0; }
+
+  /* 表格内长文本（标题）保持可换行，但不被压成单字列 */
+  .tbl td .ulink { max-width: 140px; }
+  .page-head { gap: 10px; margin-bottom: 14px; }
+  .page-head .row { flex-wrap: wrap; gap: 8px; }
+  .card-head { gap: 8px; margin-bottom: 12px; }
+
+  /* 私信气泡与输入框 */
+  .msg-bubble { max-width: 86% !important; }
+  .msgs-layout .msg-list { max-height: 55dvh; }
+
+  /* 题目页代码提交区与 Markdown 内容不产生横向溢出 */
+  .md pre, .sample pre { font-size: 13px; line-height: 20px; }
+  .list-desc { max-width: 100% !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+  .md table { display: block; max-width: 100%; overflow-x: auto; }
+  .problem-page { min-width: 0; }
+
+  /* 冬日绘版在手机上给画布更高的可视区域 */
+  .paint-viewport { height: 58vh; min-height: 360px; }
+}

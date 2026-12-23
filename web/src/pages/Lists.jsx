@@ -35,16 +35,16 @@ export default function Lists() {
   </div>}>
     {loading ? <div className="empty">加载中…</div>
       : shown.length ? <div className="table-wrap"><table className="tbl">
-        <thead><tr><th style={{ width: 64 }}>编号</th><th>题单</th><th style={{ width: 140 }}>题单主人</th>
-          <th style={{ width: 80 }}>题目</th><th style={{ width: 90 }}>可见性</th><th style={{ width: 170 }}>更新时间</th></tr></thead>
+        <thead><tr><th className="hide-sm" style={{ width: 64 }}>编号</th><th>题单</th><th className="hide-sm" style={{ width: 140 }}>题单主人</th>
+          <th style={{ width: 80 }}>题目</th><th style={{ width: 90 }}>可见性</th><th className="hide-sm" style={{ width: 170 }}>更新时间</th></tr></thead>
         <tbody>{shown.map(l => <tr key={l.id}>
-          <td className="num meta">L{l.id}</td>
+          <td className="num meta hide-sm">L{l.id}</td>
           <td><Link to={`/list/${l.id}`} style={{ fontWeight: 600 }}>{l.title || '无标题题单'}</Link>
-            {l.description && <div className="meta" style={{ marginTop: 2, maxWidth: 520, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.description}</div>}</td>
-          <td><UserLink uid={l.owner_uid} name={l.owner_name} /></td>
+            {l.description && <div className="meta list-desc" style={{ marginTop: 2, maxWidth: 520, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.description}</div>}</td>
+          <td className="hide-sm"><UserLink uid={l.owner_uid} name={l.owner_name} /></td>
           <td className="num">{l.count || 0}</td>
           <td><span className={`tag ${l.domain === 'public' ? 'green' : 'grey'}`}>{l.domain === 'public' ? '公开' : '私有'}</span></td>
-          <td className="meta">{l.updated_at || l.created_at}</td>
+          <td className="meta hide-sm">{l.updated_at || l.created_at}</td>
         </tr>)}</tbody>
       </table></div> : <Empty text="还没有题单" />}
 

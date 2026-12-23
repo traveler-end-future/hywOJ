@@ -135,19 +135,19 @@ export default function List() {
         <span className="meta">按编号加入；用「上移 / 下移」调整顺序。</span>
       </div>}
       {items.length ? <div className="table-wrap"><table className="tbl">
-        <thead><tr><th style={{ width: 56 }}>序</th><th style={{ width: 74 }}>编号</th><th>题目</th>
-          <th style={{ width: 130 }}>难度</th><th>标签</th><th style={{ width: 90 }}>出题人</th>
+        <thead><tr><th style={{ width: 56 }}>序</th><th className="hide-sm" style={{ width: 74 }}>编号</th><th>题目</th>
+          <th style={{ width: 130 }}>难度</th><th className="hide-sm">标签</th><th className="hide-sm" style={{ width: 90 }}>出题人</th>
           {canManage && <th style={{ width: 190 }}>操作</th>}</tr></thead>
         <tbody>{items.map((it, i) => <tr key={it.problem_id}>
           <td className="num meta">{i + 1}</td>
-          <td className="num meta">P{it.problem_id}</td>
+          <td className="num meta hide-sm">P{it.problem_id}</td>
           <td><Link to={`/problem/${it.problem_id}`} style={{ fontWeight: 600 }}>{it.title || '（题目已不存在）'}</Link>
             {it.note && <div className="meta" style={{ marginTop: 2 }}>{it.note}</div>}</td>
           <td>{it.contest_hidden ? <span className="meta">赛时隐藏</span> : <DifficultyTag value={it.difficulty} />}</td>
-          <td>{it.contest_hidden ? <span className="meta">—</span> : (it.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
+          <td className="hide-sm">{it.contest_hidden ? <span className="meta">—</span> : (it.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
             <TagPill key={t} name={t} color={tagColors[t]} />
           ))}</td>
-          <td className="meta">{it.owner_name || (it.owner_uid ? `UID ${it.owner_uid}` : '—')}</td>
+          <td className="meta hide-sm">{it.owner_name || (it.owner_uid ? `UID ${it.owner_uid}` : '—')}</td>
           {canManage && <td><div className="row wrap">
             <button className="btn sm" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
             <button className="btn sm" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>

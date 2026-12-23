@@ -336,6 +336,50 @@ export function adminPaintPixels(pixels) {
   return events.length;
 }
 
+// Paint an RGBA image whose top-left corner is (ox, oy). Transparent pixels
+// are skipped and semi-transparent pixels are alpha-composited over the
+// current board, matching the admin console's local-image import. Pixels that
+// already match the board are skipped, and broadcasts are chunked so a large
+// image does not build one huge WebSocket frame. Returns the pixels changed.
+export function paintRgbaImage(rgba, width, height, ox, oy, opts = {}) {
+  if (!rgba || rgba.length !== width * height * 4) return 0;
+  if (![width, height, ox, oy].every(Number.isInteger)) return 0;
+  if (width <= 0 || height <= 0) return 0;
+  const chunkSize = Math.max(1, Math.min(20_000, opts.chunkSize || 4000));
+  let events = [];
+  let painted = 0;
+  const flush = () => {
+    if (!events.length) return;
+    broadcastPaintEvents(events);
+    events = [];
+  };
+  for (let y = 0; y < height; y++) {
+    const by = oy + y;
+    if (by < 0 || by >= BOARD_H) continue;
+    for (let x = 0; x < width; x++) {
+      const bx = ox + x;
+      if (bx < 0 || bx >= BOARD_W) continue;
+      const si = (y * width + x) * 4;
+      const a = rgba[si + 3];
+      if (!a) continue;
+      let r = rgba[si], g = rgba[si + 1], b = rgba[si + 2];
+      const di = (by * BOARD_W + bx) * 3;
+      if (a !== 255) {
+        const inv = 255 - a;
+        r = Math.round((r * a + board[di] * inv) / 255);
+        g = Math.round((g * a + board[di + 1] * inv) / 255);
+        b = Math.round((b * a + board[di + 2] * inv) / 255);
+      }
+      if (board[di] === r && board[di + 1] === g && board[di + 2] === b) continue;
+      events.push(applyPixel(bx, by, r, g, b));
+      painted++;
+      if (events.length >= chunkSize) flush();
+    }
+  }
+  flush();
+  return painted;
+}
+
 // Test/introspection helper: read a pixel from the in-memory board.
 export function boardPixel(x, y) {
   const d = (y * BOARD_W + x) * 3;

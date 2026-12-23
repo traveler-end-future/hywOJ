@@ -113,7 +113,7 @@ export default function Team() {
         : null}>
         {posts === null ? <Loading /> : posts.length ? <>
           <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>标题</th><th>作者</th><th>回复</th><th>时间</th></tr></thead>
+            <thead><tr><th>标题</th><th>作者</th><th>回复</th><th className="hide-sm">时间</th></tr></thead>
             <tbody>{posts.map(p => <tr key={p.id}>
               <td>
                 {p.pinned ? <span className="tag orange">置顶</span> : null}
@@ -121,7 +121,7 @@ export default function Team() {
               </td>
               <td className="meta"><UserLink uid={p.uid} name={p.username} /></td>
               <td className="num meta">{p.replies}</td>
-              <td className="meta">{p.created_at}</td>
+              <td className="meta hide-sm">{p.created_at}</td>
             </tr>)}</tbody>
           </table></div>
           <Pager page={postPage} size={20} total={postTotal} onChange={setPostPage} />
