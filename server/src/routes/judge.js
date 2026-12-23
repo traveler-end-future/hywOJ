@@ -59,17 +59,18 @@ export function registerJudgeRoutes(r) {
     return ok(await awaitRun(ctx));
   });
 
-  r.post('/api/admin/rejudge/:sid', ctx => {
-    needPerm(ctx, 'rejudge');
-    // full=true：不启用二分评测外推，全部测试点实测（用于复核被推断 TLE 的提交）。
-    return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full) }) });
-  });
   r.post('/api/admin/rejudge/batch', ctx => {
     needPerm(ctx, 'rejudge');
     const ids = Array.isArray(ctx.body.ids) ? ctx.body.ids.slice(0, 200) : [];
     let n = 0;
     for (const id of ids) if (rejudge(parseInt(id, 10))) n++;
     return ok({ count: n });
+  });
+  // 注意：/batch 必须注册在 /:sid 之前，否则会被当成 sid 解析并报参数格式不正确。
+  r.post('/api/admin/rejudge/:sid', ctx => {
+    needPerm(ctx, 'rejudge');
+    // full=true：不启用二分评测外推，全部测试点实测（用于复核被推断 TLE 的提交）。
+    return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full) }) });
   });
   r.post('/api/admin/judge/pause', ctx => { needPerm(ctx, 'rejudge'); return ok({ paused: pauseJudge(ctx.body.paused !== false) }); });
   r.post('/api/admin/judge/stop', ctx => { needPerm(ctx, 'rejudge'); return ok({ stopped: stopAllJudges() }); });

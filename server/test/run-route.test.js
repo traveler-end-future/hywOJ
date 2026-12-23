@@ -42,3 +42,17 @@ test('自测接口仍会校验语言与代码长度', async () => {
     /不支持的语言/,
   );
 });
+
+test('批量重测路由不会被 /rejudge/:sid 抢先匹配', async () => {
+  const r = new Router();
+  registerJudgeRoutes(r);
+  const match = r.match('POST', '/api/admin/rejudge/batch');
+  assert.ok(match);
+  const res = await match.handler({
+    user: { uid: 1, perm_mask: 0 },
+    params: match.params,
+    body: { ids: [] },
+    query: {}, ua: 'unit-test',
+  });
+  assert.deepEqual(res.json, { count: 0 });
+});
