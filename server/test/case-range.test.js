@@ -37,5 +37,6 @@ test('非法输入抛出带说明的错误', () => {
   assert.throws(() => parseCaseRangeText('1-2001'), /单次最多选择 2000 个测试点/);
   assert.throws(() => parseCaseRangeText('1-1500, 1600-2100'), /单次最多选择 2000 个测试点/);
   assert.doesNotThrow(() => parseCaseRangeText('1-2000'));
+  assert.throws(() => parseCaseRangeText('1-501', { limit: 500, unit: '提交' }), /单次最多选择 500 个提交/);
   assert.throws(() => parseCaseRangeText('1-99999999999999999999999'), /过大|最多/);
 });

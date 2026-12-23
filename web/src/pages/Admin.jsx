@@ -6,12 +6,12 @@ import { Card, Modal, Pager, Empty, Loading, LoadError, StatusTag, UserLink, Use
 import { ticketKindLabel, ticketStatusInfo } from '../tickets.js';
 import PaintAdminTools from './PaintAdmin.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
+import { parseCaseRangeText } from '../caseRanges.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
   ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
   ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['security', '安全'],
-  ['cap', '人机验证'],
   ['snapshots', '数据快照'], ['update', '更新服务'], ['paint', '冬日绘版'], ['links', '友情链接'],
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
 ];
@@ -24,8 +24,11 @@ export default function Admin() {
   const { me, toast, setSite } = useApp();
   // Keep the active tab in ?tab= so a refresh or shared link restores it.
   const [sp, setSp] = useSearchParams();
-  const [tab, setTabState] = useState(sp.get('tab') || 'overview');
+  // 旧链接 ?tab=cap 已并入「安全」
+  const initTab = sp.get('tab') === 'cap' ? 'security' : (sp.get('tab') || 'overview');
+  const [tab, setTabState] = useState(initTab);
   const setTab = k => { setTabState(k); setSp(k === 'overview' ? {} : { tab: k }, { replace: true }); };
+  useEffect(() => { if (sp.get('tab') === 'cap') setSp({ tab: 'security' }, { replace: true }); }, []);
   const [loaded, setLoaded] = useState({});
   // Per-tab load failures (e.g. 403) must surface as an error state; leaving
   // loaded[t] false forever would keep the spinner up for denied tabs.
@@ -38,6 +41,8 @@ export default function Admin() {
   const [sq, setSq] = useState({ page: 1 });
   const [dq, setDq] = useState({ page: 1 });
   const [selected, setSelected] = useState([]);
+  const [subRange, setSubRange] = useState('');
+  const [subBatchBusy, setSubBatchBusy] = useState(false);
   const [audits, setAudits] = useState([]);
   const [probs, setProbs] = useState({ problems: [], total: 0 });
   const [quotes, setQuotes] = useState([]);
@@ -111,11 +116,6 @@ export default function Admin() {
         setJudgeNodes(jn.nodes || []);
         setJudgeLocal(jn.local || null);
       }
-      if (t === 'cap') {
-        const c = await get('/admin/cap');
-        setCapInfo(c);
-        setCapForm({ endpoint: c.endpoint || '', site_key: c.site_key || '', secret: '' });
-      }
       if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
       if (t === 'paint') {
@@ -131,6 +131,13 @@ export default function Admin() {
       if (t === 'security') {
         setIpBans((await get('/admin/ip-bans')).bans || []);
         setUidBans((await get('/admin/uid-bans')).bans || []);
+        if (me?.level === 'super') {
+          try {
+            const c = await get('/admin/cap');
+            setCapInfo(c);
+            setCapForm({ endpoint: c.endpoint || '', site_key: c.site_key || '', secret: '' });
+          } catch (e) { /* 人机验证面板读取失败不阻塞安全页其余内容 */ }
+        }
       }
       if (t === 'ip') setIpStats(await get('/admin/ip-stats'));
       if (t === 'site') setQuotes((await get('/quotes')).quotes || []);
@@ -239,11 +246,27 @@ export default function Admin() {
 
   const call = async (fn, msg) => { try { await fn(); toast(msg || '操作成功', 'success'); loadTab(tab); } catch (e) { toast(e.message, 'error'); } };
 
+  // 提交与重测：未手动勾选时，用提交编号范围驱动批量操作。
+  const subRangeText = subRange.trim();
+  let subRangeIds = [];
+  let subRangeError = '';
+  if (subRangeText) {
+    try { subRangeIds = parseCaseRangeText(subRangeText, { limit: 500, unit: '提交' }); }
+    catch (e) { subRangeError = e.message; }
+  }
+  const effectiveSubIds = selected.length ? selected : subRangeIds;
+  const subRangeHint = subRangeError
+    ? subRangeError
+    : subRangeText
+      ? `将选中 ${subRangeIds.length} 个提交编号`
+      : selected.length
+        ? `已勾选 ${selected.length} 个提交`
+        : '可键入提交编号或范围，如 100-120, 135（单次最多 500 个）；也可直接勾选列表';
+
   return <div className="admin-layout">
     <Card className="admin-tabs" tight>
       {TABS.filter(([k]) => (k !== 'paint' || me?.perms?.paint || me?.level === 'super')
         && (k !== 'owner' || me?.level === 'super')
-        && (k !== 'cap' || me?.level === 'super')
         && (k !== 'docs' || me?.perms?.docs || me?.level === 'super'))
         .map(([k, label]) => <button key={k} className={`btn ${tab === k ? 'primary' : 'ghost'}`} style={{ width: '100%', marginBottom: 5, textAlign: 'left' }} onClick={() => setTab(k)}>{label}</button>)}
     </Card>
@@ -498,6 +521,67 @@ export default function Admin() {
           </table></div>
           {!uidBans.length && <div className="empty">没有 UID 封禁记录</div>}
         </Card>
+
+        {me?.level === 'super' && <Card title="Cap 人机验证" extra={<button className="btn sm" onClick={() => loadTab('security')}>刷新状态</button>}>
+          <p className="meta" style={{ marginTop: 0 }}>
+            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 1 小时通行证；登录/注册/发帖/工单/评论/题目/上传导入等写操作还要再点一次 Cap（10 分钟通行证）。已登录管理员免无感门，Cap 服务不可用时自动放行。
+            widget 与 wasm 由本站自托管，challenge / redeem 由后端同源转发，Cap 端口无需对公网开放。
+          </p>
+          {capInfo ? <>
+            <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
+              <span className={'tag ' + (capInfo.enabled ? 'green' : 'grey')}>{capInfo.enabled ? '已开启' : '已关闭'}</span>
+              <span className={'tag ' + (capInfo.configured ? 'green' : 'orange')}>{capInfo.configured ? '配置完整' : '配置不完整'}</span>
+              <span className={'tag ' + (capInfo.probe?.ok ? 'green' : 'red')}>
+                {capInfo.probe?.ok ? 'Cap 服务正常' : 'Cap 服务异常'}
+              </span>
+              <span className="meta">{capInfo.probe?.detail || ''}</span>
+            </div>
+            <div className="meta" style={{ marginBottom: 12 }}>
+              通行证有效期 {capInfo.pass_hours || 1} 小时 · Secret {capInfo.secret_set ? '已设置' : '未设置'}
+            </div>
+          </> : <Loading />}
+          <div className="form-row" style={{ alignItems: 'flex-end' }}>
+            <label className="field" style={{ flex: 2, margin: 0 }}><span>Cap 服务地址（仅限本机）</span>
+              <input className="input" value={capForm.endpoint} placeholder="http://127.0.0.1:3000"
+                onChange={e => setCapForm(f => ({ ...f, endpoint: e.target.value }))} /></label>
+            <label className="field" style={{ flex: 1, margin: 0 }}><span>站点密钥 Site Key</span>
+              <input className="input" value={capForm.site_key} placeholder="例如 a4fe723ab3"
+                onChange={e => setCapForm(f => ({ ...f, site_key: e.target.value }))} /></label>
+            <label className="field" style={{ flex: 1.5, margin: 0 }}><span>Secret Key</span>
+              <input className="input" type="password" autoComplete="new-password" value={capForm.secret}
+                placeholder={capInfo?.secret_set ? '已保存，留空则不修改' : 'sk-...'}
+                onChange={e => setCapForm(f => ({ ...f, secret: e.target.value }))} /></label>
+          </div>
+          <div className="row wrap" style={{ gap: 8, marginTop: 14 }}>
+            <button className="btn" onClick={async () => {
+              try {
+                const r = await post('/admin/cap/probe', { endpoint: capForm.endpoint, site_key: capForm.site_key });
+                setCapCheck(r);
+                toast(r.probe?.ok ? (r.key?.ok ? '服务与站点密钥均正常' : (r.key?.detail || '站点密钥异常')) : (r.probe?.detail || 'Cap 服务不可用'), r.probe?.ok && r.key?.ok !== false ? 'success' : 'error');
+              } catch (e) { toast(e.message, 'error'); }
+            }}>检测服务</button>
+            <button className="btn" onClick={() => call(async () => {
+              const r = await post('/admin/cap/config', capForm);
+              setCapInfo(prev => ({ ...prev, ...r, probe: prev?.probe }));
+              setCapForm(f => ({ ...f, secret: '' }));
+              setCapCheck(null);
+            }, 'Cap 配置已保存')}>保存配置</button>
+            <button className="btn primary" onClick={() => call(async () => {
+              const r = await post('/admin/cap/enable', capForm);
+              setCapInfo(prev => ({ ...prev, ...r, probe: { ok: true, detail: 'Cap 服务正常' } }));
+              setCapForm(f => ({ ...f, secret: '' }));
+              setCapCheck(null);
+            }, '人机验证已开启')}>保存并开启</button>
+            <button className="btn danger" onClick={() => call(() => post('/admin/cap/disable', {}), '人机验证已关闭')}>关闭验证</button>
+          </div>
+          {capCheck && <div className="rulebox" style={{ marginTop: 12 }}>
+            <div>服务探测：{capCheck.probe?.ok ? '正常' : '异常'} · {capCheck.probe?.detail || ''}</div>
+            {capCheck.key && <div>站点密钥：{capCheck.key.ok ? '可用' : '不可用'} · {capCheck.key.detail || ''}</div>}
+          </div>}
+          <div className="meta" style={{ marginTop: 12 }}>
+            提示：若状态显示「已开启」但「配置不完整」，请点击「保存并开启」以重新生成通行证签名密钥。
+          </div>
+        </Card>}
       </>}
 
       {tab === 'users' && <>
@@ -604,17 +688,76 @@ export default function Admin() {
           </div>
           {job && <div className="rulebox" style={{ marginTop: 10 }}>{job.text}（{job.pct}%）</div>}
         </Card>
-        <Card title="提交记录" extra={<div className="row">
-          <button className="btn sm" disabled={!selected.length} onClick={() => call(async () => {
-            for (const id of selected) await post(`/admin/rejudge/${id}`, {});
-            setSelected([]);
-          }, '已加入重测队列')}>重测选中</button>
-          <button className="btn sm danger" disabled={!selected.length} onClick={() => call(async () => { await post('/admin/submissions/delete', { ids: selected }); setSelected([]); }, '已删除')}>删除选中</button>
+        <Card title="提交记录" extra={<div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
+          <span className="meta">已选 {effectiveSubIds.length}</span>
+          <button className="btn sm" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
+            if (!effectiveSubIds.length || subBatchBusy) return;
+            const ids = [...effectiveSubIds];
+            const okConfirm = await appConfirm(`将 ${ids.length} 条提交加入重测队列？`, { title: '批量重测', confirmText: '开始重测' });
+            if (!okConfirm) return;
+            setSubBatchBusy(true);
+            try {
+              let total = 0;
+              for (let i = 0; i < ids.length; i += 200) {
+                const r = await post('/admin/rejudge/batch', { ids: ids.slice(i, i + 200) });
+                total += Number(r.count) || 0;
+              }
+              toast(`已加入重测队列 ${total} 条`, 'success');
+              setSubRange('');
+              setSelected([]);
+            } catch (e) { toast(e.message, 'error'); }
+            finally { setSubBatchBusy(false); }
+          }}>{subBatchBusy ? '处理中…' : '重测选中'}</button>
+          <button className="btn sm danger" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
+            if (!effectiveSubIds.length || subBatchBusy) return;
+            const ids = [...effectiveSubIds];
+            const okConfirm = await appConfirm(`删除 ${ids.length} 条提交记录？该操作不可撤销。`, { title: '批量删除提交', danger: true, confirmText: '删除' });
+            if (!okConfirm) return;
+            setSubBatchBusy(true);
+            try {
+              let total = 0;
+              for (let i = 0; i < ids.length; i += 500) {
+                const r = await post('/admin/submissions/delete', { ids: ids.slice(i, i + 500) });
+                total += Number(r.count) || 0;
+              }
+              toast(`已删除 ${total} 条提交`, 'success');
+              setSubRange('');
+              setSelected([]);
+              loadTab('submissions');
+            } catch (e) { toast(e.message, 'error'); }
+            finally { setSubBatchBusy(false); }
+          }}>删除选中</button>
         </div>}>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
+            <label className="field" style={{ margin: 0, width: 240 }}>
+              <span>提交编号范围</span>
+              <input className="input" value={subRange} placeholder="如 100-120, 135"
+                onChange={e => { setSubRange(e.target.value); setSelected([]); }} />
+            </label>
+            <button className="btn sm" disabled={!effectiveSubIds.length} onClick={() => { setSubRange(''); setSelected([]); }}>清空选择</button>
+          </div>
+          <div className="meta" style={{ marginBottom: 10, color: subRangeError ? 'var(--danger)' : undefined }}>{subRangeHint}</div>
           {!loaded.submissions ? <Loading /> : <div className="table-wrap"><table className="tbl">
-            <thead><tr><th style={{ width: 36 }}></th><th>ID</th><th>用户</th><th>题目</th><th>状态</th><th>得分</th><th>时间</th></tr></thead>
+            <thead><tr><th style={{ width: 36 }}>
+              <input type="checkbox" aria-label="全选本页提交"
+                checked={(subs.submissions?.length || 0) > 0 && subs.submissions.every(x => effectiveSubIds.includes(x.id))}
+                ref={el => {
+                  if (!el) return;
+                  const page = subs.submissions || [];
+                  const some = page.some(x => effectiveSubIds.includes(x.id));
+                  const all = page.length > 0 && page.every(x => effectiveSubIds.includes(x.id));
+                  el.indeterminate = some && !all;
+                }}
+                onChange={e => {
+                  setSubRange('');
+                  setSelected(e.target.checked ? (subs.submissions || []).map(x => x.id) : []);
+                }} />
+            </th><th>ID</th><th>用户</th><th>题目</th><th>状态</th><th>得分</th><th>时间</th></tr></thead>
             <tbody>{subs.submissions?.map(s => <tr key={s.id}>
-              <td><input type="checkbox" checked={selected.includes(s.id)} onChange={e => setSelected(v => e.target.checked ? [...v, s.id] : v.filter(x => x !== s.id))} /></td>
+              <td><input type="checkbox" checked={effectiveSubIds.includes(s.id)} onChange={e => {
+                setSubRange('');
+                setSelected(v => e.target.checked ? [...new Set([...effectiveSubIds, s.id])] : effectiveSubIds.filter(x => x !== s.id));
+              }} /></td>
               <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td><td><UserLink uid={s.uid} name={s.username} /></td>
               <td>#{s.problem_id}</td><td><StatusTag value={s.status} /></td><td>{s.score}</td><td className="meta">{s.created_at}</td>
             </tr>)}</tbody>
@@ -755,69 +898,6 @@ export default function Admin() {
             <thead><tr><th>时间</th><th>类型</th><th>提交</th><th>详情</th></tr></thead>
             <tbody>{sandbox.anomalies.map((a, i) => <tr key={i}><td className="meta">{a.time || ''}</td><td>{a.kind}</td><td>#{a.sid || '—'}</td><td className="meta">{a.detail}</td></tr>)}</tbody>
           </table></div> : <div className="meta">暂无异常</div>}
-        </Card>
-      </div>}
-
-      {tab === 'cap' && <div>
-        <Card title="Cap 人机验证" extra={<button className="btn sm" onClick={() => loadTab('cap')}>刷新状态</button>}>
-          <p className="meta" style={{ marginTop: 0 }}>
-            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 1 小时通行证；登录/注册/发帖/工单/评论/题目/上传导入等写操作还要再点一次 Cap（10 分钟通行证）。已登录管理员免无感门，Cap 服务不可用时自动放行。
-            widget 与 wasm 由本站自托管，challenge / redeem 由后端同源转发，Cap 端口无需对公网开放。
-          </p>
-          {capInfo ? <>
-            <div className="row wrap" style={{ gap: 8, marginBottom: 12 }}>
-              <span className={'tag ' + (capInfo.enabled ? 'green' : 'grey')}>{capInfo.enabled ? '已开启' : '已关闭'}</span>
-              <span className={'tag ' + (capInfo.configured ? 'green' : 'orange')}>{capInfo.configured ? '配置完整' : '配置不完整'}</span>
-              <span className={'tag ' + (capInfo.probe?.ok ? 'green' : 'red')}>
-                {capInfo.probe?.ok ? 'Cap 服务正常' : 'Cap 服务异常'}
-              </span>
-              <span className="meta">{capInfo.probe?.detail || ''}</span>
-            </div>
-            <div className="meta" style={{ marginBottom: 12 }}>
-              通行证有效期 {capInfo.pass_hours || 1} 小时 · Secret {capInfo.secret_set ? '已设置' : '未设置'}
-            </div>
-          </> : <Loading />}
-          <div className="form-row" style={{ alignItems: 'flex-end' }}>
-            <label className="field" style={{ flex: 2, margin: 0 }}><span>Cap 服务地址（仅限本机）</span>
-              <input className="input" value={capForm.endpoint} placeholder="http://127.0.0.1:3000"
-                onChange={e => setCapForm(f => ({ ...f, endpoint: e.target.value }))} /></label>
-            <label className="field" style={{ flex: 1, margin: 0 }}><span>站点密钥 Site Key</span>
-              <input className="input" value={capForm.site_key} placeholder="例如 a4fe723ab3"
-                onChange={e => setCapForm(f => ({ ...f, site_key: e.target.value }))} /></label>
-            <label className="field" style={{ flex: 1.5, margin: 0 }}><span>Secret Key</span>
-              <input className="input" type="password" autoComplete="new-password" value={capForm.secret}
-                placeholder={capInfo?.secret_set ? '已保存，留空则不修改' : 'sk-...'}
-                onChange={e => setCapForm(f => ({ ...f, secret: e.target.value }))} /></label>
-          </div>
-          <div className="row wrap" style={{ gap: 8, marginTop: 14 }}>
-            <button className="btn" onClick={async () => {
-              try {
-                const r = await post('/admin/cap/probe', { endpoint: capForm.endpoint, site_key: capForm.site_key });
-                setCapCheck(r);
-                toast(r.probe?.ok ? (r.key?.ok ? '服务与站点密钥均正常' : (r.key?.detail || '站点密钥异常')) : (r.probe?.detail || 'Cap 服务不可用'), r.probe?.ok && r.key?.ok !== false ? 'success' : 'error');
-              } catch (e) { toast(e.message, 'error'); }
-            }}>检测服务</button>
-            <button className="btn" onClick={() => call(async () => {
-              const r = await post('/admin/cap/config', capForm);
-              setCapInfo(prev => ({ ...prev, ...r, probe: prev?.probe }));
-              setCapForm(f => ({ ...f, secret: '' }));
-              setCapCheck(null);
-            }, 'Cap 配置已保存')}>保存配置</button>
-            <button className="btn primary" onClick={() => call(async () => {
-              const r = await post('/admin/cap/enable', capForm);
-              setCapInfo(prev => ({ ...prev, ...r, probe: { ok: true, detail: 'Cap 服务正常' } }));
-              setCapForm(f => ({ ...f, secret: '' }));
-              setCapCheck(null);
-            }, '人机验证已开启')}>保存并开启</button>
-            <button className="btn danger" onClick={() => call(() => post('/admin/cap/disable', {}), '人机验证已关闭')}>关闭验证</button>
-          </div>
-          {capCheck && <div className="rulebox" style={{ marginTop: 12 }}>
-            <div>服务探测：{capCheck.probe?.ok ? '正常' : '异常'} · {capCheck.probe?.detail || ''}</div>
-            {capCheck.key && <div>站点密钥：{capCheck.key.ok ? '可用' : '不可用'} · {capCheck.key.detail || ''}</div>}
-          </div>}
-          <div className="meta" style={{ marginTop: 12 }}>
-            提示：若状态显示「已开启」但「配置不完整」，请点击「保存并开启」以重新生成通行证签名密钥。
-          </div>
         </Card>
       </div>}
 
