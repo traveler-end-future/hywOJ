@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import CodeMirror from '@uiw/react-codemirror';
-import { tomorrow } from '../theme/codeEditor.js';
+import { tomorrow, tomorrowDark } from '../theme/codeEditor.js';
+import { useTheme } from '../theme/ThemeContext.jsx';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { indentUnit } from '@codemirror/language';
@@ -25,6 +26,7 @@ export default function Problem() {
   const [searchParams] = useSearchParams();
   const contestId = Number(searchParams.get('contest')) || 0;
   const { me, toast } = useApp();
+  const { scheme } = useTheme();
   const nav = useNavigate();
   const confirm = useConfirm();
   const [p, setP] = useState(null);
@@ -225,7 +227,7 @@ export default function Problem() {
           </div>
           <CodeMirror value={code} height="360px" extensions={extensions}
             editable={!busy}
-            theme={tomorrow} onChange={setCode}
+            theme={scheme === 'dark' ? tomorrowDark : tomorrow} onChange={setCode}
             basicSetup={{ foldGutter: true, autocompletion: true, bracketMatching: true, closeBrackets: true, highlightActiveLine: true, lineNumbers: true }} />
           <div className="submit-actions">
             <button type="button" className="btn primary" onClick={submitCode} disabled={busy}>

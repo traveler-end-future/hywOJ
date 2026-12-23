@@ -90,6 +90,23 @@
   color-scheme: light;
 }
 html[data-theme='dark'] {
+  /* 深色模式代码区：Tomorrow Night 语法色 + 各主题预设的代码背景 */
+  --code-bg: var(--ui-code-background-color, #10161e);
+  --code-fg: #c5c8c6;
+  --code-comment: #969896;
+  --code-gray: #9aa3ad;
+  --code-red: #cc6666;
+  --code-orange: #de935f;
+  --code-gold: #f0c674;
+  --code-green: #b5bd68;
+  --code-cyan: #8abeb7;
+  --code-blue: #81a2be;
+  --code-purple: #b294bb;
+  --code-selection: rgba(148, 163, 184, .28);
+  --code-line: rgba(148, 163, 184, .10);
+  --code-gutter: #7b8da3;
+  --code-border: var(--ui-border-color, rgba(148, 163, 184, .22));
+  --code-focus: var(--primary, #5b9cf5);
   --st-ac: #34d399;
   --st-wa: #f87171;
   --st-re: #a78bfa;
