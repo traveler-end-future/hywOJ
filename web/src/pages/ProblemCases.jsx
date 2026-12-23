@@ -4,6 +4,7 @@ import { api, get, post, put, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, MdEditor, LoadError } from '../components/Common.jsx';
 import { appConfirm } from '../alert.js';
+import { parseCaseRangeText } from '../caseRanges.js';
 
 const fmt = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
 const MODE_LABEL = { static: '传统式数据', generated: '生成式数据' };
@@ -23,6 +24,7 @@ export default function ProblemCases() {
   const [subtaskDefs, setSubtaskDefs] = useState({});
   const [savingSubtasks, setSavingSubtasks] = useState(false);
   const [selectedSeqs, setSelectedSeqs] = useState([]);
+  const [caseRange, setCaseRange] = useState('');
   const [batchSubtask, setBatchSubtask] = useState('');
   const [batchSubtaskBusy, setBatchSubtaskBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -218,7 +220,34 @@ export default function ProblemCases() {
   const subtaskIds = [];
   for (const c of formalCases) if (c.subtask && !subtaskIds.includes(c.subtask)) subtaskIds.push(c.subtask);
   const subtaskIdList = [...subtaskIds].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const allFormalSelected = formalCases.length > 0 && formalCases.every(c => selectedSeqs.includes(c.seq));
+  // 测试点编号范围（1 起，按页面显示编号）：未手动勾选时直接驱动选中项。
+  const rangeText = caseRange.trim();
+  let rangeSeqs = [];
+  let rangeError = '';
+  let rangeSamples = 0;
+  if (rangeText && cases) {
+    try {
+      const numbers = parseCaseRangeText(rangeText);
+      const bySeq = new Map(cases.map(c => [c.seq, c]));
+      for (const n of numbers) {
+        const c = bySeq.get(n - 1);
+        if (!c) { rangeError = `测试点 #${n} 不存在（当前共 ${cases.length} 个）`; rangeSeqs = []; break; }
+        if (c.is_sample) { rangeSamples++; continue; }
+        rangeSeqs.push(c.seq);
+      }
+      if (!rangeError && !rangeSeqs.length) { rangeError = '所选编号范围内都是样例测试点'; }
+      if (rangeError) rangeSeqs = [];
+    } catch (e) { rangeError = e.message; rangeSeqs = []; }
+  }
+  const effectiveSeqs = selectedSeqs.length ? selectedSeqs : rangeSeqs;
+  const allFormalSelected = formalCases.length > 0 && formalCases.every(c => effectiveSeqs.includes(c.seq));
+  const rangeHint = rangeError
+    ? rangeError
+    : rangeText
+      ? `将选中 ${rangeSeqs.length} 个正式测试点${rangeSamples ? `（忽略 ${rangeSamples} 个样例）` : ''}`
+      : selectedSeqs.length
+        ? `已勾选 ${selectedSeqs.length} 个正式测试点`
+        : '可键入编号或范围，如 1-10, 15, 20-30；样例会被忽略';
 
   function subDef(id) {
     const d = subtaskDefs[id];
@@ -257,29 +286,36 @@ export default function ProblemCases() {
     finally { setSavingSubtasks(false); }
   }
 
-  // 测试点列表批量操作：勾选多个正式测试点后一次性设置或清除子任务编号。
+  // 测试点列表批量操作：勾选或键入编号范围后一次性设置或清除子任务编号。
   function toggleSelect(seq, checked) {
-    setSelectedSeqs(prev => checked ? [...new Set([...prev, seq])] : prev.filter(s => s !== seq));
+    setCaseRange('');
+    setSelectedSeqs(checked ? [...new Set([...effectiveSeqs, seq])] : effectiveSeqs.filter(s => s !== seq));
   }
   function selectAllFormal() {
+    setCaseRange('');
     setSelectedSeqs(formalCases.map(c => c.seq));
   }
+  function clearSelection() {
+    setCaseRange('');
+    setSelectedSeqs([]);
+  }
   async function applyBatchSubtask(raw) {
-    if (!selectedSeqs.length || batchSubtaskBusy) return;
+    if (!effectiveSeqs.length || batchSubtaskBusy) return;
     const id = String(raw ?? '').replace(/\D/g, '').replace(/^0+/, '').slice(0, 16);
     if (String(raw ?? '').trim() && !id) { toast('子任务编号只能使用数字编号（正整数）', 'error'); return; }
     const okConfirm = await appConfirm(
       id
-        ? `将选中的 ${selectedSeqs.length} 个正式测试点设为子任务 #${id}？`
-        : `将选中的 ${selectedSeqs.length} 个正式测试点移出子任务？`,
+        ? `将选中的 ${effectiveSeqs.length} 个正式测试点设为子任务 #${id}？`
+        : `将选中的 ${effectiveSeqs.length} 个正式测试点移出子任务？`,
       { title: '批量设置子任务', confirmText: '确定' },
     );
     if (!okConfirm) return;
     setBatchSubtaskBusy(true);
     try {
-      const r = await post(`/problems/${pid}/cases/batch-subtask`, { seqs: selectedSeqs, subtask: id });
-      toast(id ? `已将 ${r.updated || selectedSeqs.length} 个测试点设为子任务 #${id}` : `已将 ${r.updated || selectedSeqs.length} 个测试点移出子任务`, 'success');
+      const r = await post(`/problems/${pid}/cases/batch-subtask`, { seqs: effectiveSeqs, subtask: id });
+      toast(id ? `已将 ${r.updated || effectiveSeqs.length} 个测试点设为子任务 #${id}` : `已将 ${r.updated || effectiveSeqs.length} 个测试点移出子任务`, 'success');
       if (id) setBatchSubtask(id);
+      setCaseRange('');
       setSelectedSeqs([]);
       await load();
     } catch (e) { toast(e.message, 'error'); }
@@ -469,31 +505,37 @@ export default function ProblemCases() {
       </div>
     </Card>}
 
-    <Card title="测试点列表" extra={formalCases.length > 0 && <span className="meta">已选 {selectedSeqs.length} / {formalCases.length}</span>}>
+    <Card title="测试点列表" extra={formalCases.length > 0 && <span className="meta">已选 {effectiveSeqs.length} / {formalCases.length}</span>}>
       {formalCases.length > 0 && <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end', marginBottom: 12 }}>
+        <label className="field" style={{ margin: 0, width: 230 }}>
+          <span>测试点编号范围</span>
+          <input className="input" value={caseRange} placeholder="如 1-10, 15, 20-30"
+            onChange={e => { setCaseRange(e.target.value); setSelectedSeqs([]); }} />
+        </label>
         <button className="btn sm" onClick={selectAllFormal}>全选正式测试点</button>
-        <button className="btn sm" disabled={!selectedSeqs.length} onClick={() => setSelectedSeqs([])}>清空选择</button>
+        <button className="btn sm" disabled={!effectiveSeqs.length} onClick={clearSelection}>清空选择</button>
         <label className="field" style={{ margin: 0, width: 190 }}>
           <span>子任务编号（数字，留空=移出）</span>
           <input className="input" list="subtask-batch-options" inputMode="numeric" maxLength={16} value={batchSubtask}
             placeholder="例如 1" onChange={e => setBatchSubtask(e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 16))} />
           <datalist id="subtask-batch-options">{subtaskIdList.map(id => <option key={id} value={id} />)}</datalist>
         </label>
-        <button className="btn sm primary" disabled={!selectedSeqs.length || !batchSubtask || batchSubtaskBusy}
+        <button className="btn sm primary" disabled={!effectiveSeqs.length || !batchSubtask || batchSubtaskBusy}
           onClick={() => applyBatchSubtask(batchSubtask)}>
           {batchSubtaskBusy ? '处理中…' : `设为子任务${batchSubtask ? ` #${batchSubtask}` : ''}`}
         </button>
-        <button className="btn sm" disabled={!selectedSeqs.length || batchSubtaskBusy} onClick={() => applyBatchSubtask('')}>
+        <button className="btn sm" disabled={!effectiveSeqs.length || batchSubtaskBusy} onClick={() => applyBatchSubtask('')}>
           移出子任务
         </button>
+        <div className="meta" style={{ flexBasis: '100%', margin: 0, color: rangeError ? 'var(--danger)' : undefined }}>{rangeHint}</div>
       </div>}
       {cases?.length ? <div className="table-wrap case-list"><table className="tbl">
         <thead><tr>
           <th style={{ width: 34 }}>
             <input type="checkbox" aria-label="全选正式测试点" checked={allFormalSelected}
               disabled={!formalCases.length}
-              ref={el => { if (el) el.indeterminate = selectedSeqs.length > 0 && !allFormalSelected; }}
-              onChange={e => setSelectedSeqs(e.target.checked ? formalCases.map(c => c.seq) : [])} />
+              ref={el => { if (el) el.indeterminate = effectiveSeqs.length > 0 && !allFormalSelected; }}
+              onChange={e => e.target.checked ? selectAllFormal() : clearSelection()} />
           </th>
           <th>#</th><th>类型</th><th>子任务</th><th>时限</th><th>空间</th><th>输入</th><th>输出</th><th>操作</th>
         </tr></thead>
@@ -501,7 +543,7 @@ export default function ProblemCases() {
           <td>
             <input type="checkbox" aria-label={`选择测试点 ${c.seq + 1}`} disabled={!!c.is_sample}
               title={c.is_sample ? '样例测试点不参与子任务' : '选择该测试点'}
-              checked={selectedSeqs.includes(c.seq)}
+              checked={effectiveSeqs.includes(c.seq)}
               onChange={e => toggleSelect(c.seq, e.target.checked)} />
           </td>
           <td className="num">{c.seq + 1}</td>
