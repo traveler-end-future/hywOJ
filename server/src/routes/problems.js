@@ -6,7 +6,7 @@ import {
   createProblem, updateProblem, deleteProblem, problemView, listProblems,
   canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, addCases, deleteCase,
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
-  caseTotalTime, caseCount,
+  caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg,
 } from '../core/problems.js';
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
@@ -84,7 +84,17 @@ export function registerProblemRoutes(r) {
   r.get('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid');
     const p = requireEdit(ctx, pid);
-    return ok({ cases: getCaseView(pid), data_mode: normalizeDataMode(p.data_mode), time_limit: p.time_limit, memory_limit: p.memory_limit });
+    return ok({
+      cases: getCaseView(pid), subtasks: loadSubtaskCfg(pid),
+      data_mode: normalizeDataMode(p.data_mode), time_limit: p.time_limit, memory_limit: p.memory_limit,
+    });
+  });
+
+  // 保存子任务配置（是否捆绑、依赖哪些子任务）；子任务编号本身写在测试点上。
+  r.put('/api/problems/:pid/subtasks', ctx => {
+    const pid = parseId(ctx, 'pid');
+    requireEdit(ctx, pid);
+    return ok({ subtasks: saveSubtaskCfg(pid, ctx.body.subtasks) });
   });
 
   // 生成式数据（gen）配置与预览：仅在生成式数据模式下可用。
@@ -147,7 +157,7 @@ export function registerProblemRoutes(r) {
     const caseTime = ctx.body.time_limit !== undefined && Number(ctx.body.time_limit) > 0 ? Number(ctx.body.time_limit) : problemTime;
     guardTotalTime(ctx.user, pid, caseTotalTime(pid) + caseTime);
     return ok({ seq: addCase(pid, ctx.body.input, ctx.body.output, {
-      time_limit: ctx.body.time_limit, memory_limit: ctx.body.memory_limit,
+      time_limit: ctx.body.time_limit, memory_limit: ctx.body.memory_limit, subtask: ctx.body.subtask,
     }) }, { status: 201 });
   });
   r.del('/api/problems/:pid/cases/:seq', ctx => { const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid); deleteCase(pid, parseId(ctx, 'seq')); return ok({ ok: true }); });

@@ -170,6 +170,7 @@ export default function ProblemEdit() {
             <p className="meta" style={{ marginTop: 6, marginBottom: 0 }}>
               按输入数据字节数作为量级做二分探测：只有「超时且达到阈值倍时限」的锚点才会把输入更大（且时限不高于它）的测试点推断为 TLE 并跳过实跑；其余测试点仍全部实跑。
               外推点会在提交详情标注「推断 TLE」，管理员可点「完整重测（复核）」强制全部实跑。数据规模与耗时非单调的题（如卡常、构造剪枝题）请谨慎开启。
+              若题目在「测试数据」页配置了子任务，评测时以子任务规则（捆绑 / 依赖跳过）优先，二分评测不会生效。
             </p>
           </div>
           <label className="field"><span>标签</span>

@@ -238,6 +238,7 @@ async function dispatchRemote(row, job, cases, workers, controller) {
     binary: job.binary && job.binary.enabled
       ? { enabled: true, threshold: Number(job.binary.threshold) || 3 }
       : { enabled: false },
+    subtasks: Array.isArray(job.subtasks) ? job.subtasks : [],
     cases,
   };
   let body = Buffer.from(JSON.stringify(payload), 'utf8');

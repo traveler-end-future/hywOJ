@@ -9,6 +9,9 @@ import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
 import { clearGenConfig, normalizeDataMode } from './generator.js';
 import { resolveBinarySettings, binaryConfigFromRow } from './binaryJudge.js';
+import {
+  parseSubtaskId, sanitizeSubtaskConfig, normalizeSubtaskDefs, isValidSubtaskId,
+} from './subtasks.js';
 
 const ST_ORDER = [
   ['题目背景', 'background'], ['题目描述', 'description'], ['输入格式', 'input_desc'],
@@ -165,7 +168,7 @@ export function createProblem(user, data) {
   const row = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
   const meta = { id: pid, owner_uid: uid, title, difficulty: row.difficulty, tags: row.tags, domain };
   writeJson(path.join(d, 'meta.json'), meta);
-  const config = { time_limit: row.time_limit, memory_limit: row.memory_limit, scoring: row.scoring, binary_judge: bin.enabled ? 1 : 0, binary_threshold: bin.threshold };
+  const config = { time_limit: row.time_limit, memory_limit: row.memory_limit, scoring: row.scoring, binary_judge: bin.enabled ? 1 : 0, binary_threshold: bin.threshold, subtasks: [] };
   writeJson(path.join(d, 'config.json'), config);
   fs.writeFileSync(path.join(d, 'statement.md'), statementMarkdown({
     background: data.background || '', description, input_desc: data.input_desc || '',
@@ -209,8 +212,49 @@ function resetDataConfigForMode(pid) {
     return { seq: i, is_sample: 1, time_limit: s.time_limit, memory_limit: s.memory_limit, score: 0 };
   });
   saveCaseCfg(path.join(d, 'testcases.json'), nextCfg);
+  clearSubtaskCfg(pid);
   clearGenConfig(pid);
   return nextCfg.length;
+}
+
+// 当前正式测试点上实际出现的子任务编号（按首次出现顺序）。
+export function subtaskIdsOf(pid) {
+  const { cfg } = loadCaseCfg(pid);
+  const ids = [];
+  for (const t of cfg) {
+    if (!t || t.is_sample) continue;
+    const id = String(t.subtask || '').trim();
+    if (isValidSubtaskId(id) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+// 读取题目子任务配置（宽松归一化：失效子任务与依赖自动过滤）。
+export function loadSubtaskCfg(pid) {
+  const cfg = readJson(path.join(problemDir(pid), 'config.json'), {});
+  return normalizeSubtaskDefs(cfg && cfg.subtasks, subtaskIdsOf(pid));
+}
+
+// 保存子任务配置（严格校验；仅保存当前有测试点的子任务）。
+export function saveSubtaskCfg(pid, defs) {
+  const ids = subtaskIdsOf(pid);
+  const clean = sanitizeSubtaskConfig(defs, ids);
+  const file = path.join(problemDir(pid), 'config.json');
+  const cfg = readJson(file, {});
+  cfg.subtasks = clean;
+  writeJson(file, cfg);
+  return clean;
+}
+
+export function clearSubtaskCfg(pid) {
+  const file = path.join(problemDir(pid), 'config.json');
+  if (!fs.existsSync(file)) return;
+  const cfg = readJson(file, null);
+  if (!cfg || typeof cfg !== 'object') return;
+  if (cfg.subtasks !== undefined) {
+    cfg.subtasks = [];
+    writeJson(file, cfg);
+  }
 }
 
 export function updateProblem(user, pid, patch) {
@@ -338,6 +382,7 @@ export function problemView(user, pid, { withCases = false } = {}) {
     judge_cases: withCases ? cfg.filter(t => !t.is_sample).map(t => ({
       seq: t.seq, input: readCase(pid, t.seq, 'in').text, output: readCase(pid, t.seq, 'out').text,
       time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
+      subtask: isValidSubtaskId(t.subtask) ? t.subtask : '',
     })) : undefined,
   };
 }
@@ -454,12 +499,13 @@ export function getCaseView(pid) {
   const generatedMode = normalizeDataMode(row?.data_mode) === 'generated';
   return cfg.map(t => {
     const isGen = generatedMode && !t.is_sample;
+    const subtask = t.is_sample ? '' : (isValidSubtaskId(t.subtask) ? t.subtask : '');
     if (isGen) {
-      return { seq: t.seq, is_sample: false, generated: true, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
+      return { seq: t.seq, is_sample: false, generated: true, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score, subtask,
         input: '', output: '', input_size: 0, output_size: 0, input_preview: '', output_preview: '' };
     }
     const i = readCase(pid, t.seq, 'in'); const o = readCase(pid, t.seq, 'out');
-    return { seq: t.seq, is_sample: !!t.is_sample, generated: false, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score,
+    return { seq: t.seq, is_sample: !!t.is_sample, generated: false, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score, subtask,
       input: i.size <= 256 * 1024 ? i.text : '', output: o.size <= 256 * 1024 ? o.text : '',
       input_size: i.size, output_size: o.size,
       input_preview: i.size > 256 * 1024 ? i.text.slice(0, 2000) : '', output_preview: o.size > 256 * 1024 ? o.text.slice(0, 2000) : '' };
@@ -483,6 +529,12 @@ export function updateCase(pid, seq, patch) {
     if (isGenPoint && k === 'is_sample') continue;
     cfg[seq][k] = k === 'is_sample' ? (patch[k] ? 1 : 0) : intOr(patch[k]);
   }
+  if (patch.subtask !== undefined) {
+    const sid = parseSubtaskId(patch.subtask);
+    // 样例点不参与子任务分组；转为正式点后可重新设置。
+    if (cfg[seq].is_sample || !sid) delete cfg[seq].subtask;
+    else cfg[seq].subtask = sid;
+  }
   saveCaseCfg(p, cfg);
   return true;
 }
@@ -490,12 +542,15 @@ export function updateCase(pid, seq, patch) {
 export function addCase(pid, input = '', output = '', limits = {}) {
   const { p, cfg } = loadCaseCfg(pid);
   const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
-  cfg.push({
+  const subtask = parseSubtaskId(limits.subtask);
+  const item = {
     seq: cfg.length, is_sample: 0,
     time_limit: intOr(limits.time_limit, row?.time_limit || 1000),
     memory_limit: intOr(limits.memory_limit, row?.memory_limit || 256 * MB),
     score: 0,
-  });
+  };
+  if (subtask) item.subtask = subtask;
+  cfg.push(item);
   saveCaseCfg(p, cfg);
   const seq = cfg.length - 1;
   // 生成式数据模式下正式测试点只保存元数据，输入输出由生成器实时生成。

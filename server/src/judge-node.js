@@ -11,6 +11,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { LANGS, ALLOW_UNSANDBOXED } from './config.js';
 import { judgeCode, cancelSet } from './core/runner.js';
+import { normalizeSubtaskDefs, collectSubtaskIds } from './core/subtasks.js';
 import { sandboxInfo, selftest } from './sandbox.js';
 import { intOr } from './util.js';
 
@@ -114,12 +115,14 @@ function normalizeCases(cases) {
   if (cases.length > 10000) throw new Error('测试点数量过多');
   return cases.map((c, i) => {
     if (!Array.isArray(c)) throw new Error(`第 ${i + 1} 个测试点格式错误`);
+    const subRaw = c.length > 5 && c[5] && typeof c[5] === 'object' ? c[5].subtask : c[5];
     return [
       String(c[0] ?? ''),
       String(c[1] ?? ''),
       intOr(c[2], 1000),
       intOr(c[3], 256 * 1024 * 1024),
       intOr(c[4], 0),
+      String(subRaw ?? '').trim().slice(0, 16),
     ];
   });
 }
@@ -155,6 +158,7 @@ async function runOne(job) {
       lang: job.language,
       rejudge: !!job.rejudge,
       binary: job.binary || null,
+      subtasks: Array.isArray(job.subtasks) ? job.subtasks : [],
       case_workers: Math.max(1, Math.floor(CPUS / JOBS)),
     });
     return {
@@ -205,6 +209,8 @@ const server = http.createServer(async (req, res) => {
       const binary = body.binary && body.binary.enabled
         ? { enabled: true, threshold: Number(body.binary.threshold) }
         : { enabled: false };
+      const subtaskIds = collectSubtaskIds(cases.map(c => (Array.isArray(c) ? c[5] : '')));
+      const subtasks = normalizeSubtaskDefs(Array.isArray(body.subtasks) ? body.subtasks : [], subtaskIds);
       const result = await enqueueNodeJob({
         sid: intOr(body.sid),
         code,
@@ -213,6 +219,7 @@ const server = http.createServer(async (req, res) => {
         scoring: body.scoring === 'sum' ? 'sum' : 'average',
         rejudge: !!body.rejudge,
         binary,
+        subtasks,
       });
       return sendJson(res, 200, { ok: true, node: NAME, result });
     }

@@ -4,7 +4,7 @@ import { db, logSandbox } from '../db.js';
 import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
-import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem } from './problems.js';
+import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
@@ -141,6 +141,7 @@ function casesOf(pid) {
   return cfg.filter(t => !t.is_sample).map(t => [
     readCase(pid, t.seq, 'in').text, readCase(pid, t.seq, 'out').text,
     t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
+    String(t.subtask || '').trim(),
   ]);
 }
 
@@ -163,6 +164,8 @@ async function runJob(job) {
   let pRow = null;
   try {
     pRow = db.prepare('SELECT data_mode,binary_judge,binary_threshold FROM problems WHERE id=?').get(job.pid);
+    // 子任务配置（是否捆绑、依赖）在每次评测时读取题目当前 config.json。
+    job.subtasks = loadSubtaskCfg(job.pid);
     if (normalizeDataMode(pRow?.data_mode) === 'generated') {
       // 生成式数据：每次评测生成新的随机基础 seed；各点由 (baseSeed, pid, 点号) 确定派生。
       // 生成器在主站沙箱内运行，生成出的用例再按普通用例送本机/远程评测。
@@ -200,7 +203,7 @@ async function runJob(job) {
       const release = await acquireLocalSlot();
       try {
         result = await judgeCode(job.code, language, cases, job.scoring || 'average',
-          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary });
+          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks });
       } finally { release(); }
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
@@ -283,6 +286,7 @@ export function normalizeJob(raw = {}) {
     username: String(raw.username || inner.username || ''),
     rejudge: !!raw.rejudge,
     no_binary: !!raw.no_binary,
+    ...(Array.isArray(raw.subtasks) ? { subtasks: raw.subtasks } : {}),
     ...(raw.cases ? { cases: raw.cases } : {}),
   };
 }

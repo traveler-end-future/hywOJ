@@ -19,7 +19,9 @@ export default function ProblemCases() {
   const [switching, setSwitching] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false });
+  const [form, setForm] = useState({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' });
+  const [subtaskDefs, setSubtaskDefs] = useState({});
+  const [savingSubtasks, setSavingSubtasks] = useState(false);
   const [adding, setAdding] = useState(false);
   const [zipFile, setZipFile] = useState(null);
   const [importing, setImporting] = useState(false);
@@ -39,6 +41,11 @@ export default function ProblemCases() {
     try {
       const r = await get(`/problems/${pid}/cases`);
       setCases(r.cases || []);
+      const smap = {};
+      for (const d of (r.subtasks || [])) {
+        smap[d.id] = { bundled: !!d.bundled, depends_on: Array.isArray(d.depends_on) ? d.depends_on : [] };
+      }
+      setSubtaskDefs(smap);
       setProblemLimits({
         time_limit: Number(r.time_limit) || 1000,
         memory_limit: Number(r.memory_limit) || 256 * 1048576,
@@ -83,6 +90,7 @@ export default function ProblemCases() {
       input: c.input_size > 262144 ? '' : (c.input || ''), output: c.output_size > 262144 ? '' : (c.output || ''),
       time_limit: Math.round((Number(c.time_limit) || 0)), memory_limit: Math.round((Number(c.memory_limit) || 0) / 1048576),
       is_sample: !!c.is_sample,
+      subtask: c.subtask || '',
     });
   }
 
@@ -93,6 +101,7 @@ export default function ProblemCases() {
         memory_limit: form.memory_limit ? Number(form.memory_limit) * 1048576 : undefined,
       };
       if (dataMode === 'static') patch.is_sample = form.is_sample;
+      if (!editingCase?.is_sample) patch.subtask = (form.subtask || '').trim();
       if (showDataFields) {
         if (form.input !== '') patch.input = form.input;
         if (form.output !== '') patch.output = form.output;
@@ -120,8 +129,9 @@ export default function ProblemCases() {
       if (showDataFields) { payload.input = form.input; payload.output = form.output; }
       if (form.time_limit !== '' && Number(form.time_limit) > 0) payload.time_limit = Number(form.time_limit);
       if (form.memory_limit !== '' && Number(form.memory_limit) > 0) payload.memory_limit = Number(form.memory_limit) * 1048576;
+      if ((form.subtask || '').trim()) payload.subtask = form.subtask.trim();
       await post(`/problems/${pid}/cases`, payload);
-      setAdding(false); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false });
+      setAdding(false); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' });
       toast(dataMode === 'generated' ? '已新增生成式测试点' : '已新增测试点', 'success'); load();
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -197,6 +207,49 @@ export default function ProblemCases() {
     finally { setPreviewLoading(false); }
   }
 
+  // 子任务：编号来自正式测试点，配置（捆绑 / 依赖）保存在题目 config.json。
+  const formalCases = (cases || []).filter(c => !c.is_sample);
+  const subtaskIds = [];
+  for (const c of formalCases) if (c.subtask && !subtaskIds.includes(c.subtask)) subtaskIds.push(c.subtask);
+  const subtaskIdList = [...subtaskIds].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  function subDef(id) {
+    const d = subtaskDefs[id];
+    return {
+      bundled: !!d?.bundled,
+      depends_on: (d?.depends_on || []).filter(x => x !== id && subtaskIds.includes(x)),
+    };
+  }
+  function setSubDef(id, patch) {
+    setSubtaskDefs(prev => {
+      const cur = subDef(id);
+      return { ...prev, [id]: { ...cur, ...patch } };
+    });
+  }
+  function toggleDep(id, depId, checked) {
+    const cur = subDef(id).depends_on;
+    const next = checked ? [...new Set([...cur, depId])] : cur.filter(x => x !== depId);
+    setSubDef(id, { depends_on: next });
+  }
+  async function saveSubtasks() {
+    setSavingSubtasks(true);
+    try {
+      const payload = subtaskIdList.map(id => {
+        const d = subDef(id);
+        return { id, bundled: !!d.bundled, depends_on: d.depends_on };
+      });
+      const r = await put(`/problems/${pid}/subtasks`, { subtasks: payload });
+      const smap = {};
+      for (const d of (r.subtasks || [])) {
+        smap[d.id] = { bundled: !!d.bundled, depends_on: Array.isArray(d.depends_on) ? d.depends_on : [] };
+      }
+      setSubtaskDefs(smap);
+      toast('子任务设置已保存', 'success');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setSavingSubtasks(false); }
+  }
+
   const total = (cases || []).reduce((s, c) => s + (Number(c.time_limit) || 0), 0);
   const generatedCount = (cases || []).filter(c => c.generated).length;
 
@@ -210,7 +263,7 @@ export default function ProblemCases() {
       </div>
       <div className="row">
         <button className="btn" onClick={load}>刷新</button>
-        <button className="btn primary" onClick={() => { setEditing(null); setAdding(true); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false }); }}>
+        <button className="btn primary" onClick={() => { setEditing(null); setAdding(true); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' }); }}>
           {dataMode === 'generated' ? '新增生成式测试点' : '新增测试点'}
         </button>
       </div>
@@ -302,6 +355,13 @@ export default function ProblemCases() {
         <label className="field"><span>空间限制（MB，留空沿用题目设置）</span>
           <input className="input" type="number" value={form.memory_limit} onChange={e => setForm(f => ({ ...f, memory_limit: e.target.value }))} /></label>
       </div>
+      {(adding || !editingCase?.is_sample) && <label className="field" style={{ marginTop: 0 }}>
+        <span>子任务编号（可选；字母 / 数字 / _ / -，1~16 位）</span>
+        <input className="input" list="subtask-id-options" maxLength={16} value={form.subtask || ''}
+          placeholder="例如 1；留空表示不归入子任务"
+          onChange={e => setForm(f => ({ ...f, subtask: e.target.value }))} />
+        <datalist id="subtask-id-options">{subtaskIdList.map(id => <option key={id} value={id} />)}</datalist>
+      </label>}
       {showSampleToggle && <label className="row" style={{ gap: 8, marginBottom: 12 }}>
         <input type="checkbox" checked={form.is_sample} onChange={e => setForm(f => ({ ...f, is_sample: e.target.checked }))} />
         <span>作为样例展示在题目页</span>
@@ -336,12 +396,50 @@ export default function ProblemCases() {
       </div>
     </Card>}
 
+    {subtaskIdList.length > 0 && <Card title="子任务设置" extra={<span className="meta">捆绑 / 依赖</span>}>
+      <p className="meta" style={{ marginTop: 0 }}>
+        子任务编号在测试点中设置：编辑测试点或在新增测试点（含生成式）时填写。未填写编号的正式测试点按原方式独立评测。
+        「捆绑」子任务内按测试点序号依次评测，遇到第一个非 AC 的测试点后跳过该子任务剩余测试点；
+        「依赖」所选的每个子任务都通过时才会评测本子任务，任一依赖未通过则整个子任务跳过。
+        被跳过的测试点记为 SKIP、得 0 分。配置了子任务的题目评测时不启用二分评测。
+      </p>
+      {subtaskIdList.map(id => {
+        const def = subDef(id);
+        const own = formalCases.filter(c => c.subtask === id).map(c => c.seq + 1);
+        const others = subtaskIdList.filter(x => x !== id);
+        return <div key={id} className="card tight" style={{ marginBottom: 10 }}>
+          <div className="row wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
+            <b>子任务 #{id}</b>
+            <span className="meta">测试点 {own.join('、')}（共 {own.length} 个）</span>
+          </div>
+          <label className="row" style={{ gap: 8, marginTop: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input type="checkbox" checked={def.bundled} onChange={e => setSubDef(id, { bundled: e.target.checked })} />
+            <span>启用捆绑<span className="meta">（按序号评测，遇首个非 AC 后跳过该子任务剩余测试点）</span></span>
+          </label>
+          <div className="row wrap" style={{ gap: 10, marginTop: 8, alignItems: 'center' }}>
+            <span className="meta">依赖子任务：</span>
+            {others.length ? others.map(o => <label key={o} className="row" style={{ gap: 5, margin: 0, cursor: 'pointer' }}>
+              <input type="checkbox" checked={def.depends_on.includes(o)} onChange={e => toggleDep(id, o, e.target.checked)} />
+              <span>#{o}</span>
+            </label>) : <span className="meta">没有其他子任务可依赖</span>}
+          </div>
+          {def.depends_on.length > 0 && <div className="meta" style={{ marginTop: 6 }}>
+            仅在子任务 {def.depends_on.map(x => `#${x}`).join('、')} 全部通过时评测；任一依赖未通过则整个子任务跳过。
+          </div>}
+        </div>;
+      })}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn primary" disabled={savingSubtasks} onClick={saveSubtasks}>{savingSubtasks ? '保存中…' : '保存子任务设置'}</button>
+      </div>
+    </Card>}
+
     <Card title="测试点列表">
       {cases?.length ? <div className="table-wrap case-list"><table className="tbl">
-        <thead><tr><th>#</th><th>类型</th><th>时限</th><th>空间</th><th>输入</th><th>输出</th><th>操作</th></tr></thead>
+        <thead><tr><th>#</th><th>类型</th><th>子任务</th><th>时限</th><th>空间</th><th>输入</th><th>输出</th><th>操作</th></tr></thead>
         <tbody>{cases.map(c => <tr key={c.seq}>
           <td className="num">{c.seq + 1}</td>
           <td>{c.generated ? <span className="tag blue">生成式</span> : c.is_sample ? <span className="tag green">样例</span> : <span className="tag grey">正式</span>}</td>
+          <td>{c.subtask ? <span className="tag blue">#{c.subtask}</span> : <span className="meta">—</span>}</td>
           <td className="num">{c.time_limit}ms</td>
           <td className="num">{fmt(c.memory_limit)}</td>
           <td className="meta">{c.generated ? '由 gen 生成' : fmt(c.input_size)}</td>

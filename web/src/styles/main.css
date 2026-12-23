@@ -499,6 +499,7 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .st-PENDING, .st-JUDGING { background: var(--surface-3); color: var(--st-pending); border-color: var(--border); }
 .st-JUDGING { animation: st-pulse 1.4s ease-in-out infinite; }
 .st-CANCELLED { background: var(--surface-3); color: var(--text-3); border-color: var(--border); text-decoration: line-through; }
+.st-SKIP { background: var(--surface-3); color: var(--text-3); border-color: var(--border); }
 @keyframes st-pulse { 50% { opacity: .55; } }
 
 /* ---------- 难度徽章（0 暂无评定 … IOI+，实心底色 + 白字，同 v2） ---------- */

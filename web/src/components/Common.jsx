@@ -74,11 +74,12 @@ export function Pager({ page, size, total, onChange }) {
 // 评测状态统一显示英文缩写；颜色见 main.css：AC 绿 / WA 红 / RE 紫 / CE 黄 / TLE·MLE·UKE 黑。
 export const STATUS_CODES = {
   AC: 'AC', WA: 'WA', TLE: 'TLE', MLE: 'MLE', OLE: 'OLE', CE: 'CE', RE: 'RE',
+  SKIP: 'SKIP',
   PENDING: 'PENDING', JUDGING: 'JUDGING', CANCELLED: 'CANCELLED', UKE: 'UKE',
 };
 export const STATUS_LABELS_CN = {
   AC: '通过', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限',
-  CE: '编译错误', RE: '运行错误', PENDING: '等待评测', JUDGING: '评测中',
+  CE: '编译错误', RE: '运行错误', SKIP: '跳过（子任务规则）', PENDING: '等待评测', JUDGING: '评测中',
   CANCELLED: '已中止', UKE: '未知错误',
 };
 export function statusCode(value) {

@@ -5,6 +5,7 @@ import { PROBLEMS_DIR, RUN_DIR, LANGS, MB, ALLOW_UNSANDBOXED } from '../config.j
 import { ValueError, intOr } from '../util.js';
 import { ENABLED, IS_LINUX, run as sandboxRun } from '../sandbox.js';
 import { compile } from './runner.js';
+import { isValidSubtaskId } from './subtasks.js';
 
 // 生成式数据（gen）：
 // 题目数据模式为 generated 时，正式测试点不再保存静态 .in/.out 文件，而是在每次评测时
@@ -98,6 +99,7 @@ function genCaseMeta(pid) {
     time_limit: intOr(t.time_limit, intOr(fallback.time_limit, 1000)) || 1000,
     memory_limit: intOr(t.memory_limit, intOr(fallback.memory_limit, 256 * MB)) || 256 * MB,
     score: intOr(t.score, 0),
+    subtask: isValidSubtaskId(t.subtask) ? String(t.subtask).trim() : '',
   }));
 }
 
@@ -184,7 +186,7 @@ export async function generateCases(pid, baseSeed, job = {}) {
         throw new ValueError(`生成第 ${pt} 个测试点失败（seed=${seed}）：${e.message}`);
       }
       const meta = points[i];
-      cases.push([res.input, res.output, meta.time_limit, meta.memory_limit, meta.score]);
+      cases.push([res.input, res.output, meta.time_limit, meta.memory_limit, meta.score, meta.subtask || '']);
       seeds.push(seed);
     }
     return { cases, seeds, base_seed: bs };

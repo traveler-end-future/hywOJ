@@ -4,7 +4,7 @@ import AdmZip from 'adm-zip';
 import { ok, fail, needLogin, parseId } from './router.js';
 import { UPLOAD_DIR, MAX_UPLOAD_BYTES, IMPORT_MAX_UPLOAD_BYTES, PROBLEMS_DIR, MB } from '../config.js';
 import { randomToken, nowStr } from '../util.js';
-import { loadCaseCfg, saveCaseCfg, problemDir, canEditProblem, addAttachment } from '../core/problems.js';
+import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment } from '../core/problems.js';
 import { db } from '../db.js';
 import { hasPerm } from '../auth.js';
 
@@ -146,6 +146,8 @@ export function registerUploadRoutes(r) {
         fs.writeFileSync(path.join(dir, `${seq}.out`), pair.output);
       });
       saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), cfg);
+      // 导入会替换全部正式测试点，旧子任务配置随之失效。
+      clearSubtaskCfg(pid);
       result = { cases: pairs.length };
     } else if (kind === 'attach') {
       const pid = parseInt(ctx.body.pid, 10);

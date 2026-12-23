@@ -7,6 +7,7 @@ import { BASE, RUN_DIR, JUDGE_WORKERS, LANGS, MB, ALLOW_UNSANDBOXED } from '../c
 import { intOr } from '../util.js';
 import { run as sandboxRun, ENABLED, IS_LINUX, sandboxReject, sessionEnd } from '../sandbox.js';
 import { normalizeBinaryThreshold, runBinaryProbePlan } from './binaryJudge.js';
+import { buildSubtaskPlan, runWithSubtasks } from './subtasks.js';
 
 // Submission ids that have been cancelled (by the admin panel). Local and remote
 // judges consult this set; judgeCode's finally block clears it after a local run.
@@ -75,9 +76,11 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     const caseWorkers = Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
     let firstAbort = null;
     const results = new Array(cases.length);
-    // 二分评测：题目启用且阈值合法时生效；否则逐点实测。
+    // 二分评测：题目启用且阈值合法时生效；否则逐点实测。配置了子任务的题目不做二分外推。
+    // 子任务规则（捆绑/依赖跳过）与二分外推互相冲突，此处以子任务规则优先。
+    const subtaskPlan = buildSubtaskPlan(cases, job.subtasks);
     let binary = null;
-    if (job.binary && job.binary.enabled) {
+    if (job.binary && job.binary.enabled && !subtaskPlan.active) {
       const th = normalizeBinaryThreshold(job.binary.threshold);
       if (th !== null) binary = { threshold: th };
     }
@@ -120,6 +123,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     // 先二分探测锚点（只对达到阈值的 TLE 锚点外推更大点），再并行实跑其余测试点。
     let inferredCount = 0;
     let probeCount = 0;
+    let subtaskSummary = null;
     if (binary) {
       const probeResults = new Map();
       const plan = await runBinaryProbePlan(cases, binary.threshold, async ci => {
@@ -146,17 +150,30 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       }
     }
     if (!firstAbort) {
-      const pending = [];
-      for (let i = 0; i < cases.length; i++) if (!results[i]) pending.push(i);
-      let index = 0;
-      const runOne = async () => {
-        while (index < pending.length && !firstAbort) {
-          const i = pending[index++];
-          const r = await runCase(i, { probe: false });
-          if (r) results[i] = r;
+      if (subtaskPlan.active) {
+        // 子任务评测：未分组测试点照常并发；捆绑子任务内按序号串行，遇首个非 AC 跳过余点；
+        // 依赖子任务未通过时整个子任务跳过（跳过点在 results 中标记 SKIP，得 0 分）。
+        const sub = await runWithSubtasks(cases, job.subtasks, i => runCase(i, { probe: false }), {
+          workers: caseWorkers,
+          isAborted: () => !!firstAbort || !!(sid && cancelSet.has(sid)),
+        });
+        for (let i = 0; i < cases.length; i++) {
+          if (!results[i] && sub.results[i]) results[i] = sub.results[i];
         }
-      };
-      await Promise.all(Array.from({ length: Math.max(1, Math.min(caseWorkers, pending.length || 1)) }, runOne));
+        subtaskSummary = sub.subtasks;
+      } else {
+        const pending = [];
+        for (let i = 0; i < cases.length; i++) if (!results[i]) pending.push(i);
+        let index = 0;
+        const runOne = async () => {
+          while (index < pending.length && !firstAbort) {
+            const i = pending[index++];
+            const r = await runCase(i, { probe: false });
+            if (r) results[i] = r;
+          }
+        };
+        await Promise.all(Array.from({ length: Math.max(1, Math.min(caseWorkers, pending.length || 1)) }, runOne));
+      }
     }
     const rep = sessionEnd(job, workdir);
     if (!firstAbort && rep.anomalies.length) firstAbort = sandboxReject(rep.anomalies);
@@ -164,11 +181,13 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     const clean = results.filter(Boolean);
     const maxScore = clean.reduce((s, x) => s + (Number(x.score) || 0), 0);
     let totalScore = clean.filter(x => x.status === 'AC').reduce((s, x) => s + (Number(x.score) || 0), 0);
-    let status = clean.find(x => x.status !== 'AC')?.status || 'AC';
+    const firstFail = clean.find(x => x.status !== 'AC' && x.status !== 'SKIP');
+    let status = firstFail ? firstFail.status : (clean.some(x => x.status === 'SKIP') ? 'WA' : 'AC');
     if (scoring === 'average' && maxScore === 0) {
       totalScore = clean.length ? Math.round(100 * clean.filter(x => x.status === 'AC').length / clean.length) : 0;
     }
     const detailObj = { results: clean, max_score: maxScore };
+    if (subtaskSummary) detailObj.subtasks = subtaskSummary;
     if (binary && (probeCount > 0 || inferredCount > 0)) {
       detailObj.binary = {
         enabled: true, threshold: binary.threshold,

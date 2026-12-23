@@ -27,6 +27,7 @@ export default function Submission() {
   const results = s.detail_obj?.results || [];
   const gen = s.detail_obj?.gen || null;
   const binInfo = s.detail_obj?.binary || null;
+  const subInfo = Array.isArray(s.detail_obj?.subtasks) ? s.detail_obj.subtasks : [];
   const inferred = results.filter(r => r.inferred);
 
   return <div>
@@ -81,6 +82,28 @@ export default function Submission() {
       </div>}
     </Card>}
 
+    {subInfo.length > 0 && <Card title={`子任务评测（${subInfo.length} 个）`}>
+      <div className="grid cols-2">
+        {subInfo.map(st => <div key={st.id} className="card tight" style={{ margin: 0 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <b>子任务 #{st.id}</b>
+            <span className={`tag ${st.passed ? 'green' : 'grey'}`}>{st.passed ? '通过' : '未通过'}</span>
+          </div>
+          <div className="meta" style={{ marginTop: 4 }}>
+            测试点 {st.cases?.join('、') || '—'} · {st.bundled ? '捆绑' : '独立'}
+            {(st.depends_on || []).length > 0 ? ` · 依赖 ${st.depends_on.map(x => `#${x}`).join('、')}` : ''}
+          </div>
+          {(st.skipped > 0 || (st.failed || []).length > 0) && <div className="meta" style={{ marginTop: 4 }}>
+            {(st.failed || []).length > 0 ? `未通过点：${st.failed.join('、')}` : ''}
+            {st.skipped > 0 ? `${(st.failed || []).length > 0 ? ' · ' : ''}跳过 ${st.skipped} 个点` : ''}
+          </div>}
+        </div>)}
+      </div>
+      <div className="meta" style={{ marginTop: 8 }}>
+        捆绑子任务内按测试点序号依次评测，遇到首个非 AC 后跳过剩余测试点；依赖子任务未通过时整个子任务跳过。被跳过的测试点记为 SKIP，得 0 分。
+      </div>
+    </Card>}
+
     {results.length > 0 && <Card title={`测试点详情（${results.length} 个）`}>
       <div className="grid cols-4">
         {results.map((r, i) => (
@@ -88,11 +111,16 @@ export default function Submission() {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <b>测试点 {r.case}</b>
               <span className="row" style={{ gap: 4 }}>
+                {r.subtask && <span className="tag blue" title="所属子任务">子任务 #{r.subtask}</span>}
                 {r.inferred && <span className="tag orange" title="二分评测外推，未实际运行">推断</span>}
                 <StatusTag value={r.status} />
               </span>
             </div>
-            <div className="meta">{r.inferred ? `未实际运行 · 参考测试点 ${r.inferred_by}` : `${r.runtime}ms · ${r.memory ? Math.round(r.memory / 1024) + ' KB' : '—'}`}</div>
+            <div className="meta">
+              {r.status === 'SKIP' ? (r.detail || '已跳过（未实际运行）')
+                : r.inferred ? `未实际运行 · 参考测试点 ${r.inferred_by}`
+                  : `${r.runtime}ms · ${r.memory ? Math.round(r.memory / 1024) + ' KB' : '—'}`}
+            </div>
             {r.inferred && r.detail && <div className="meta" style={{ marginTop: 4 }}>{r.detail}</div>}
             {r.stderr && <div className="meta" style={{ color: 'var(--danger)' }}>{r.stderr.slice(0, 100)}</div>}
             {r.gen_seed !== undefined && <div className="meta">seed: <code>{r.gen_seed}</code></div>}
