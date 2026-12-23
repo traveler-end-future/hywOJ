@@ -120,7 +120,7 @@ export function preloadTags() {
   return tagsPromise;
 }
 
-// 用户名颜色统一按估值（咕值）渲染，而不是按管理权限/ Rating。
+// 用户名颜色统一按咕值渲染，而不是按管理权限/ Rating。
 function levelClass(u) {
   return `uc-${u?.name_class || 'gray'}`;
 }

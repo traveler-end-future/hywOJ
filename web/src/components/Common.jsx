@@ -102,7 +102,7 @@ export const DEFAULT_AVATAR = defaultAvatarUrl;
 
 // 用户展示信息（头像 + 用户名颜色）按 uid 批量拉取并缓存：UserLink 遍布全站，
 // 逐个请求会打爆后端，这里把同一帧里出现的 uid 合成一次 /api/avatars。
-// 颜色统一按估值渲染：gray/blue/green/orange/red，作弊者 brown，管理员 purple。
+// 颜色统一按咕值渲染：gray/blue/green/orange/red，作弊者 brown，管理员 purple。
 const userMetaCache = new Map();
 const userMetaWaiters = new Set();
 const userMetaPending = new Set();
@@ -167,7 +167,7 @@ export function Avatar({ src = '', name = '', size = 32, className = '' }) {
   );
 }
 
-// 只渲染带估值颜色的用户名（不带头像、不带链接），用于会话标题/列表等自定义布局。
+// 只渲染带咕值颜色的用户名（不带头像、不带链接），用于会话标题/列表等自定义布局。
 // 仅头像版本：与 UserLink 共用同一份 uid→头像/用户名颜色缓存。
 export function UserAvatar({ uid, name = '', size = 32, className = '' }) {
   const meta = useUserMeta(uid);

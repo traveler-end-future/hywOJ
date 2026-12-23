@@ -228,7 +228,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow);
 }
-/* 下拉栏顶部：头像 + 完整用户名（按估值上色）+ 标签，顶栏按钮只留头像，避免被截断 */
+/* 下拉栏顶部：头像 + 完整用户名（按咕值上色）+ 标签，顶栏按钮只留头像，避免被截断 */
 .user-menu-head {
   display: flex; align-items: center; gap: 10px; padding: 8px; margin-bottom: 2px;
   border-radius: 8px; color: var(--text) !important; min-width: 0;
@@ -750,7 +750,7 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; }
 .md img { max-width: 100%; }
 .md a.mention { font-weight: 600; text-decoration: none; padding: 0 2px; border-radius: 3px; }
-/* 用户名颜色统一按估值（咕值）渲染：灰 / 蓝 / 绿 / 橙 / 红，另加作弊者棕名、管理员紫名。
+/* 用户名颜色统一按咕值渲染：灰 / 蓝 / 绿 / 橙 / 红，另加作弊者棕名、管理员紫名。
    色值：紫 #8E44AD / 红 #E74C3C / 橙 #E67E22 / 绿 #5EB95E / 蓝 #0E90D2 / 灰 #BFBFBF / 棕 #996600 */
 .uc-gray { color: var(--ui-user-gray-color, #BFBFBF); }
 .uc-blue { color: var(--ui-user-blue-color, #0E90D2); }
@@ -766,7 +766,7 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
   font-size: inherit; line-height: inherit; font-weight: 600; vertical-align: baseline;
   white-space: nowrap; border: 0; border-radius: 4px;
 }
-/* 标签配色跟随用户当前名字颜色（藏紫后随估值颜色） */
+/* 标签配色跟随用户当前名字颜色（藏紫后随咕值颜色） */
 .uc-tag.tone-gray { background: var(--ui-user-gray-color, #BFBFBF); color: #2b2f36; }
 .uc-tag.tone-blue { background: var(--ui-user-blue-color, #0E90D2); color: #fff; }
 .uc-tag.tone-green { background: var(--ui-user-green-color, #5EB95E); color: #fff; }
@@ -1241,7 +1241,7 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
 }
 .hero-quote-skeleton.short { height: 14px; width: 28%; align-self: flex-end; }
 
-/* ---------- 个人主页沉思卡 / 练习 / 估值 / Rating ---------- */
+/* ---------- 个人主页沉思卡 / 练习 / 咕值 / Rating ---------- */
 .profile-tabs { width: fit-content; max-width: 100%; }
 .heat-grid {
   display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px);

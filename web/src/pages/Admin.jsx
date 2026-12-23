@@ -592,25 +592,25 @@ export default function Admin() {
       </>}
 
       {tab === 'users' && <>
-        <Card title="估值管理" extra={<span className="meta">{guzhiRecalc ? (guzhiRecalc.can_recalc ? '今日尚未执行' : '今日已执行') : ''}</span>}>
+        <Card title="咕值管理" extra={<span className="meta">{guzhiRecalc ? (guzhiRecalc.can_recalc ? '今日尚未执行' : '今日已执行') : ''}</span>}>
           <p className="meta" style={{ marginTop: 0 }}>
-            强制重新结算全站用户的估值（咕值）。每位管理成员（含超级管理员）每天只能执行一次，执行后立即对所有用户生效。
+            强制重新结算全站用户的咕值。每位管理成员（含超级管理员）每天只能执行一次，执行后立即对所有用户生效。
           </p>
           <div className="row wrap">
             <button className="btn sm primary" disabled={guzhiBusy || !guzhiRecalc?.can_recalc} onClick={async () => {
-              if (!(await appConfirm('强制重新结算全站用户的估值？每位管理成员每天仅可执行一次。', { title: '重新结算估值', confirmText: '执行' }))) return;
+              if (!(await appConfirm('强制重新结算全站用户的咕值？每位管理成员每天仅可执行一次。', { title: '重新结算咕值', confirmText: '执行' }))) return;
               setGuzhiBusy(true);
               try {
                 const r = await post('/admin/guzhi-recalc', {});
-                toast(`已重新结算 ${r.count || 0} 位用户的估值`, 'success');
+                toast(`已重新结算 ${r.count || 0} 位用户的咕值`, 'success');
                 setGuzhiRecalc(r);
                 loadTab('users');
               } catch (e) { toast(e.message, 'error'); }
               finally { setGuzhiBusy(false); }
-            }}>{guzhiBusy ? '结算中…' : '强制重新结算估值'}</button>
+            }}>{guzhiBusy ? '结算中…' : '强制重新结算咕值'}</button>
             <span className="meta">
               {guzhiRecalc?.can_recalc
-                ? '今日尚未执行，点击后立即重算全部用户估值。'
+                ? '今日尚未执行，点击后立即重算全部用户咕值。'
                 : `你已于 ${guzhiRecalc?.last_date || '今日'} 执行过，明天可再次执行。`}
             </span>
           </div>

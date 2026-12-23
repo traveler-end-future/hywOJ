@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { guzhiColorClass, GUZHI_LEVELS } from '../src/auth.js';
 import { guzhiLevel, practiceScore, PRACTICE_WEIGHTS } from '../src/core/extra.js';
 
-test('估值颜色界限：灰<100 / 蓝100 / 绿120 / 橙170 / 红230', () => {
+test('咕值颜色界限：灰<100 / 蓝100 / 绿120 / 橙170 / 红230', () => {
   assert.equal(guzhiColorClass(0), 'gray');
   assert.equal(guzhiColorClass(99), 'gray');
   assert.equal(guzhiColorClass(100), 'blue');

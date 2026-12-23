@@ -58,7 +58,7 @@ export function registerExtraRoutes(r) {
   r.get('/api/users/:uid/articles', ctx => ok({ articles: listUserArticles(parseId(ctx, 'uid'), ctx.user) }));
   r.get('/api/users/:uid/punishments', ctx => { ticketPerm(ctx); return ok({ rows: punishments(parseId(ctx, 'uid'), ctx.query.limit) }); });
   r.get('/api/users/with-ip', ctx => { needPerm(ctx, 'ticket'); return ok({ rows: usersWithIp() }); });
-  // 批量取用户展示信息：头像 + 用户名颜色（按估值渲染），
+  // 批量取用户展示信息：头像 + 用户名颜色（按咕值渲染），
   // UserLink 全站复用，前端把同一帧里的 uid 合成一次请求。
   r.get('/api/avatars', ctx => {
     const ids = String(ctx.query.uids || '').split(',')

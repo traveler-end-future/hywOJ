@@ -6,7 +6,7 @@ import { Card, StatusTag, LoadError, Avatar, UserTag, updateUserMeta, Difficulty
 import { difficultyOf } from '../difficulty.js';
 
 const LazyMarkdown = React.lazy(() => import('../components/Markdown.jsx').then(m => ({ default: m.Markdown })));
-const PROFILE_TABS = [['home', '主页'], ['practice', '练习'], ['articles', '专栏'], ['rating', 'Rating'], ['guzhi', '估值']];
+const PROFILE_TABS = [['home', '主页'], ['practice', '练习'], ['articles', '专栏'], ['rating', 'Rating'], ['guzhi', '咕值']];
 const LEVEL_LABELS = { super: '超级管理员', senior: '高级管理', admin: '管理员', user: '普通用户' };
 const ARTICLE_CATS = { solution: '题解', travel: '游记', other: '其他' };
 const GUZHI_ITEMS = [
@@ -94,7 +94,7 @@ export default function UserPage({ settings = false }) {
     try {
       const r = await post('/me/hide-purple', { hide_purple: form.hide_purple });
       if (r?.me) updateUserMeta(r.me.uid, { avatar: r.me.avatar || '', name_class: r.me.name_class || 'gray', tag: r.me.tag || '' });
-      toast(r?.me?.hide_purple ? '已开启藏紫：改用估值颜色并隐藏专属标签' : '已关闭藏紫：恢复紫名与专属标签', 'success');
+      toast(r?.me?.hide_purple ? '已开启藏紫：改用咕值颜色并隐藏专属标签' : '已关闭藏紫：恢复紫名与专属标签', 'success');
       refresh();
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -134,7 +134,7 @@ export default function UserPage({ settings = false }) {
       </Card>
       {me && me.level && me.level !== 'user' && (
         <Card title="管理显示 · 藏紫">
-          <div className="meta" style={{ marginBottom: 8 }}>开启后，你在全站改用估值（咕值）颜色显示用户名，并隐藏专属标签；管理权限与身份不受影响。</div>
+          <div className="meta" style={{ marginBottom: 8 }}>开启后，你在全站改用咕值颜色显示用户名，并隐藏专属标签；管理权限与身份不受影响。</div>
           <label className="field"><span>隐藏紫名与专属标签</span>
             <input type="checkbox" checked={form.hide_purple} onChange={e => setForm(f => ({ ...f, hide_purple: e.target.checked }))} />
             <small className="meta">关闭时管理成员仍显示紫名与专属标签。</small>
@@ -210,7 +210,7 @@ export default function UserPage({ settings = false }) {
         <div><div className="meta">身份</div>{LEVEL_LABELS[u.level] || u.level || '普通用户'}</div>
         <div><div className="meta">Rating</div><b style={{ color: 'var(--primary)' }}>{u.rating ?? 1500}</b> <span className="meta">最高 {u.rating_max ?? 1500}</span></div>
         <div><div className="meta">信用分</div>{u.credit ?? 100}/100</div>
-        <div><div className="meta">估值</div>{guzhi ? <b className={guzhi.level?.class || ''}>{guzhi.total} · {guzhi.level?.name || ''}</b> : <span className="meta">—</span>}</div>
+        <div><div className="meta">咕值</div>{guzhi ? <b className={guzhi.level?.class || ''}>{guzhi.total} · {guzhi.level?.name || ''}</b> : <span className="meta">—</span>}</div>
         <div><div className="meta">注册时间</div>{u.created_at || '—'}</div>
         <div><div className="meta">状态</div>{u.is_banned ? <span className="tag red">已封禁</span> : u.is_muted ? <span className="tag orange">禁言中</span> : <span className="tag green">正常</span>}</div>
         <div><div className="meta">提交 / 通过</div>{data.stats.submissions} / {data.stats.accepted}</div>
@@ -318,13 +318,13 @@ export default function UserPage({ settings = false }) {
         </Card>
       </div>)}
 
-    {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无估值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
-      <Card title="用户估值（咕值）" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
+    {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无咕值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
+      <Card title="用户咕值" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
         <div className={`gz-total ${guzhi.level?.class || ''}`}>{guzhi.total ?? 0} <span className="gz-legend">/ 500 · {guzhi.level?.name || '灰名'}</span></div>
         <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~99</span> ·
           <span className="gz-blue">蓝名 100~119</span> · <span className="gz-green">绿名 120~169</span> ·
           <span className="gz-orange">橙名 170~229</span> · <span className="gz-red">红名 230~500</span>；
-          作弊者固定棕名，管理成员默认紫名（可在个人设置开启「藏紫」改按估值颜色显示）。正常情况下每周重算一次。</p>
+          作弊者固定棕名，管理成员默认紫名（可在个人设置开启「藏紫」改按咕值颜色显示）。正常情况下每周重算一次。</p>
       </Card>
       <Card title="分项明细">
         {GUZHI_ITEMS.map(([k, label, desc]) => {

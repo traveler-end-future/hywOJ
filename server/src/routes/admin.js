@@ -215,7 +215,7 @@ export function registerAdminRoutes(r) {
   r.post('/api/admin/users/:uid/ban', ctx => { needPerm(ctx, 'ticket'); banUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.banned !== false, ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/mute', ctx => { needPerm(ctx, 'ticket'); muteUser(ctx.user.uid, parseId(ctx, 'uid'), intOr(ctx.body.days), ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/punish', ctx => { needPerm(ctx, 'ticket'); punish(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.reason); return ok({ ok: true }); });
-  // 强制重新结算全站估值：每位管理成员（含超管）每天限一次。
+  // 强制重新结算全站咕值：每位管理成员（含超管）每天限一次。
   const guzhiRecalcKey = uid => `guzhi_recalc_uid_${uid}`;
   const guzhiRecalcInfo = uid => {
     const today = nowStr().slice(0, 10);
@@ -229,7 +229,7 @@ export function registerAdminRoutes(r) {
   r.post('/api/admin/guzhi-recalc', ctx => {
     const u = needAdminUser(ctx);
     const info = guzhiRecalcInfo(u.uid);
-    if (!info.can_recalc) fail('今天已经执行过强制重新结算估值，每位管理成员每天限一次', 429);
+    if (!info.can_recalc) fail('今天已经执行过强制重新结算咕值，每位管理成员每天限一次', 429);
     const count = recalcAllGuzhi();
     setSetting(guzhiRecalcKey(u.uid), info.today);
     return ok({ ok: true, count, ...guzhiRecalcInfo(u.uid) });

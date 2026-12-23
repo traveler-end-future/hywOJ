@@ -48,7 +48,7 @@ export function userLevel(user) {
   return hasAnyPerm(user) ? 'admin' : 'user';
 }
 
-// 用户名颜色统一按「估值（咕值）」渲染（洛谷风格）：
+// 用户名颜色统一按「咕值」渲染（洛谷风格）：
 // 灰 0~99 / 蓝 100~119 / 绿 120~169 / 橙 170~229 / 红 230+；
 // 与 core/extra.js 的 guzhiLevel 保持一致。
 // 作弊者固定棕名，管理员（超管/高管/任一管理权限）固定紫名。
@@ -64,7 +64,7 @@ export function guzhiColorClass(guzhi) {
   return 'gray';
 }
 
-// 「藏紫」：管理员可开启 hide_purple，隐藏紫名与专属标签，改按估值颜色渲染。
+// 「藏紫」：管理员可开启 hide_purple，隐藏紫名与专属标签，改按咕值颜色渲染。
 export function userNameClass(user) {
   if (!user) return 'gray';
   if (user.is_cheater) return 'brown';
@@ -75,7 +75,7 @@ export function userNameClass(user) {
 export function userTag(user) {
   if (!user) return '';
   // 标签对所有拥有它的用户展示；「藏紫」只隐藏紫色管理身份与紫名，不隐藏标签，
-  // 标签颜色由 user.name_class 决定（藏紫后自然跟随估值颜色）。
+  // 标签颜色由 user.name_class 决定（藏紫后自然跟随咕值颜色）。
   return user.tag || '';
 }
 
