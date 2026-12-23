@@ -49,14 +49,18 @@ export function userLevel(user) {
 }
 
 // 用户名颜色统一按「估值（咕值）」渲染（洛谷风格）：
-// 灰 0~99 / 蓝 100~119 / 绿 120~169 / 橙 170~229 / 红 230+；
+// 灰 0~119 / 蓝 120~159 / 绿 160~209 / 橙 210~269 / 红 270+；
+// （随估值整体上涨上调过界限，与 core/extra.js 的 guzhiLevel 保持一致）
 // 作弊者固定棕名，管理员（超管/高管/任一管理权限）固定紫名。
+export const GUZHI_LEVELS = [
+  [120, '蓝', 'blue'],
+  [160, '绿', 'green'],
+  [210, '橙', 'orange'],
+  [270, '红', 'red'],
+];
 export function guzhiColorClass(guzhi) {
   const n = Number(guzhi) || 0;
-  if (n >= 230) return 'red';
-  if (n >= 170) return 'orange';
-  if (n >= 120) return 'green';
-  if (n >= 100) return 'blue';
+  for (let i = GUZHI_LEVELS.length - 1; i >= 0; i--) if (n >= GUZHI_LEVELS[i][0]) return GUZHI_LEVELS[i][2];
   return 'gray';
 }
 

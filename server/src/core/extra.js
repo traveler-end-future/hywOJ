@@ -204,7 +204,7 @@ function decay(value, last, floor = 0.6, halfDays = 180) {
   return Math.max(0, Math.round(value * Math.max(floor, Math.pow(0.5, (d - 30) / halfDays))));
 }
 export function guzhiLevel(total) {
-  const levels = [[0, '灰名', 'gz-gray'], [100, '蓝名', 'gz-blue'], [120, '绿名', 'gz-green'], [170, '橙名', 'gz-orange'], [230, '红名', 'gz-red']];
+  const levels = [[0, '灰名', 'gz-gray'], [120, '蓝名', 'gz-blue'], [160, '绿名', 'gz-green'], [210, '橙名', 'gz-orange'], [270, '红名', 'gz-red']];
   let cur = levels[0];
   for (const lv of levels) if (total >= lv[0]) cur = lv;
   return { name: cur[1], class: cur[2], min: cur[0] };

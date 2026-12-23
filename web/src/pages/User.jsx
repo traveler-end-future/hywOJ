@@ -321,9 +321,9 @@ export default function UserPage({ settings = false }) {
     {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无估值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
       <Card title="用户估值（咕值）" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
         <div className={`gz-total ${guzhi.level?.class || ''}`}>{guzhi.total ?? 0} <span className="gz-legend">/ 500 · {guzhi.level?.name || '灰名'}</span></div>
-        <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~99</span> ·
-          <span className="gz-blue">蓝名 100~119</span> · <span className="gz-green">绿名 120~169</span> ·
-          <span className="gz-orange">橙名 170~229</span> · <span className="gz-red">红名 230~500</span>；
+        <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~119</span> ·
+          <span className="gz-blue">蓝名 120~159</span> · <span className="gz-green">绿名 160~209</span> ·
+          <span className="gz-orange">橙名 210~269</span> · <span className="gz-red">红名 270~500</span>；
           作弊者固定棕名，管理成员默认紫名（可在个人设置开启「藏紫」改按估值颜色显示）。正常情况下每周重算一次。</p>
       </Card>
       <Card title="分项明细">

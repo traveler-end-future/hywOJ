@@ -35,6 +35,7 @@ export default function Admin() {
   const [loadErrors, setLoadErrors] = useState({});
   const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState({ users: [], total: 0 });
+  const [punishRows, setPunishRows] = useState([]);
   const [uq, setUq] = useState({ q: '', page: 1 });
   const [subs, setSubs] = useState({ submissions: [], total: 0 });
   const [discuss, setDiscuss] = useState({ posts: [], total: 0 });
@@ -105,7 +106,10 @@ export default function Admin() {
     setLoadErrors(prev => { if (!prev[t]) return prev; const next = { ...prev }; delete next[t]; return next; });
     try {
       if (t === 'overview') setOverview(await get('/admin/overview'));
-      if (t === 'users') setUsers(await get(`/admin/users?q=${encodeURIComponent(uq.q)}&page=${uq.page}`));
+      if (t === 'users') {
+        setUsers(await get(`/admin/users?q=${encodeURIComponent(uq.q)}&page=${uq.page}`));
+        try { setPunishRows((await get('/admin/punishments?limit=30')).rows || []); } catch { /* 记录读取失败不阻塞用户列表 */ }
+      }
       if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20`));
       if (t === 'submissions') { setSubs(await get(`/submissions?page=${sq.page}&vp=all`)); setJob(null); }
       if (t === 'discuss') setDiscuss(await get(`/discussions?page=${dq.page}`));
@@ -593,7 +597,7 @@ export default function Admin() {
               <td className="meta">{{ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' }[u.level]}</td>
               <td className="num">{u.rating}</td>
               <td className="num">{u.last_ip || '—'}{u.last_ip_lan ? <span className="tag grey" style={{ marginLeft: 5 }}>内网</span> : null}</td>
-              <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}</td>
+              <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}{u.is_cheater && <span className="tag red" style={{ marginLeft: 5 }}>作弊</span>}</td>
               <td><div className="row wrap">
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   setPermUser(u);
@@ -610,10 +614,37 @@ export default function Admin() {
                   if (days === null) return;
                   call(() => post(`/admin/users/${u.uid}/mute`, { days: days || 0, reason: '' }), '已禁言');
                 }}>禁言</button>}
+                {u.uid !== 1 && (u.is_cheater
+                  ? <button className="btn sm" onClick={async () => {
+                    const yes = await appConfirm(`撤销对 ${u.username} 的处罚？棕名会移除，信用分恢复满分（历史处罚记录保留）。`, { title: '撤销处罚', confirmText: '撤销处罚' });
+                    if (!yes) return;
+                    call(() => post(`/admin/users/${u.uid}/revoke`, {}), '已撤销处罚');
+                  }}>撤销处罚</button>
+                  : <button className="btn sm danger" onClick={async () => {
+                    const reason = await appPrompt('处罚用户', {
+                      text: `将 ${u.username} 标记为作弊者（棕名）并扣除 20 信用分，可填写处罚原因（可选）`,
+                      placeholder: '处罚原因（可选）', confirmText: '处罚',
+                    });
+                    if (reason === null) return;
+                    call(() => post(`/admin/users/${u.uid}/punish`, { reason }), '已处罚');
+                  }}>处罚</button>)}
               </div></td>
             </tr>)}</tbody>
           </table></div>}
           <Pager page={uq.page} size={PAGE_SIZE} total={users.total} onChange={page => { setUq(o => ({ ...o, page })); loadTab('users'); }} />
+        </Card>
+        <Card title="最近处罚记录" extra={<span className="meta">最近 {punishRows.length} 条</span>}>
+          {!punishRows.length ? <Empty text="暂无处罚记录" /> : <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>信用变化</th><th>原因</th><th>操作人</th></tr></thead>
+            <tbody>{punishRows.map(r => <tr key={r.id}>
+              <td className="meta">{r.created_at}</td>
+              <td><UserLink uid={r.uid} name={r.username || `UID ${r.uid}`} /></td>
+              <td>{r.action === 'revoke' ? <span className="tag green">撤销处罚</span> : <span className="tag red">处罚</span>}</td>
+              <td className="num">{r.credit_before} → {r.credit_after}</td>
+              <td>{r.reason || <span className="meta">—</span>}</td>
+              <td>{r.by_username || (r.by_uid ? `UID ${r.by_uid}` : '系统')}</td>
+            </tr>)}</tbody>
+          </table></div>}
         </Card>
         <Card title="批量 UID 操作">
           <div className="row wrap">

@@ -215,6 +215,15 @@ export function registerAdminRoutes(r) {
   r.post('/api/admin/users/:uid/ban', ctx => { needPerm(ctx, 'ticket'); banUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.banned !== false, ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/mute', ctx => { needPerm(ctx, 'ticket'); muteUser(ctx.user.uid, parseId(ctx, 'uid'), intOr(ctx.body.days), ctx.body.reason); return ok({ ok: true }); });
   r.post('/api/admin/users/:uid/punish', ctx => { needPerm(ctx, 'ticket'); punish(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.reason); return ok({ ok: true }); });
+  r.get('/api/admin/punishments', ctx => {
+    needPerm(ctx, 'ticket');
+    const limit = Math.min(100, Math.max(1, intOr(ctx.query.limit, 30)));
+    return ok({
+      rows: db.prepare(`SELECT p.*, u.username, u.nickname, b.username AS by_username
+        FROM punishments p LEFT JOIN users u ON u.uid=p.uid LEFT JOIN users b ON b.uid=p.by_uid
+        ORDER BY p.id DESC LIMIT ?`).all(limit),
+    });
+  });
   r.post('/api/admin/users/:uid/revoke', ctx => { needPerm(ctx, 'ticket'); revokePunish(ctx.user.uid, parseId(ctx, 'uid')); return ok({ ok: true }); });
 
   r.post('/api/admin/users/:uid/reset-password', ctx => {
