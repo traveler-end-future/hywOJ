@@ -117,7 +117,7 @@ export default function List() {
       </div>
     </Card>
 
-    {tab === 'desc' && <div className="grid cols-2">
+    {tab === 'desc' && <div className="grid list-info-layout">
       <Card title="题单说明">
         {list.description
           ? <div className="md"><Markdown text={list.description} /></div>

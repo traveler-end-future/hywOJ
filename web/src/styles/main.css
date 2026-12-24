@@ -404,6 +404,8 @@ html[data-sidebar-collapsed='true'] .nav-link { justify-content: center; padding
 .col { flex: 1; min-width: 0; }
 .grid { display: grid; gap: 16px; }
 .grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 题单详情：说明占主区，右侧信息栏约 1/4 且按内容高度显示（不拉到底） */
+.grid.list-info-layout { grid-template-columns: minmax(0, 1fr) minmax(220px, 25%); align-items: start; }
 .grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .spacer { height: 14px; }
@@ -793,6 +795,10 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .md a.mention.uc-purple { color: var(--ui-user-purple-color, #8E44AD); }
 /* Markdown 内的速写徽章：难度 ?[difficult](n) 与 预设标签 ?[tag](文本) */
 .md .diff, .md .tag { margin: 0 3px 0 0; vertical-align: 1px; }
+/* Markdown 表格：单元格不挤压换行，超出宽度时由外层容器横向滚动 */
+.md-table-wrap { max-width: 100%; overflow-x: auto; margin: 12px 0; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.md-table-wrap > table { width: max-content; min-width: 100%; max-width: none; margin: 0; }
+.md-table-wrap table th, .md-table-wrap table td { white-space: nowrap; }
 
 .sample { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
 .sample pre {
@@ -1071,6 +1077,7 @@ pre { tab-size: 4; -moz-tab-size: 4; }
 @media (max-width: 960px) {
   .grid.cols-4 { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .grid.cols-3 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .grid.list-info-layout { grid-template-columns: 1fr; }
   .split-edit { grid-template-columns: 1fr; }
   .sticky-side { position: static; }
 }
@@ -1417,6 +1424,7 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
   /* 概览统计 / 测试点等小卡片保持两列，不再全部堆成一列 */
   .grid.cols-4, .grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .grid.cols-2 { grid-template-columns: 1fr; }
+  .grid.list-info-layout { grid-template-columns: 1fr; }
   .stat-box { padding: 12px 6px; }
   .stat-box b { font-size: 22px; }
 
@@ -1453,7 +1461,6 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
   /* 题目页代码提交区与 Markdown 内容不产生横向溢出 */
   .md pre, .sample pre { font-size: 13px; line-height: 20px; }
   .list-desc { max-width: 100% !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-  .md table { display: block; max-width: 100%; overflow-x: auto; }
   .problem-page { min-width: 0; }
 
   /* 冬日绘版在手机上给画布更高的可视区域 */

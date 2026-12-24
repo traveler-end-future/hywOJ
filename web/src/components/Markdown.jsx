@@ -277,6 +277,9 @@ export function Markdown({ text = '', className = '', mentions = false, quickLin
         return `<a class="mention ${cls}" href="/user/${uid}">@${label}${tag}</a>`;
       });
     }
+    // 超出容器宽度的表格改由外层容器横向滚动，避免单元格被挤成竖排文字。
+    out = out.replace(/<table(\s[^>]*)?>/g, (m, attrs) => `<div class="md-table-wrap"><table${attrs || ''}>`)
+      .replace(/<\/table>/g, '</table></div>');
     return out;
   }, [text, mentions, quickLinks, users, links]);
 
