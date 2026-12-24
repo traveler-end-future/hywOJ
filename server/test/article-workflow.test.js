@@ -32,6 +32,7 @@ db.prepare("UPDATE problems SET domain='public' WHERE id IN (?,?)").run(p1, p2);
 db.prepare('UPDATE problems SET allow_solution=0 WHERE id=?').run(p2);
 
 test.after(() => {
+  for (const aid of created.articles) db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(aid);
   for (const aid of created.articles) db.prepare('DELETE FROM articles WHERE id=?').run(aid);
   for (const tid of created.tickets) {
     db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(tid);
@@ -154,4 +155,28 @@ test('关闭题解通道只禁止新投稿，已有题解仍可查看', () => {
   const list = listSolutions(p2, null);
   assert.equal(list.some(x => x.id === aid), true);
   assert.equal(getArticle(aid, null, { raw: true }).id, aid);
+});
+
+test('阅读量按登录用户计数，每人每天对同一文章最多贡献三次', () => {
+  const aid = createArticle(author, { title: `${tag} views`, content: 'x', category: 'travel' });
+  created.articles.push(aid);
+  const viewer = makeUser('viewer', 0);
+  const viewer2 = makeUser('viewer2', 0);
+  const views = () => db.prepare('SELECT views FROM articles WHERE id=?').get(aid).views;
+  // 匿名访问不贡献阅读量
+  for (let i = 0; i < 5; i++) getArticle(aid, null);
+  assert.equal(views(), 0);
+  // 同一登录用户同一天刷新/重复访问最多只加 3 次
+  for (let i = 0; i < 10; i++) getArticle(aid, viewer);
+  assert.equal(views(), 3);
+  // 其他用户正常贡献
+  getArticle(aid, viewer2);
+  assert.equal(views(), 4);
+  // raw=1（如编辑页读取）不计数
+  getArticle(aid, viewer2, { raw: true });
+  assert.equal(views(), 4);
+  // 次日重置该用户的每日上限
+  db.prepare("UPDATE article_view_daily SET day='2000-01-01' WHERE article_id=? AND uid=?").run(aid, viewer.uid);
+  getArticle(aid, viewer);
+  assert.equal(views(), 5);
 });

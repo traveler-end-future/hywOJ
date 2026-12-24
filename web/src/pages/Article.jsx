@@ -46,7 +46,7 @@ export default function Article() {
   }
 
   return <Card title={a.title} extra={<div className="row wrap">
-    <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at} · {a.views} 阅读</span>
+    <span className="meta" title="按登录用户统计，每人每天最多贡献 3 次阅读量"><UserLink uid={a.uid} name={a.username} /> · {a.created_at} · {a.views} 阅读</span>
     {canEdit && <a className="btn sm" href={`/article/${id}/edit`} target="_blank" rel="noreferrer">编辑</a>}
     {canRequest && <button className="btn sm primary" disabled={busy} onClick={requestAudit}>{busy ? '提交中…' : '申请审核'}</button>}
     {canEdit && <button className="btn sm danger" onClick={remove}>删除</button>}

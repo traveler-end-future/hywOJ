@@ -233,6 +233,11 @@ CREATE TABLE IF NOT EXISTS articles (
   views INTEGER DEFAULT 0, audit_status TEXT DEFAULT '', audit_uid INTEGER DEFAULT 0,
   audit_note TEXT DEFAULT '', audited_at TEXT DEFAULT '', domain TEXT DEFAULT 'public'
 );
+CREATE TABLE IF NOT EXISTS article_view_daily (
+  article_id INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL,
+  cnt INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (article_id, uid, day)
+);
 CREATE TABLE IF NOT EXISTS tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   uid INTEGER NOT NULL, username TEXT NOT NULL, kind TEXT NOT NULL,

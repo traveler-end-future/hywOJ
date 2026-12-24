@@ -211,6 +211,22 @@ export function listUserArticles(uid, viewer = null) {
   }).slice(0, 100);
 }
 
+// 阅读量按登录用户去重计数：每位用户每天对同一篇文章最多贡献 3 次阅读量。
+export const ARTICLE_VIEW_DAILY_LIMIT = 3;
+
+function recordArticleView(articleId, uid) {
+  if (!uid) return 0;
+  const day = nowStr().slice(0, 10);
+  return db.transaction(() => {
+    const row = db.prepare('SELECT cnt FROM article_view_daily WHERE article_id=? AND uid=? AND day=?').get(articleId, uid, day);
+    if ((Number(row?.cnt) || 0) >= ARTICLE_VIEW_DAILY_LIMIT) return 0;
+    db.prepare(`INSERT INTO article_view_daily(article_id,uid,day,cnt) VALUES(?,?,?,1)
+      ON CONFLICT(article_id,uid,day) DO UPDATE SET cnt=cnt+1`).run(articleId, uid, day);
+    db.prepare('UPDATE articles SET views=COALESCE(views,0)+1 WHERE id=?').run(articleId);
+    return 1;
+  })();
+}
+
 export function getArticle(id, user, { raw = false } = {}) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
@@ -220,7 +236,10 @@ export function getArticle(id, user, { raw = false } = {}) {
   const domain = normalizeArticleDomain(a.domain);
   if (domain === 'private' && !owner && !privileged) throw new ValueError('文章不可见');
   if (String(a.audit_status || '') === 'rejected' && !owner && !privileged) throw new ValueError('文章未通过审核');
-  if (!raw) db.prepare('UPDATE articles SET views=views+1 WHERE id=?').run(a.id);
+  if (!raw) {
+    const inc = recordArticleView(a.id, uid);
+    if (inc) a.views = (Number(a.views) || 0) + inc;
+  }
   return { ...a, domain, audit_status: String(a.audit_status || '') };
 }
 
@@ -266,6 +285,7 @@ export function deleteArticle(user, id) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
   if (Number(user.uid) !== Number(a.uid) && !hasPerm(user, 'solution') && !isSuperUser(user)) throw new ValueError('没有权限');
+  db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(a.id);
   db.prepare('DELETE FROM articles WHERE id=?').run(a.id);
   return true;
 }
@@ -590,6 +610,7 @@ export function adminBulkDelete(kind, ids) {
         db.prepare('DELETE FROM tickets WHERE id=?').run(id);
         count++;
       } else {
+        db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(id);
         const info = db.prepare('DELETE FROM articles WHERE id=?').run(id);
         if (info.changes) count++;
       }
