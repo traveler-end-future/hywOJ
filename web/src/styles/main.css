@@ -757,7 +757,10 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
   margin: 12px 0; padding: 8px 14px; color: var(--text-2); border-radius: 8px;
 }
 .md table { border-collapse: collapse; }
-.md th, .md td { border: 1px solid var(--border); padding: 6px 10px; }
+.md th, .md td { border: 1px solid var(--border); padding: 6px 10px; vertical-align: top; }
+.md th:not([align]), .md td:not([align]) { text-align: left; }
+.md th[align="center"], .md td[align="center"] { text-align: center; }
+.md th[align="right"], .md td[align="right"] { text-align: right; }
 .md img { max-width: 100%; }
 .md a.mention { font-weight: 600; text-decoration: none; padding: 0 2px; border-radius: 3px; }
 /* 用户名颜色统一按咕值渲染：灰 / 蓝 / 绿 / 橙 / 红，另加作弊者棕名、管理员紫名。
@@ -795,10 +798,22 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .md a.mention.uc-purple { color: var(--ui-user-purple-color, #8E44AD); }
 /* Markdown 内的速写徽章：难度 ?[difficult](n) 与 预设标签 ?[tag](文本) */
 .md .diff, .md .tag { margin: 0 3px 0 0; vertical-align: 1px; }
-/* Markdown 表格：单元格不挤压换行，超出宽度时由外层容器横向滚动 */
+/* Markdown 表格：单元格不挤压换行，超出宽度时由外层容器横向滚动；默认按内容宽度左对齐，不强行撑满 */
 .md-table-wrap { max-width: 100%; overflow-x: auto; margin: 12px 0; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
-.md-table-wrap > table { width: max-content; min-width: 100%; max-width: none; margin: 0; }
+.md-table-wrap > table { width: max-content; max-width: none; margin: 0; }
 .md-table-wrap table th, .md-table-wrap table td { white-space: nowrap; }
+/* ::cute-table{...} 可爱表格容器：圆角边框包裹，表宽撑满容器 */
+.md .cute-table {
+  margin: 14px 0; max-width: 100%; overflow-x: auto; padding: 2px 4px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+}
+.md .cute-table .md-table-wrap { margin: 8px 0; overflow: visible; max-width: none; }
+.md .cute-table .md-table-wrap > table { min-width: 100%; }
+.md .cute-table th:first-child, .md .cute-table td:first-child { border-left: 0; }
+.md .cute-table th:last-child, .md .cute-table td:last-child { border-right: 0; }
+.md .cute-table thead tr:first-child th { border-top: 0; }
+.md .cute-table tbody tr:last-child td { border-bottom: 0; }
 
 .sample { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
 .sample pre {

@@ -120,7 +120,7 @@ export default function List() {
     {tab === 'desc' && <div className="grid list-info-layout">
       <Card title="题单说明">
         {list.description
-          ? <div className="md"><Markdown text={list.description} /></div>
+          ? <div className="md"><Markdown text={list.description} mentions quickLinks /></div>
           : <p className="meta" style={{ margin: 0 }}>这份题单还没有简介。</p>}
       </Card>
       <Card title="题单信息">

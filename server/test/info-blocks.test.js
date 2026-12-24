@@ -32,3 +32,20 @@ test('代码块内不解析折叠框，落单收尾标记被忽略', () => {
   const outside = out.split('```').slice(2).join('```');
   assert.equal(outside.includes('::::'), false);
 });
+
+test('cute-table 容器包裹表格并支持样式后缀与省略收尾', () => {
+  const src = '::cute-table{tuack}\n| a | b |\n| --- | --- |\n| 1 | 2 |\n::\n后文';
+  const out = transformInfoBlocks(src);
+  assert.match(out, /<div class="cute-table cute-tuack">/);
+  assert.match(out, /\| a \| b \|/);
+  assert.match(out, /后文/);
+  assert.equal((out.match(/<\/div>/g) || []).length, 1);
+  const noClose = transformInfoBlocks('::cute-table\n| c | d |\n| --- | --- |\n| 3 | 4 |\n\n正文段落');
+  assert.match(noClose, /<div class="cute-table">/);
+  assert.match(noClose, /\| 3 \| 4 \|/);
+  assert.match(noClose, /正文段落/);
+  assert.equal((noClose.match(/<\/div>/g) || []).length, 1);
+  // 代码块里的 ::cute-table 不解析
+  const inCode = transformInfoBlocks('```md\n::cute-table\n| x | y |\n::\n```');
+  assert.equal(inCode.includes('<div class="cute-table"'), false);
+});

@@ -6,6 +6,8 @@ function esc(s) {
 const INFO_OPEN_RE = /^:{4,}info\[([^\]]*)\](?:\{([A-Za-z,]*)\})?\s*$/i;
 const INFO_ANY_RE = /^:{4,}info\[[^\]]*\](?:\{[A-Za-z,]*\})?\s*$/i;
 const CLOSE_RE = /^:{3,}\s*$/;
+const CUTE_OPEN_RE = /^::cute-table(?:\{([^}]*)\})?\s*$/i;
+const CUTE_CLOSE_RE = /^:{2,}\s*$/;
 const FENCE_RE = /^\s*(```|~~~)/;
 
 function transformLines(lines, start, end) {
@@ -25,6 +27,52 @@ function transformLines(lines, start, end) {
       continue;
     }
     if (inFence) { out.push(raw); i++; continue; }
+
+    // 可爱表格容器 ::cute-table{variant} ... ::
+    const cute = CUTE_OPEN_RE.exec(trimmed);
+    if (cute) {
+      const variant = String(cute[1] || '').replace(/[^A-Za-z0-9_-]+/g, '');
+      const start = i + 1;
+      let j = start;
+      let fence3 = '';
+      for (; j < end; j++) {
+        const t = lines[j].trim();
+        const f3 = FENCE_RE.exec(lines[j]);
+        if (f3) {
+          if (!fence3) fence3 = f3[1];
+          else if (t.startsWith(fence3)) fence3 = '';
+          continue;
+        }
+        if (!fence3 && CUTE_CLOSE_RE.test(t)) break;
+      }
+      let bodyEnd;
+      let next;
+      if (j < end) {
+        bodyEnd = j;
+        next = j + 1;
+      } else {
+        // 忘了写收尾 :: 时只吞掉紧随其后的那张表格（含中间空行），不吞后文
+        let k = start;
+        while (k < end) {
+          const cur = lines[k].trim();
+          if (cur.startsWith('|')) { k++; continue; }
+          if (cur === '') {
+            let t = k + 1;
+            while (t < end && lines[t].trim() === '') t++;
+            if (t < end && lines[t].trim().startsWith('|')) { k = t; continue; }
+          }
+          break;
+        }
+        bodyEnd = k;
+        next = k;
+      }
+      const cls = `cute-table${variant ? ` cute-${variant}` : ''}`;
+      out.push(`<div class="${cls}">`, '');
+      for (const l of transformLines(lines, start, bodyEnd)) out.push(l);
+      out.push('', '</div>');
+      i = next;
+      continue;
+    }
 
     const m = INFO_OPEN_RE.exec(trimmed);
     if (m) {
@@ -69,7 +117,7 @@ function transformLines(lines, start, end) {
 
 export function transformInfoBlocks(md) {
   const src = String(md ?? '');
-  if (!src.includes('::::')) return src;
+  if (!src.includes('::::') && !/::cute-table/i.test(src)) return src;
   const lines = src.replace(/\r\n/g, '\n').split('\n');
   return transformLines(lines, 0, lines.length).join('\n');
 }
