@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Empty, UserLink, LoadError, DifficultyTag, TagPill } from '../components/Common.jsx';
+import { Card, Empty, Loading, UserLink, LoadError, DifficultyTag, TagPill, StatusTag } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 
 const RULE_LABELS = {
@@ -20,6 +20,7 @@ export default function Contest() {
   const { cid } = useParams();
   const { me, toast } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'desc';
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [board, setBoard] = useState(null);
@@ -32,6 +33,13 @@ export default function Contest() {
   const [rejudgePid, setRejudgePid] = useState('');
   const [rules, setRules] = useState([]);
   const [tagColors, setTagColors] = useState({});
+  const [hackTargets, setHackTargets] = useState([]);
+  const [hacks, setHacks] = useState([]);
+  const [hackInputs, setHackInputs] = useState({});
+  const [hackBusy, setHackBusy] = useState(0);
+  const [hackTick, setHackTick] = useState(0);
+  const [subData, setSubData] = useState(null);
+  const [subPage, setSubPage] = useState(1);
 
   const reloadMgr = useCallback(() => {
     if (data?.signup?.can_manage) {
@@ -61,6 +69,40 @@ export default function Contest() {
     get(`/contests/${cid}/standings${vpMode ? '?vp=1' : ''}`).then(setBoard).catch(() => {});
   }, [cid, vpMode]);
 
+  useEffect(() => {
+    if (activeTab !== 'hack' || !data?.hack?.enabled) return;
+    get(`/contests/${cid}/hack-targets`).then(r => setHackTargets(r.targets || [])).catch(() => {});
+    get(`/contests/${cid}/hacks`).then(r => setHacks(r.hacks || [])).catch(() => {});
+  }, [cid, activeTab, data?.hack?.enabled, hackTick]);
+
+  useEffect(() => {
+    if (activeTab !== 'submissions' || !data?.signup?.can_manage) return;
+    setSubData(null);
+    get(`/submissions?contest_id=${cid}&vp=all&page=${subPage}`).then(setSubData).catch(() => setSubData({ submissions: [], total: 0 }));
+  }, [cid, activeTab, subPage, data?.signup?.can_manage]);
+
+  async function hackAction(sid) {
+    if (!hackInputs[sid]?.trim()) return toast('请填写 Hack 输入（stdin）', 'error');
+    setHackBusy(sid);
+    try {
+      const r = await post(`/contests/${cid}/hack`, { sid, input_data: hackInputs[sid] });
+      toast(`${r.message}（${r.delta > 0 ? '+' : ''}${r.delta} 分）`, r.verdict === 'success' ? 'success' : 'error');
+      setHackInputs(prev => ({ ...prev, [sid]: '' }));
+      setHackTick(t => t + 1);
+      load();
+      loadBoard();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setHackBusy(0); }
+  }
+
+  async function toggleHackOpen(open) {
+    try {
+      const r = await post(`/contests/${cid}/hack-open`, { open });
+      toast(r.message || '已更新', 'success');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
   async function signupAction(action, body = {}) {
     try { const r = await post(`/contests/${cid}/${action}`, body); toast(r.message || '操作成功', 'success'); }
     catch (e) { toast(e.message, 'error'); }
@@ -89,6 +131,8 @@ export default function Contest() {
   const ruleLabel = ruleInfo?.label || RULE_LABELS[data.settings?.rule] || data.settings?.rule;
 
   const TABS = [['desc', '简介'], ['problems', '题目列表'], ['rank', '排行榜']];
+  if (data.hack?.enabled) TABS.push(['hack', 'Hack']);
+  if (canManage) TABS.push(['submissions', '提交记录']);
   if (canManage) TABS.push(['manage', '管理']);
   const want = searchParams.get('tab') || 'desc';
   const tab = TABS.some(([k]) => k === want) ? want : 'desc';
@@ -243,6 +287,75 @@ export default function Contest() {
         </div>
       </Card>)}
     </>}
+
+    {tab === 'hack' && data.hack?.enabled && <>
+      <Card title="Hack 规则" extra={canManage && <button className={`btn sm ${data.hack.open ? 'danger' : 'primary'}`}
+        onClick={() => toggleHackOpen(!data.hack.open)}>{data.hack.open ? '关闭 Hack 阶段' : '开放 Hack 阶段'}</button>}>
+        <div className="rulebox">
+          <b>参照 Codeforces：</b>选手可在提交页「锁定」自己的通过提交（锁题后本场比赛内该题不能再提交）；
+          比赛结束或管理成员开放 Hack 阶段后，全部通过提交自动锁定。<br />
+          只有已锁定的提交可被 Hack：查看其代码并提供一组输入，系统用该题另一条已通过的提交（优先出题人）作为标准答案；
+          若目标代码运行出错或输出不符 → <span style={{ color: 'var(--success, #16a34a)', fontWeight: 600 }}>Hack 成功</span>，
+          发起者 +{data.settings?.hack_success_score ?? 100} 分、目标提交作废；输出正确 →
+          <span style={{ color: 'var(--danger)', fontWeight: 600 }}> Hack 失败</span>，发起者 -{data.settings?.hack_fail_penalty ?? 50} 分。
+          不能 Hack 自己的提交，同一人对同一提交只能 Hack 一次，输入不超过 4KB。
+        </div>
+        {canManage && <div className="meta" style={{ marginTop: 8 }}>当前 Hack 阶段：{data.hack.open ? '已开放' : '未开放（比赛结束后自动开放）'}</div>}
+        {!me && <div className="warnbox" style={{ marginTop: 8 }}>请先登录后再发起 Hack。</div>}
+        {me && !data.hack.available && <div className="warnbox" style={{ marginTop: 8 }}>{data.hack.reason || '当前不可进行 Hack'}</div>}
+      </Card>
+      <Card title={`可 Hack 的提交（${hackTargets.length}）`}>
+        {hackTargets.length ? hackTargets.map(t => (
+          <div key={t.id} className="card tight" style={{ marginBottom: 10 }}>
+            <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+              <b>提交 #{t.id} · 题目 {letterOf(t.problem_id)} (#{t.problem_id}) · <UserLink uid={t.uid} name={t.username} /></b>
+              <span className="meta">{t.created_at} · <Link to={`/submission/${t.id}`}>查看代码 →</Link></span>
+            </div>
+            {me && Number(me.uid) !== Number(t.uid) && data.hack.available && <>
+              <label className="field" style={{ marginTop: 8 }}><span>Hack 输入（stdin）</span>
+                <textarea className="input" rows={3} style={{ fontFamily: 'monospace' }} placeholder="输入一组能让该代码出错的数据"
+                  value={hackInputs[t.id] || ''} onChange={e => setHackInputs(prev => ({ ...prev, [t.id]: e.target.value }))} /></label>
+              <button className="btn sm danger" disabled={hackBusy === t.id} onClick={() => hackAction(t.id)}>
+                {hackBusy === t.id ? '运行评测中…' : '发起 Hack'}</button>
+            </>}
+            {me && Number(me.uid) === Number(t.uid) && <div className="meta" style={{ marginTop: 6 }}>这是你自己的提交，不能 Hack 自己。</div>}
+          </div>
+        )) : <Empty text="暂无可被 Hack 的提交（需提交者锁定或比赛结束自动锁定）" />}
+      </Card>
+      <Card title={`Hack 记录（${hacks.length}）`}>
+        {hacks.length ? <div className="table-wrap"><table className="tbl">
+          <thead><tr><th>ID</th><th>发起者</th><th>目标提交</th><th>题目</th><th>结果</th><th>分数</th><th>时间</th></tr></thead>
+          <tbody>{hacks.map(h => <tr key={h.id}>
+            <td className="num">#{h.id}</td><td>{h.hacker_name}</td>
+            <td><Link to={`/submission/${h.sid}`}>#{h.sid}</Link></td>
+            <td>{letterOf(h.problem_id)} (#{h.problem_id})</td>
+            <td><span className={`tag ${h.verdict === 'success' ? 'green' : 'red'}`}>{h.verdict === 'success' ? '成功' : '失败'}</span></td>
+            <td className="num">{h.delta > 0 ? `+${h.delta}` : h.delta}</td>
+            <td className="meta">{h.created_at}</td>
+          </tr>)}</tbody>
+        </table></div> : <Empty text="暂无 Hack 记录" />}
+      </Card>
+    </>}
+
+    {tab === 'submissions' && canManage && <Card title="本赛提交记录" extra={<span className="meta">共 {subData?.total || 0} 条</span>}>
+      {subData === null ? <Loading /> : subData.submissions?.length ? <div className="table-wrap"><table className="tbl">
+        <thead><tr><th>编号</th><th>用户</th><th>题目</th><th>状态</th><th className="hide-sm">得分</th><th className="hide-sm">语言</th><th className="hide-sm">提交时间</th></tr></thead>
+        <tbody>{subData.submissions.map(s => <tr key={s.id}>
+          <td className="num"><Link to={`/submission/${s.id}`}>#{s.id}</Link></td>
+          <td><UserLink uid={s.uid} name={s.username} /></td>
+          <td>{letterOf(s.problem_id)} (#{s.problem_id})</td>
+          <td><StatusTag value={s.status} /></td>
+          <td className="num hide-sm">{s.score}</td>
+          <td className="meta hide-sm">{s.language}</td>
+          <td className="meta hide-sm">{s.created_at}</td>
+        </tr>)}</tbody>
+      </table></div> : <Empty text="本场比赛暂无提交" />}
+      {subData && subData.total > 20 && <div className="row wrap" style={{ marginTop: 10, justifyContent: 'center' }}>
+        <button className="btn sm" disabled={subPage <= 1} onClick={() => setSubPage(p => p - 1)}>上一页</button>
+        <span className="meta">第 {subPage} / {Math.ceil(subData.total / 20)} 页</span>
+        <button className="btn sm" disabled={subPage * 20 >= subData.total} onClick={() => setSubPage(p => p + 1)}>下一页</button>
+      </div>}
+    </Card>}
 
     {tab === 'manage' && canManage && <Card title="比赛管理">
       <div className="meta" style={{ marginBottom: 10 }}>管理组成员<b>不能报名参赛</b>，但可查看选手提交与完整排行榜、按赛题重测，并把作弊选手本场总分改为 <b>-1</b>（自动棕名、排到最底）。</div>

@@ -11,6 +11,7 @@ import { autoSettleRatings } from '../core/contests.js';
 import { ipStats, recalcAllGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
+import { adminBulkDelete } from '../core/content.js';
 
 // 敏感词管理：任何管理成员（含仅持单项权限的管理员）可用。
 function needAdminUser(ctx) {
@@ -301,7 +302,28 @@ export function registerAdminRoutes(r) {
   });
   r.del('/api/admin/uid-bans/:id', ctx => { needPerm(ctx, 'ticket'); db.prepare('DELETE FROM uid_bans WHERE id=?').run(parseId(ctx, 'id')); return ok({ ok: true }); });
 
-  r.get('/api/admin/audits', ctx => { needPerm(ctx, 'solution'); return ok({ articles: db.prepare("SELECT id,uid,username,title,category,problem_id,created_at FROM articles WHERE audit_status='pending' ORDER BY id DESC").all() }); });
+  r.get('/api/admin/audits', ctx => {
+    needPerm(ctx, 'solution');
+    return ok({
+      articles: db.prepare("SELECT id,uid,username,title,category,problem_id,created_at FROM articles WHERE audit_status='pending' ORDER BY id DESC").all(),
+      all: db.prepare("SELECT id,uid,username,title,category,problem_id,domain,audit_status,views,created_at FROM articles ORDER BY id DESC LIMIT 100").all(),
+    });
+  });
+  // 批量删除讨论 / 工单 / 专栏文章 / 提交（按对应管理权限校验）。
+  r.post('/api/admin/bulk-delete', async ctx => {
+    const kind = String(ctx.body?.kind || '');
+    const ids = Array.isArray(ctx.body?.ids) ? ctx.body.ids : [];
+    const need = { discussion: 'discuss', ticket: 'ticket', article: 'solution', submission: 'submit' }[kind];
+    if (!need) fail('不支持的类型', 400);
+    needPerm(ctx, need);
+    if (kind === 'submission') {
+      const { deleteSubmission } = await import('../core/judge.js');
+      let count = 0;
+      for (const id of ids.slice(0, 500)) if (deleteSubmission(parseInt(id, 10), { silent: true })) count++;
+      return ok({ count });
+    }
+    return ok({ count: adminBulkDelete(kind, ids) });
+  });
 
   r.get('/api/admin/snapshots', ctx => {
     needPerm(ctx, 'backup');

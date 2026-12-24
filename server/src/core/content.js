@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
-import { hasPerm, canManage, notify, userRow, manageGuard, userLevel, isSuperUser } from '../auth.js';
+import { hasPerm, hasAnyPerm, canManage, notify, userRow, manageGuard, userLevel, isSuperUser } from '../auth.js';
 import { getPoll, createPoll } from './polls.js';
 import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
@@ -153,11 +153,34 @@ export function updatePost(user, id, data) {
 }
 
 // ---------- Columns ----------
-export function listArticles({ category = '', q = '', page = 1, size = 20, includeHidden = false, user = null } = {}) {
+export const ARTICLE_CATEGORY_LABELS = {
+  personal: '个人记录', solution: '题解', algorithm: '算法·理论',
+  engineering: '科技·工程', travel: '游记', other: '其他',
+};
+const ARTICLE_DOMAINS = ['public', 'link', 'private'];
+export function normalizeArticleDomain(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (s === 'hidden') return 'private';
+  return ARTICLE_DOMAINS.includes(s) ? s : 'public';
+}
+function validateSolutionProblem(user, problemId) {
+  const pid = intOr(problemId);
+  if (pid <= 0) throw new ValueError('题解必须指定题目编号');
+  const p = db.prepare('SELECT id,domain,owner_uid,allow_solution FROM problems WHERE id=?').get(pid);
+  const visible = p && (p.domain === 'public' || p.domain === 'link' ||
+    (user && (hasPerm(user, 'problem') || Number(user.uid) === Number(p.owner_uid))));
+  if (!visible) throw new ValueError('关联题目不存在或不可见');
+  if (!Number(p.allow_solution)) throw new ValueError('该题未开放题解通道，不能提交题解（可在题目编辑中开启）');
+  return pid;
+}
+
+export function listArticles({ category = '', q = '', page = 1, size = 20, includeHidden = false, user = null, uid = 0 } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
-  const where = ["COALESCE(audit_status,'') IN ('','approved')"]; const args = [];
+  // 只有审核通过且公开的文章进入专栏列表；仅链接 / 隐藏只能通过链接直接访问。
+  const where = ["COALESCE(audit_status,'')='approved'"]; const args = [];
   if (!includeHidden) where.push("domain='public'");
   if (category) { where.push('category=?'); args.push(category); }
+  if (intOr(uid)) { where.push('uid=?'); args.push(intOr(uid)); }
   if (q) { where.push('(title LIKE ? OR content LIKE ?)'); args.push(`%${q}%`, `%${q}%`); }
   // 比赛进行中（含 VP）：题解列表里也不展示涉及赛题的文章。
   const hiddenIds = contestHiddenProblemIds(user);
@@ -181,7 +204,7 @@ export function listUserArticles(uid, viewer = null) {
     FROM articles WHERE uid=? ORDER BY id DESC`).all(target);
   return rows.filter(a => {
     if (self || mgr) return true;
-    if (!['', 'approved'].includes(String(a.audit_status || ''))) return false;
+    if (String(a.audit_status || '') !== 'approved') return false;
     if (a.domain === 'private') return false;
     if (a.category === 'solution' && intOr(a.problem_id) && hidden.has(Number(a.problem_id))) return false;
     return true;
@@ -191,12 +214,14 @@ export function listUserArticles(uid, viewer = null) {
 export function getArticle(id, user, { raw = false } = {}) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
-  const owner = user && Number(user.uid) === Number(a.uid);
-  const mgr = user && (hasPerm(user, 'solution'));
-  if (!owner && !mgr && a.audit_status === 'pending') throw new ValueError('文章审核中');
-  if (!owner && !mgr && a.domain === 'private') throw new ValueError('文章不可见');
+  const uid = Number(user?.uid) || 0;
+  const owner = !!uid && uid === Number(a.uid);
+  const privileged = !!user && (hasPerm(user, 'solution') || hasAnyPerm(user) || isSuperUser(user));
+  const domain = normalizeArticleDomain(a.domain);
+  if (domain === 'private' && !owner && !privileged) throw new ValueError('文章不可见');
+  if (String(a.audit_status || '') === 'rejected' && !owner && !privileged) throw new ValueError('文章未通过审核');
   if (!raw) db.prepare('UPDATE articles SET views=views+1 WHERE id=?').run(a.id);
-  return a;
+  return { ...a, domain, audit_status: String(a.audit_status || '') };
 }
 
 export function createArticle(user, data) {
@@ -204,12 +229,13 @@ export function createArticle(user, data) {
   const content = String(data.content || '').trim().slice(0, 500000);
   if (!title || !content) throw new ValueError('标题和内容不能为空');
   assertNoSensitive(user, title, content);
-  const category = ['solution', 'travel', 'other'].includes(data.category) ? data.category : 'other';
-  const solution = category === 'solution' && intOr(data.problem_id);
-  const status = solution && !hasPerm(user, 'solution') ? 'pending' : 'approved';
+  const category = Object.prototype.hasOwnProperty.call(ARTICLE_CATEGORY_LABELS, data.category) ? data.category : 'other';
+  const pid = category === 'solution' ? validateSolutionProblem(user, data.problem_id) : 0;
+  // 新文章默认未推荐（题解默认审核中）；需在文章页「申请审核」生成审核工单，管理员通过后才进专栏区/题解区。
+  const status = category === 'solution' ? 'pending' : '';
+  const domain = normalizeArticleDomain(data.domain);
   const info = db.prepare('INSERT INTO articles(uid,username,category,problem_id,title,content,created_at,updated_at,audit_status,domain) VALUES(?,?,?,?,?,?,?,?,?,?)')
-    .run(user.uid, user.username, category, intOr(data.problem_id), title, content, nowStr(), nowStr(), status, data.domain === 'private' ? 'private' : 'public');
-  if (status === 'pending') notify(1, 'ticket', '新题解待审核', title, `/article/${info.lastInsertRowid}`, user.uid, user.username);
+    .run(user.uid, user.username, category, pid, title, content, nowStr(), nowStr(), status, domain);
   return Number(info.lastInsertRowid);
 }
 
@@ -217,19 +243,29 @@ export function updateArticle(user, id, patch) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
   if (Number(user.uid) !== Number(a.uid) && !hasPerm(user, 'solution')) throw new ValueError('没有权限');
+  const category = patch.category !== undefined
+    ? (Object.prototype.hasOwnProperty.call(ARTICLE_CATEGORY_LABELS, patch.category) ? patch.category : 'other')
+    : a.category;
+  let pid = 0;
+  if (category === 'solution') {
+    pid = validateSolutionProblem(user, patch.problem_id !== undefined ? patch.problem_id : a.problem_id);
+  }
   const title = patch.title !== undefined ? String(patch.title).trim().slice(0, 200) : a.title;
   const content = patch.content !== undefined ? String(patch.content).trim().slice(0, 500000) : a.content;
   if (!title || !content) throw new ValueError('标题和内容不能为空');
   assertNoSensitive(user, title, content);
-  db.prepare('UPDATE articles SET title=?,content=?,updated_at=?,domain=? WHERE id=?')
-    .run(title, content, nowStr(), patch.domain !== undefined ? (patch.domain === 'private' ? 'private' : 'public') : a.domain, a.id);
+  const domain = patch.domain !== undefined ? normalizeArticleDomain(patch.domain) : normalizeArticleDomain(a.domain);
+  // 内容或分类改动后回到未推荐状态（题解回到审核中），需要重新申请审核。
+  const status = category === 'solution' ? 'pending' : '';
+  db.prepare("UPDATE articles SET category=?,problem_id=?,title=?,content=?,domain=?,audit_status=?,audit_uid=0,audit_note='',audited_at='',updated_at=? WHERE id=?")
+    .run(category, pid, title, content, domain, status, nowStr(), a.id);
   return true;
 }
 
 export function deleteArticle(user, id) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
-  if (Number(user.uid) !== Number(a.uid) && Number(user.uid) !== 1) throw new ValueError('没有权限');
+  if (Number(user.uid) !== Number(a.uid) && !hasPerm(user, 'solution') && !isSuperUser(user)) throw new ValueError('没有权限');
   db.prepare('DELETE FROM articles WHERE id=?').run(a.id);
   return true;
 }
@@ -238,10 +274,47 @@ export function auditArticle(user, id, approve, note = '') {
   if (!hasPerm(user, 'solution')) throw new ValueError('只有题解审核员可以操作');
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
+  if (Number(user.uid) === Number(a.uid)) throw new ValueError('不能审核自己发布的文章，请由其他审核员处理');
   db.prepare("UPDATE articles SET audit_status=?,audit_uid=?,audit_note=?,audited_at=? WHERE id=?")
     .run(approve ? 'approved' : 'rejected', user.uid, String(note).slice(0, 500), nowStr(), a.id);
-  notify(a.uid, 'system', `题解${approve ? '已通过' : '被驳回'}`, String(note).slice(0, 300), `/article/${a.id}`, user.uid, user.username);
+  const label = ARTICLE_CATEGORY_LABELS[a.category] || '文章';
+  if (approve) notify(a.uid, 'system', `${label}《${a.title}》已通过审核`, `审核员：${user.username}；已推荐展示。`, `/article/${a.id}`, user.uid, user.username);
+  else notify(a.uid, 'system', `${label}《${a.title}》未通过审核`, `审核员：${user.username}；理由：${String(note || '').slice(0, 300) || '未填写'}`, `/article/${a.id}`, user.uid, user.username);
   return true;
+}
+
+// 作者为自己的文章申请审核：状态置为审核中，并生成一条审核工单（管理员在工单里通过/驳回）。
+export function requestArticleAudit(user, id) {
+  const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
+  if (!a) throw new ValueError('文章不存在');
+  if (Number(user.uid) !== Number(a.uid) && !hasAnyPerm(user) && !isSuperUser(user)) throw new ValueError('只能为自己的文章申请审核');
+  if (String(a.audit_status || '') === 'approved') throw new ValueError('这篇已经通过审核了');
+  const exist = db.prepare("SELECT id FROM tickets WHERE kind='article' AND article_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(a.id);
+  if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
+  const label = ARTICLE_CATEGORY_LABELS[a.category] || '文章';
+  const title = `专栏审核 #${a.id}《${a.title}》`;
+  const content = `申请审核${label}《${a.title}》。\n\n- 文章链接：/article/${a.id}\n- 分类：${label}\n- 作者：${a.username}\n\n审核通过后会进入${a.category === 'solution' ? '题目页的题解区' : '专栏区'}推荐展示。`;
+  let tid = 0;
+  db.transaction(() => {
+    db.prepare("UPDATE articles SET audit_status='pending' WHERE id=?").run(a.id);
+    tid = createTicket(user, { kind: 'article', title, content, article_id: a.id });
+  })();
+  return tid;
+}
+
+export function listSolutions(pid, viewer = null) {
+  const problemId = intOr(pid);
+  const rows = db.prepare(`SELECT id,uid,username,title,views,created_at,audit_status,domain
+    FROM articles WHERE category='solution' AND problem_id=? AND audit_status='approved' AND domain<>'private'
+    ORDER BY views DESC,id DESC LIMIT 200`).all(problemId);
+  const out = rows.map(r => ({ ...r, audit_status: 'approved' }));
+  if (viewer) {
+    const mine = db.prepare(`SELECT id,uid,username,title,views,created_at,audit_status,domain
+      FROM articles WHERE category='solution' AND problem_id=? AND uid=? AND audit_status IN ('pending','rejected')
+      ORDER BY id DESC LIMIT 50`).all(problemId, viewer.uid);
+    for (const r of mine) if (!out.some(x => x.id === r.id)) out.push({ ...r, mine: true });
+  }
+  return out;
 }
 
 // ---------- Tickets ----------
@@ -323,10 +396,15 @@ export function createTicket(user, data) {
     const pending = db.prepare("SELECT 1 FROM tickets WHERE uid=? AND kind='tag' AND status IN ('open','processing') LIMIT 1").get(user.uid);
     if (pending) throw new ValueError('你已有待处理的标签申请工单，请处理完成后再提交');
   }
+  let muteDays = intOr(data.mute_days);
+  if (kind === 'mute') {
+    if (data.mute_days === undefined || data.mute_days === null || data.mute_days === '') muteDays = 7;
+    if (!Number.isInteger(muteDays) || muteDays < 0 || muteDays > 30) throw new ValueError('自请禁言天数需在 0 ~ 30 之间（0 为永久）');
+  }
   const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(user.uid, user.username, kind, kind === 'contest' ? 0 : intOr(data.problem_id),
       kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
-      permItems, String(data.improve_item || '').slice(0, 100), tagItem, intOr(data.article_id), intOr(data.mute_days), intOr(data.parent_id));
+      permItems, String(data.improve_item || '').slice(0, 100), tagItem, intOr(data.article_id), muteDays, intOr(data.parent_id));
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);
   notifyMentions(content, 'ticket', `工单提及：${title}`, `/ticket/${info.lastInsertRowid}`, user);
   return Number(info.lastInsertRowid);
@@ -485,6 +563,41 @@ export function deleteTicket(user, id) {
   return true;
 }
 
+// 管理端批量删除内容（讨论 / 工单 / 专栏文章）：按管理员已有对应权限直接删除，不受管理链限制。
+export function adminBulkDelete(kind, ids) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(v => Number(v)).filter(v => Number.isInteger(v) && v > 0))].slice(0, 500);
+  if (!list.length) throw new ValueError('请至少选择一条内容');
+  if (!['discussion', 'ticket', 'article'].includes(kind)) throw new ValueError('不支持的内容类型');
+  let count = 0;
+  db.transaction(() => {
+    for (const id of list) {
+      if (kind === 'discussion') {
+        const post = db.prepare('SELECT id,poll_id FROM discussions WHERE id=?').get(id);
+        if (!post) continue;
+        if (post.poll_id) {
+          db.prepare('DELETE FROM poll_votes WHERE poll_id=?').run(post.poll_id);
+          db.prepare('DELETE FROM poll_options WHERE poll_id=?').run(post.poll_id);
+          db.prepare('DELETE FROM polls WHERE id=?').run(post.poll_id);
+        }
+        db.prepare('DELETE FROM discussion_replies WHERE post_id=?').run(id);
+        db.prepare('DELETE FROM discussions WHERE id=?').run(id);
+        count++;
+      } else if (kind === 'ticket') {
+        const t = db.prepare('SELECT id FROM tickets WHERE id=?').get(id);
+        if (!t) continue;
+        db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(id);
+        db.prepare('UPDATE tickets SET parent_id=0 WHERE parent_id=?').run(id);
+        db.prepare('DELETE FROM tickets WHERE id=?').run(id);
+        count++;
+      } else {
+        const info = db.prepare('DELETE FROM articles WHERE id=?').run(id);
+        if (info.changes) count++;
+      }
+    }
+  })();
+  return count;
+}
+
 // ---------- Problem sets ----------
 export function listProblemLists(user, { page = 1, size = 50 } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 50)));
@@ -492,7 +605,14 @@ export function listProblemLists(user, { page = 1, size = 50 } = {}) {
   const uid = user?.uid || 0;
   const total = db.prepare(`SELECT COUNT(*) n FROM problem_lists WHERE ${where}`).get(uid).n;
   const rows = db.prepare(`SELECT * FROM problem_lists WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(uid, s, (p - 1) * s);
-  return { total, page: p, size: s, lists: rows.map(l => ({ ...l, count: db.prepare('SELECT COUNT(*) n FROM problem_list_items WHERE list_id=?').get(l.id).n })) };
+  const doneStmt = user ? db.prepare(`SELECT COUNT(DISTINCT i.problem_id) n FROM problem_list_items i
+    JOIN (SELECT DISTINCT problem_id FROM submissions WHERE uid=? AND status='AC') s ON s.problem_id=i.problem_id
+    WHERE i.list_id=?`) : null;
+  return { total, page: p, size: s, lists: rows.map(l => ({
+    ...l,
+    count: db.prepare('SELECT COUNT(*) n FROM problem_list_items WHERE list_id=?').get(l.id).n,
+    ...(doneStmt ? { done: doneStmt.get(user.uid, l.id).n } : {}),
+  })) };
 }
 
 export function getProblemList(user, id) {

@@ -3,6 +3,9 @@ import { listContests, getContest, createContest, updateContest, deleteContest, 
 import { hasPerm, isSuperUser } from '../auth.js';
 import { db } from '../db.js';
 import { contestMetaHidden } from '../core/contestHide.js';
+import {
+  contestHackAvailable, autoLockFinished, lockSubmission, listHackTargets, listHacks, setHackOpen, performHack,
+} from '../core/hacks.js';
 
 function requireContestManager(ctx, ct) {
   const u = needLogin(ctx);
@@ -24,6 +27,9 @@ export function registerContestRoutes(r) {
 
   r.get('/api/contests/:cid', ctx => {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
+    // 比赛结束或开放 Hack 阶段后自动锁定本赛全部 AC 提交。
+    try { autoLockFinished(ct); } catch { /* ignore */ }
+    const [hackAvailable, hackReason] = contestHackAvailable(ct, ctx.user);
     const s = contestSettings(ct);
     const vp = ctx.user ? activeVp(ct.id, ctx.user.uid) : null;
     const canManage = isContestManagerView(ctx.user, ct);
@@ -56,6 +62,10 @@ export function registerContestRoutes(r) {
       contest: publicContest(ct), settings: s, problems, owner_name: owner?.username || '', hide_problem_meta: hideMeta,
       phase: contestPhase(ct), vp: vp ? { id: vp.id, start_at: vp.start_at, end_at: vp.end_at } : null,
       editable, signup: signupInfo,
+      hack: {
+        enabled: !!ct.hack_enabled, open: !!ct.hack_open,
+        available: !!hackAvailable, reason: hackReason || '',
+      },
     });
   });
 
@@ -168,35 +178,36 @@ export function registerContestRoutes(r) {
 
   r.get('/api/contests/:cid/hacks', ctx => {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
-    return ok({ hacks: db.prepare('SELECT id,problem_id,sid,hacker_uid,hacker_name,verdict,delta,created_at FROM hacks WHERE contest_id=? ORDER BY id DESC LIMIT 200').all(ct.id) });
+    return ok({ hacks: listHacks(ct.id) });
   });
   r.get('/api/contests/:cid/hack-targets', ctx => {
     const ct = getContest(ctx.user, parseId(ctx, 'cid'));
-    if (!ct.hack_enabled) return ok({ targets: [] });
-    const targets = db.prepare("SELECT id,uid,username,problem_id,status FROM submissions WHERE contest_id=? AND status='AC' AND locked=1 ORDER BY id DESC LIMIT 200").all(ct.id);
-    return ok({ targets });
+    return ok({ targets: listHackTargets(ct) });
   });
-  r.post('/api/contests/:cid/hack', ctx => {
+  // 管理成员开放 / 关闭 Hack 阶段（开放后无需等比赛结束即可 Hack）。
+  r.post('/api/contests/:cid/hack-open', ctx => {
+    const ct = getContest(ctx.user, parseId(ctx, 'cid'));
+    requireContestManager(ctx, ct);
+    const open = ctx.body.open !== undefined ? !!ctx.body.open : !!ctx.body.value;
+    setHackOpen(ct.id, open);
+    return ok({ ok: true, message: open ? '已开放 Hack 阶段' : '已关闭 Hack 阶段', open });
+  });
+  // 锁定本人某次 AC 提交（供 Hack）；锁定后本场比赛内不能再提交该题。
+  r.post('/api/contests/:cid/submissions/:sid/lock', ctx => {
+    const u = needLogin(ctx);
+    const ct = getContest(u, parseId(ctx, 'cid'));
+    const sid = parseId(ctx, 'sid');
+    const sub = db.prepare('SELECT contest_id FROM submissions WHERE id=?').get(sid);
+    if (!sub || Number(sub.contest_id) !== Number(ct.id)) fail('提交不存在或不属于本场比赛', 404);
+    return ok(lockSubmission(u, sid));
+  });
+  r.post('/api/contests/:cid/hack', async ctx => {
     const u = needLogin(ctx);
     const ct = getContest(u, parseId(ctx, 'cid'));
     if (!ct.hack_enabled) fail('本场比赛未启用 Hack', 403);
     const sid = parseInt(ctx.body.sid, 10);
-    const input = String(ctx.body.input || '').slice(0, 100000);
-    if (!sid || !input) fail('请选择目标提交并提供输入数据', 400);
-    const target = db.prepare('SELECT * FROM submissions WHERE id=? AND contest_id=?').get(sid, ct.id);
-    if (!target) fail('目标提交不存在', 404);
-    if (Number(target.uid) === Number(u.uid)) fail('不能 Hack 自己的提交', 400);
-    return runOnInputHack(ctx, ct, u, target, input);
+    if (!sid) fail('请选择目标提交', 400);
+    const input = ctx.body.input_data !== undefined ? ctx.body.input_data : ctx.body.input;
+    return ok(await performHack(ct, u, sid, input));
   });
-}
-
-async function runOnInputHack(ctx, ct, user, target, input) {
-  const { runOnInput } = await import('../core/judge.js');
-  const code = ctx.body.code || '';
-  const result = await runOnInput(code, target.language, input);
-  const verdict = result.status === 'AC' || result.status === 'OK' ? 'success' : 'fail';
-  const delta = verdict === 'success' ? (ct.hack_success_score || 100) : -(ct.hack_fail_penalty || 50);
-  db.prepare('INSERT INTO hacks(contest_id,problem_id,sid,hacker_uid,hacker_name,input_data,verdict,jury_status,target_status,delta,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-    .run(ct.id, target.problem_id, target.id, user.uid, user.username, input, verdict, '', '', delta, new Date().toISOString().slice(0, 19).replace('T', ' '));
-  return ok({ verdict, delta });
 }

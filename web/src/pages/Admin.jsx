@@ -7,6 +7,7 @@ import { ticketKindLabel, ticketStatusInfo } from '../tickets.js';
 import PaintAdminTools from './PaintAdmin.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
+import { ARTICLE_CAT_LABEL, AUDIT_LABELS } from '../articleMeta.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
@@ -47,6 +48,10 @@ export default function Admin() {
   const [subRange, setSubRange] = useState('');
   const [subBatchBusy, setSubBatchBusy] = useState(false);
   const [audits, setAudits] = useState([]);
+  const [auditsAll, setAuditsAll] = useState([]);
+  const [tkSel, setTkSel] = useState([]);
+  const [discSel, setDiscSel] = useState([]);
+  const [artSel, setArtSel] = useState([]);
   const [probs, setProbs] = useState({ problems: [], total: 0 });
   const [quotes, setQuotes] = useState([]);
   const [allLists, setAllLists] = useState([]);
@@ -67,6 +72,8 @@ export default function Admin() {
   const [ownerTarget, setOwnerTarget] = useState('');
   const [pq, setPq] = useState({ q: '', page: 1, size: 20, domain: '', difficulty: '' });
   const [sandbox, setSandbox] = useState(null);
+  const [judgePaused, setJudgePaused] = useState({ global: false, problems: [], contests: [] });
+  const [pauseForm, setPauseForm] = useState({ scope: 'problem', target: '', on: '1' });
   const [judgeNodes, setJudgeNodes] = useState([]);
   const [judgeLocal, setJudgeLocal] = useState(null);
   const [nodeForm, setNodeForm] = useState({ id: 0, name: '', url: '', token: '', priority: 0, max_concurrent: 0, enabled: true });
@@ -115,13 +122,19 @@ export default function Admin() {
       }
       if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20`));
       if (t === 'submissions') { setSubs(await get(`/submissions?page=${sq.page}&vp=all`)); setJob(null); }
-      if (t === 'discuss') setDiscuss(await get(`/discussions?page=${dq.page}`));
-      if (t === 'audits') setAudits((await get('/admin/audits')).articles || []);
+      if (t === 'discuss') { setDiscSel([]); setDiscuss(await get(`/discussions?page=${dq.page}`)); }
+      if (t === 'audits') {
+        const r = await get('/admin/audits');
+        setAudits(r.articles || []);
+        setAuditsAll(r.all || []);
+        setArtSel([]);
+      }
       if (t === 'sandbox') {
         setSandbox(await get('/admin/sandbox'));
         const jn = await get('/admin/judge-nodes');
         setJudgeNodes(jn.nodes || []);
         setJudgeLocal(jn.local || null);
+        try { setJudgePaused(await get('/admin/judge/paused')); } catch { /* ignore */ }
       }
       if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
@@ -132,7 +145,7 @@ export default function Admin() {
       if (t === 'problems') await loadProblems();
       if (t === 'lists') setAllLists((await get('/admin/problem-lists')).lists || []);
       if (t === 'contests') setCtList(await get('/contests?page=1&size=100'));
-      if (t === 'tickets') setTkList(await get(`/tickets?status=${encodeURIComponent(tkStatus)}&page=${tkPage}&size=30`));
+      if (t === 'tickets') { setTkSel([]); setTkList(await get(`/tickets?status=${encodeURIComponent(tkStatus)}&page=${tkPage}&size=30`)); }
       if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
       if (t === 'security') {
@@ -252,6 +265,18 @@ export default function Admin() {
   if (!isAdmin) return <Card><div className="empty">你没有权限访问管理面板。</div></Card>;
 
   const call = async (fn, msg) => { try { await fn(); toast(msg || '操作成功', 'success'); loadTab(tab); } catch (e) { toast(e.message, 'error'); } };
+  const canBulkTicket = !!(me?.perms?.ticket || me?.level === 'super');
+  const canBulkDiscuss = !!(me?.perms?.discuss || me?.level === 'super');
+  const canBulkArticle = !!(me?.perms?.solution || me?.level === 'super');
+  async function bulkDelete(kind, ids, reload) {
+    if (!ids.length) return;
+    if (!(await appConfirm(`删除选中的 ${ids.length} 条${kind === 'ticket' ? '工单' : kind === 'discussion' ? '讨论' : '文章'}？该操作不可撤销。`, { title: '批量删除', danger: true, confirmText: '删除' }))) return;
+    try {
+      const r = await post('/admin/bulk-delete', { kind, ids });
+      toast(`已删除 ${r.count || 0} 条`, 'success');
+      reload();
+    } catch (e) { toast(e.message, 'error'); }
+  }
 
   // 提交与重测：未手动勾选时，用提交编号范围驱动批量操作。
   const subRangeText = subRange.trim();
@@ -402,6 +427,7 @@ export default function Admin() {
       </Card>}
 
       {tab === 'tickets' && <Card title="工单管理" extra={<div className="row wrap">
+        {canBulkTicket && tkSel.length > 0 && <button className="btn sm danger" onClick={() => bulkDelete('ticket', tkSel, () => { setTkSel([]); loadTab('tickets'); })}>删除选中（{tkSel.length}）</button>}
         <select className="select" style={{ width: 130 }} value={tkStatus}
           onChange={e => { setTkStatus(e.target.value); setTkPage(1); setTimeout(() => loadTab('tickets'), 0); }}>
           <option value="">全部状态</option>
@@ -411,9 +437,14 @@ export default function Admin() {
         <button className="btn sm" onClick={() => loadTab('tickets')}>刷新</button>
       </div>}>
         <div className="table-wrap"><table className="tbl">
-          <thead><tr><th style={{ width: 64 }}>编号</th><th>标题</th><th style={{ width: 120 }}>类型</th>
+          <thead><tr>{canBulkTicket && <th style={{ width: 34 }}><input type="checkbox"
+            checked={tkList.tickets?.length > 0 && tkList.tickets.every(t => tkSel.includes(t.id))}
+            onChange={e => setTkSel(e.target.checked ? (tkList.tickets || []).map(t => t.id) : [])} /></th>}
+            <th style={{ width: 64 }}>编号</th><th>标题</th><th style={{ width: 120 }}>类型</th>
             <th style={{ width: 90 }}>状态</th><th style={{ width: 130 }}>提交者</th><th style={{ width: 160 }}>时间</th><th style={{ width: 80 }}>操作</th></tr></thead>
           <tbody>{tkList.tickets?.map(t => <tr key={t.id}>
+            {canBulkTicket && <td><input type="checkbox" checked={tkSel.includes(t.id)}
+              onChange={e => setTkSel(prev => e.target.checked ? [...new Set([...prev, t.id])] : prev.filter(x => x !== t.id))} /></td>}
             <td className="num meta">#{t.id}</td>
             <td><Link to={`/ticket/${t.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{t.title}</Link></td>
             <td className="meta">{ticketKindLabel(t.kind)}</td>
@@ -640,6 +671,15 @@ export default function Admin() {
                   if (days === null) return;
                   call(() => post(`/admin/users/${u.uid}/mute`, { days: days || 0, reason: '' }), '已禁言');
                 }}>禁言</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={async () => {
+                  const pw = await appPrompt('重置密码', {
+                    text: `为 ${u.username} 设置新密码（6~64 位）；重置后其所有登录会话会失效`,
+                    placeholder: '新密码（6~64 位）', confirmText: '重置密码',
+                  });
+                  if (pw === null) return;
+                  if (pw.length < 6 || pw.length > 64) return toast('密码长度需 6~64 位', 'error');
+                  call(() => post(`/admin/users/${u.uid}/reset-password`, { password: pw }), '密码已重置');
+                }}>重置密码</button>}
                 {u.uid !== 1 && (u.is_cheater
                   ? <button className="btn sm success" onClick={async () => {
                     const yes = await appConfirm(`撤销对 ${u.username} 的处罚？棕名会移除，信用分恢复满分（历史处罚记录保留）。`, { title: '撤销处罚', confirmText: '撤销处罚' });
@@ -823,11 +863,19 @@ export default function Admin() {
         </Card>
       </>}
 
-      {tab === 'discuss' && <Card title="讨论管理" extra={<button className="btn sm" onClick={() => loadTab('discuss')}>刷新</button>}>
+      {tab === 'discuss' && <Card title="讨论管理" extra={<div className="row wrap">
+        {canBulkDiscuss && discSel.length > 0 && <button className="btn sm danger" onClick={() => bulkDelete('discussion', discSel, () => { setDiscSel([]); loadTab('discuss'); })}>删除选中（{discSel.length}）</button>}
+        <button className="btn sm" onClick={() => loadTab('discuss')}>刷新</button>
+      </div>}>
         <p className="meta">版块可在下拉框直接修改（改为题目版会询问题号）；置顶/删除操作后留在本面板。</p>
         <div className="table-wrap"><table className="tbl">
-          <thead><tr><th>ID</th><th>版块</th><th>标题</th><th>作者</th><th>操作</th></tr></thead>
+          <thead><tr>{canBulkDiscuss && <th style={{ width: 34 }}><input type="checkbox"
+            checked={discuss.posts?.length > 0 && discuss.posts.every(p => discSel.includes(p.id))}
+            onChange={e => setDiscSel(e.target.checked ? (discuss.posts || []).map(p => p.id) : [])} /></th>}
+            <th>ID</th><th>版块</th><th>标题</th><th>作者</th><th>操作</th></tr></thead>
           <tbody>{discuss.posts?.map(p => <tr key={p.id}>
+            {canBulkDiscuss && <td><input type="checkbox" checked={discSel.includes(p.id)}
+              onChange={e => setDiscSel(prev => e.target.checked ? [...new Set([...prev, p.id])] : prev.filter(x => x !== p.id))} /></td>}
             <td>{p.id}</td>
             <td>{me?.perms?.discuss || me?.level === 'super' ? <select className="select" style={{ padding: '3px 6px', fontSize: 13, maxWidth: 120 }}
               value={p.board} onChange={async e => {
@@ -854,17 +902,38 @@ export default function Admin() {
         <Pager page={dq.page} size={PAGE_SIZE} total={discuss.total} onChange={page => { setDq(o => ({ ...o, page })); setTimeout(() => loadTab('discuss'), 0); }} />
       </Card>}
 
-      {tab === 'audits' && <Card title="待审题解">
-        {!loaded.audits ? <Loading /> : audits.length ? audits.map(a => <div key={a.id} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-          <div className="col"><Link to={`/article/${a.id}`}>{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at}</div></div>
-          <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>
-          <button className="btn sm" onClick={async () => {
-            const note = await appPrompt('驳回题解', { text: '填写驳回理由（可选）', placeholder: '理由（可选）', confirmText: '驳回' });
-            if (note === null) return;
-            call(() => post(`/articles/${a.id}/audit`, { approve: false, note: note || '' }), '已驳回');
-          }}>驳回</button>
-        </div>) : <Empty text="没有待审题解" />}
-      </Card>}
+      {tab === 'audits' && <>
+        <Card title="待审专栏 / 题解">
+          {!loaded.audits ? <Loading /> : audits.length ? audits.map(a => <div key={a.id} className="row wrap" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+            <div className="col"><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer">{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {ARTICLE_CAT_LABEL[a.category] || a.category} · {a.created_at}</div></div>
+            <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>
+            <button className="btn sm" onClick={async () => {
+              const note = await appPrompt('驳回题解', { text: '填写驳回理由（可选）', placeholder: '理由（可选）', confirmText: '驳回' });
+              if (note === null) return;
+              call(() => post(`/articles/${a.id}/audit`, { approve: false, note: note || '' }), '已驳回');
+            }}>驳回</button>
+          </div>) : <Empty text="没有待审题解" />}
+        </Card>
+        <Card title="全部专栏文章" extra={canBulkArticle && artSel.length > 0 ? <button className="btn sm danger" onClick={() => bulkDelete('article', artSel, () => { setArtSel([]); loadTab('audits'); })}>删除选中（{artSel.length}）</button> : <span className="meta">最近 100 篇</span>}>
+          {!loaded.audits ? <Loading /> : auditsAll.length ? <div className="table-wrap"><table className="tbl">
+            <thead><tr>{canBulkArticle && <th style={{ width: 34 }}><input type="checkbox"
+              checked={auditsAll.length > 0 && auditsAll.every(a => artSel.includes(a.id))}
+              onChange={e => setArtSel(e.target.checked ? auditsAll.map(a => a.id) : [])} /></th>}
+              <th>ID</th><th>标题</th><th>分类</th><th>作者</th><th>审核</th><th>可见性</th><th>时间</th></tr></thead>
+            <tbody>{auditsAll.map(a => <tr key={a.id}>
+              {canBulkArticle && <td><input type="checkbox" checked={artSel.includes(a.id)}
+                onChange={e => setArtSel(prev => e.target.checked ? [...new Set([...prev, a.id])] : prev.filter(x => x !== a.id))} /></td>}
+              <td className="num">#{a.id}</td>
+              <td><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer">{a.title}</Link></td>
+              <td className="meta">{ARTICLE_CAT_LABEL[a.category] || a.category}</td>
+              <td className="meta"><UserLink uid={a.uid} name={a.username} /></td>
+              <td><span className={`tag ${a.audit_status === 'approved' ? 'green' : a.audit_status === 'pending' ? 'orange' : a.audit_status === 'rejected' ? 'red' : 'grey'}`}>{AUDIT_LABELS[a.audit_status || ''] || a.audit_status}</span></td>
+              <td className="meta">{a.domain === 'public' ? '公开' : a.domain === 'link' ? '仅链接' : a.domain === 'private' ? '隐藏' : a.domain}</td>
+              <td className="meta">{a.created_at}</td>
+            </tr>)}</tbody>
+          </table></div> : <Empty text="暂无文章" />}
+        </Card>
+      </>}
 
       {tab === 'sandbox' && <div>
         <Card title="评测沙箱" extra={<button className="btn sm" onClick={() => call(() => get('/admin/sandbox-bench').then(r => setSandbox({ ...sandbox, checks: r.checks })), '自检完成')}>运行自检</button>}>
@@ -879,8 +948,39 @@ export default function Admin() {
               <button className="btn" onClick={() => call(() => post('/admin/judge/pause', { paused: true }), '评测已暂停')}>暂停评测</button>
               <button className="btn primary" onClick={() => call(() => post('/admin/judge/pause', { paused: false }), '评测已恢复')}>恢复评测</button>
               <button className="btn danger" onClick={() => call(() => post('/admin/judge/stop', {}), '已强制停止')}>强制停止全部</button>
+              <span className="meta">全站评测：{judgePaused.global ? '已暂停' : '正常'}</span>
             </div>
             {sandbox.checks && <div className="rulebox" style={{ marginTop: 10 }}>{sandbox.checks.map(c => `${c.name}: ${c.ok ? 'OK' : '×'}`).join(' · ')}</div>}
+            <div className="divider" />
+            <h3 style={{ marginTop: 0 }}>按题目 / 比赛暂停评测</h3>
+            <p className="meta" style={{ marginTop: 0 }}>暂停后该题目/比赛的新提交会被拒绝且不产生提交记录；已入队提交不受影响。</p>
+            <div className="row wrap">
+              <select className="select" style={{ width: 110 }} value={pauseForm.scope} onChange={e => setPauseForm(f => ({ ...f, scope: e.target.value }))}>
+                <option value="problem">按题目</option><option value="contest">按比赛</option>
+              </select>
+              <input className="input" type="number" min="1" placeholder={pauseForm.scope === 'problem' ? '题目 ID' : '比赛 ID'}
+                style={{ width: 120 }} value={pauseForm.target} onChange={e => setPauseForm(f => ({ ...f, target: e.target.value }))} />
+              <select className="select" style={{ width: 110 }} value={pauseForm.on} onChange={e => setPauseForm(f => ({ ...f, on: e.target.value }))}>
+                <option value="1">暂停评测</option><option value="0">恢复评测</option>
+              </select>
+              <button className="btn primary" onClick={() => call(async () => {
+                await post('/admin/judge/pause-target', { scope: pauseForm.scope, target: Number(pauseForm.target), on: pauseForm.on === '1' });
+                setPauseForm(f => ({ ...f, target: '' }));
+              }, '已执行')}>执行</button>
+            </div>
+            {(judgePaused.problems?.length > 0 || judgePaused.contests?.length > 0) && <div className="table-wrap" style={{ marginTop: 10 }}><table className="tbl">
+              <thead><tr><th>对象</th><th>名称</th><th>操作</th></tr></thead>
+              <tbody>
+                {(judgePaused.problems || []).map(p => <tr key={`p${p.id}`}>
+                  <td>题目 #{p.id}</td><td>{p.title}</td>
+                  <td><button className="btn sm" onClick={() => call(() => post('/admin/judge/pause-target', { scope: 'problem', target: p.id, on: false }), '已恢复')}>恢复</button></td>
+                </tr>)}
+                {(judgePaused.contests || []).map(c => <tr key={`c${c.id}`}>
+                  <td>比赛 #{c.id}</td><td>{c.title}</td>
+                  <td><button className="btn sm" onClick={() => call(() => post('/admin/judge/pause-target', { scope: 'contest', target: c.id, on: false }), '已恢复')}>恢复</button></td>
+                </tr>)}
+              </tbody>
+            </table></div>}
           </>}
         </Card>
         <Card title="远程评测节点" extra={<div className="row wrap" style={{ gap: 6 }}>

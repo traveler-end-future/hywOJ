@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { get, post } from '../api.js';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, UserLink, MdEditor, Pager, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { ticketKindLabel, ticketStatusInfo, TICKET_STATUS, permissionLabel } from '../tickets.js';
-import { appConfirm } from '../alert.js';
+import { appConfirm, appPrompt } from '../alert.js';
 
 export default function Ticket() {
   const { id } = useParams();
+  const nav = useNavigate();
   const { me, toast } = useApp();
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -81,10 +82,27 @@ export default function Ticket() {
         try { const r = await post(`/tickets/${id}/approve-publish`, {}); toast(r.message, 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
       }}>通过公开申请</button>}
-      {t.kind === 'article' && me?.perms?.solution && <button className="btn sm primary" onClick={async () => {
-        try { await post(`/tickets/${id}/approve-article`, {}); toast('已通过审核', 'success'); load(); }
+      {t.kind === 'mute' && canManageTicket && ['open', 'processing'].includes(t.status) && <button className="btn sm primary" onClick={async () => {
+        try { const r = await post(`/tickets/${id}/approve-mute`, {}); toast(r.message || '已批准', 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
-      }}>通过文章审核</button>}
+      }}>批准自请禁言</button>}
+      {(Number(me?.uid) === Number(t.uid) || canManageTicket) && <button className="btn sm danger" onClick={async () => {
+        if (!(await appConfirm(`删除工单 #${t.id}？工单回复会一并删除。`, { title: '删除工单', danger: true, confirmText: '删除' }))) return;
+        try { await del(`/tickets/${id}`); toast('工单已删除', 'success'); nav('/tickets'); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>删除</button>}
+      {t.kind === 'article' && me?.perms?.solution && t.status !== 'done' && t.status !== 'rejected' && <>
+        <button className="btn sm primary" onClick={async () => {
+          try { const r = await post(`/tickets/${id}/approve-article`, { approve: true, note }); toast(r.message || '已通过审核', 'success'); setNote(''); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>通过文章审核</button>
+        <button className="btn sm danger" onClick={async () => {
+          const reason = await appPrompt('驳回文章审核', { text: '填写驳回理由（会通知作者，可选）', placeholder: '驳回理由（可选）', confirmText: '驳回' });
+          if (reason === null) return;
+          try { const r = await post(`/tickets/${id}/approve-article`, { approve: false, note: reason || note || '' }); toast(r.message || '已驳回', 'success'); setNote(''); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>驳回文章审核</button>
+      </>}
     </div>}>
       {canManageTicket && <div className="row wrap" style={{ marginBottom: 12 }}>
         <input className="input" style={{ flex: 1, minWidth: 200, maxWidth: 420 }} maxLength={500}

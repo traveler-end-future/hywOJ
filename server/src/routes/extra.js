@@ -9,6 +9,7 @@ import { hasPerm, isSuperUser, userRow, userNameClass, userTag, userLevel, getPe
 // 权限 key → 中文名，管理名单展示用。
 const PERM_NAME = Object.fromEntries(PERMISSIONS.map(p => [p.key, p.name]));
 import { publicUser } from '../core/users.js';
+import { muteUser } from '../core/users.js';
 import {
   renameSelf, adminRenameUser, deactivate, punishments, usersWithIp, uidBulk,
   calcGuzhi, ensureGuzhi, guzhiRank, ratingHistory, userPracticeStats, contestSolutionBlock,
@@ -144,6 +145,21 @@ export function registerExtraRoutes(r) {
     if (!okay) fail(msg, 400);
     return ok({ message: msg });
   });
+  // 批准自请禁言工单：按工单内的天数（0 为永久）对申请人禁言。
+  r.post('/api/tickets/:id/approve-mute', ctx => {
+    needPerm(ctx, 'ticket');
+    const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
+    if (!t || t.kind !== 'mute') fail('工单不存在或不是自请禁言工单', 400);
+    if (Number(ctx.user.uid) === Number(t.uid)) fail('不能审批自己的自请禁言工单', 400);
+    if (!['open', 'processing'].includes(t.status)) fail('该工单已经处理完毕', 400);
+    const days = Math.max(0, Math.min(30, intOr(t.mute_days, 7)));
+    muteUser(ctx.user.uid, t.uid, days, `本人申请禁言（工单 #${t.id}）`);
+    const msg = days ? `已批准自请禁言 ${days} 天。` : '已批准自请永禁。';
+    db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)')
+      .run(t.id, ctx.user.uid, ctx.user.username, msg, nowStr());
+    db.prepare("UPDATE tickets SET status='done',updated_at=? WHERE id=?").run(nowStr(), t.id);
+    return ok({ message: msg });
+  });
   r.post('/api/tickets/:id/approve-publish', ctx => {
     needPerm(ctx, 'problem');
     const [okay, msg] = approvePublishTicket(parseId(ctx, 'id'), ctx.user);
@@ -154,9 +170,15 @@ export function registerExtraRoutes(r) {
     needPerm(ctx, 'solution');
     const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
     if (!t || !intOr(t.article_id)) fail('工单未指定文章', 400);
-    auditArticle(ctx.user, t.article_id, true, ctx.body.note || '');
-    db.prepare("UPDATE tickets SET status='done',updated_at=? WHERE id=?").run(nowStr(), t.id);
-    return ok({ ok: true });
+    if (!['open', 'processing'].includes(t.status)) fail('该工单已经处理完毕', 400);
+    const approve = ctx.body?.approve !== false;
+    const note = String(ctx.body?.note || '').trim().slice(0, 500);
+    auditArticle(ctx.user, t.article_id, approve, note);
+    const msg = approve ? '审核通过，内容已推荐展示。' : `审核驳回：${note || '未填写理由'}`;
+    db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)')
+      .run(t.id, ctx.user.uid, ctx.user.username, msg, nowStr());
+    db.prepare('UPDATE tickets SET status=?,updated_at=? WHERE id=?').run(approve ? 'done' : 'rejected', nowStr(), t.id);
+    return ok({ ok: true, message: msg });
   });
 
   // ---------- Problem list maintenance ----------

@@ -6,6 +6,7 @@ import hljs from 'highlight.js/lib/common';
 import 'katex/dist/katex.min.css';
 import { get } from '../api.js';
 import { DIFFICULTY_LEVELS, difficultyByLevel } from '../difficulty.js';
+import { transformInfoBlocks } from '../infoBlocks.js';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -264,7 +265,8 @@ export function Markdown({ text = '', className = '', mentions = false, quickLin
         return `[${info.text}](${info.url})`;
       }));
     }
-    let out = DOMPurify.sanitize(parseWithMath(src));
+    // 洛谷风格 ::::info[标题]{open} 折叠框（放在 marked 之前，内部 Markdown/公式仍会解析）。
+    let out = DOMPurify.sanitize(parseWithMath(transformInfoBlocks(src)));
     if (mentions && users && users.size) {
       // marked renders "@[name](/user/12)" as '@<a href="/user/12">name</a>'.
       out = out.replace(/@?<a href="\/user\/(\d+)">([^<]*)<\/a>/g, (full, uid, label) => {

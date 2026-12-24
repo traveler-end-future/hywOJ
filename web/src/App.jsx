@@ -122,6 +122,7 @@ function loaderKeyForPath(pathname) {
   if (pathname === '/discuss/new') return '/discuss-new';
   if (/^\/discussion\/\d+\/edit$/.test(pathname)) return '/discussion-edit';
   if (pathname === '/article/new') return '/article-new';
+  if (/^\/article\/\d+\/edit$/.test(pathname)) return '/article-new';
   if (pathname === '/lists/new' || /^\/list\/\d+\/edit$/.test(pathname)) return '/list-edit';
   if (pathname === '/teams/new' || /^\/team\/\d+\/edit$/.test(pathname)) return '/team-edit';
   // 团队讨论的发布页/详情页各自一个 chunk，别落到 /team 上。
@@ -593,6 +594,7 @@ export default function App() {
                     <Route path="/articles" element={<Articles />} />
                     <Route path="/article/new" element={<ArticleEdit />} />
                     <Route path="/article/:id" element={<Article />} />
+                    <Route path="/article/:id/edit" element={<ArticleEdit />} />
                     <Route path="/tickets" element={<Tickets />} />
                     <Route path="/tickets/new" element={<TicketEdit />} />
                     <Route path="/ticket/:id" element={<Ticket />} />

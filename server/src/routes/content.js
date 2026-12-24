@@ -3,6 +3,7 @@ import {
   listDiscussions, getDiscussion, createDiscussion, replyDiscussion, pinDiscussion,
   moveDiscussion, deleteDiscussion, deleteReply, updatePost,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
+  requestArticleAudit, listSolutions,
   listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
   ticketAuthorEditAvailable, updateTicketByAuthor,
   linkChildTicket, unlinkChildTicket,
@@ -32,7 +33,7 @@ export function registerContentRoutes(r) {
   r.get('/api/articles', ctx => {
     const u = ctx.user;
     const mgr = u && (Number(u.uid) === 1 || hasPerm(u, 'solution'));
-    return ok(listArticles({ category: ctx.query.category, q: ctx.query.q, page: ctx.query.page, size: 20, includeHidden: !!ctx.query.all && !!mgr, user: u }));
+    return ok(listArticles({ category: ctx.query.category, q: ctx.query.q, uid: ctx.query.uid, page: ctx.query.page, size: 20, includeHidden: !!ctx.query.all && !!mgr, user: u }));
   });
   r.get('/api/articles/:id', async ctx => {
     const id = parseId(ctx, 'id');
@@ -46,6 +47,11 @@ export function registerContentRoutes(r) {
   r.post('/api/articles', ctx => { const u = needLogin(ctx); return ok({ id: createArticle(u, ctx.body) }, { status: 201 }); });
   r.put('/api/articles/:id', ctx => { const u = needLogin(ctx); updateArticle(u, parseId(ctx, 'id'), ctx.body); return ok({ ok: true }); });
   r.del('/api/articles/:id', ctx => { const u = needLogin(ctx); deleteArticle(u, parseId(ctx, 'id')); return ok({ ok: true }); });
+  // 作者申请审核：状态置为审核中并生成专栏/题解审核工单。
+  r.post('/api/articles/:id/request-audit', ctx => {
+    const u = needLogin(ctx);
+    return ok({ ticket_id: requestArticleAudit(u, parseId(ctx, 'id')) }, { status: 201 });
+  });
   r.post('/api/articles/:id/audit', ctx => {
     needPerm(ctx, 'solution');
     auditArticle(ctx.user, parseId(ctx, 'id'), ctx.body.approve !== false, ctx.body.note);

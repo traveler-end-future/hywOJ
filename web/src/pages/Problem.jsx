@@ -39,6 +39,9 @@ export default function Problem() {
   const [busy, setBusy] = useState(false);
   const [submitState, setSubmitState] = useState(null);
   const [contestInfo, setContestInfo] = useState(null);
+  const [sols, setSols] = useState(null);
+  const [solLoading, setSolLoading] = useState(false);
+  const [solError, setSolError] = useState('');
   const allowedLangs = contestInfo?.settings?.allowed_langs || [];
   const visibleLangs = allowedLangs.length
     ? LANG_OPTIONS.filter(([k]) => allowedLangs.includes(k))
@@ -63,7 +66,15 @@ export default function Problem() {
     return get(`/problems/${pid}`).then(r => { setP(r); setLoadError(null); }).catch(e => { setP(null); setLoadError(e); });
   };
   useEffect(() => { load(); }, [pid]);
-  useEffect(() => { setSubmitState(null); }, [pid]);
+  useEffect(() => { setSubmitState(null); setSols(null); setSolError(''); }, [pid]);
+  async function loadSolutions() {
+    setSolLoading(true); setSolError('');
+    try {
+      const r = await get(`/problems/${pid}/solutions${contestId ? `?contest_id=${contestId}` : ''}`);
+      setSols(r.solutions || []);
+    } catch (e) { setSolError(e.message); setSols([]); }
+    finally { setSolLoading(false); }
+  }
   useEffect(() => { get('/tags').then(r => setTagColors(Object.fromEntries((r.tags || []).map(t => [t.name, t.color])))).catch(() => {}); }, []);
   useEffect(() => {
     if (!me) { setMyLists([]); return; }
@@ -255,6 +266,30 @@ export default function Problem() {
           </div>}
         </div>}
       </Card>
+
+      {!p.contest_hidden && <Card title="题解" extra={<div className="row wrap">
+        {p.allow_solution
+          ? (me ? <a className="btn sm primary" href={`/article/new?problem_id=${pid}`} target="_blank" rel="noreferrer">+ 写题解</a>
+            : <span className="meta">登录后可写题解</span>)
+          : <span className="tag grey">题解通道已关闭</span>}
+        <button className="btn sm" disabled={solLoading || !p.allow_solution} onClick={loadSolutions}>
+          {solLoading ? '加载中…' : sols === null ? '查看题解' : '刷新题解'}
+        </button>
+      </div>}>
+        {!p.allow_solution ? <p className="meta" style={{ margin: 0 }}>本题未开放题解通道，暂不能提交题解。</p>
+          : solError ? <p className="meta" style={{ margin: 0, color: 'var(--danger)' }}>{solError}</p>
+            : sols === null ? <p className="meta" style={{ margin: 0 }}>题解发布后需管理员审核通过，才会出现在这里；点击「查看题解」加载。</p>
+              : sols.length ? <div>
+                {sols.map(a => <div key={a.id} className="row wrap" style={{ justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
+                  <span><Link to={`/article/${a.id}`} style={{ fontWeight: 600 }}>{a.title}</Link>
+                    {a.mine && <span className={`tag ${a.audit_status === 'rejected' ? 'red' : 'orange'}`} style={{ marginLeft: 6 }}>
+                      {a.audit_status === 'rejected' ? '已驳回' : '审核中'}</span>}
+                    {String(a.audit_status || '') !== 'approved' && !a.mine && <span className="tag grey" style={{ marginLeft: 6 }}>未通过审核</span>}
+                  </span>
+                  <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.views} 阅读 · {a.created_at}</span>
+                </div>)}
+              </div> : <p className="meta" style={{ margin: 0 }}>暂无题解，欢迎来写第一篇。</p>}
+      </Card>}
     </div>
 
     <aside className="problem-side">

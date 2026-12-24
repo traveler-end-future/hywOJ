@@ -268,6 +268,16 @@ export function updateProblem(user, pid, patch) {
   const sets = []; const vals = [];
   if (patch.difficulty !== undefined) patch = { ...patch, difficulty: normalizeDifficulty(patch.difficulty) };
   let binaryFinal = binaryConfigFromRow(row);
+  let ownerUidFinal = null;
+  if (patch.owner_uid !== undefined) {
+    const targetUid = Number(patch.owner_uid);
+    if (!Number.isInteger(targetUid) || targetUid <= 0 || !db.prepare('SELECT 1 FROM users WHERE uid=?').get(targetUid)) {
+      throw new ValueError('目标出题人不存在');
+    }
+    if (!(isSuperUser(user) || hasPerm(user, 'problem'))) throw new ValueError('只有出题人或题目管理员可以转让题目');
+    ownerUidFinal = targetUid;
+    sets.push('owner_uid=?'); vals.push(targetUid);
+  }
   if (patch.binary_judge !== undefined || patch.binary_threshold !== undefined) {
     binaryFinal = resolveBinarySettings(row, patch);
     sets.push('binary_judge=?'); vals.push(binaryFinal.enabled ? 1 : 0);
@@ -283,9 +293,7 @@ export function updateProblem(user, pid, patch) {
     if (patch[k] === undefined) continue;
     sets.push(`${k}=?`); vals.push(k === 'data_mode' ? normalizeDataMode(patch[k]) : k === 'domain' ? String(patch[k]) : k === 'allow_solution' || k === 'judge_paused' ? (patch[k] ? 1 : 0) : ['time_limit', 'memory_limit'].includes(k) ? intOr(patch[k]) : String(patch[k]));
   }
-  if (patch.owner_uid !== undefined && isSuperUser(user)) { sets.push('owner_uid=?'); vals.push(intOr(patch.owner_uid)); }
-  if (sets.length) db.prepare(`UPDATE problems SET ${sets.join(',')} WHERE id=?`).run(...vals, pid);
-  if (modeChanged) resetDataConfigForMode(pid);
+  if (sets.length) db.prepare(`UPDATE problems SET ${sets.join(',')} WHERE id=?`).run(...vals, pid);  if (modeChanged) resetDataConfigForMode(pid);
   // 题目级时空限制修改后同步到所有测试点，避免只改题目展示而评测仍用旧的测试点限制。
   if (patch.time_limit !== undefined || patch.memory_limit !== undefined) {
     const { cfg: caseCfg } = loadCaseCfg(pid);
@@ -299,7 +307,7 @@ export function updateProblem(user, pid, patch) {
   const d = problemDir(pid);
   const got = readProblemText(pid);
   if (got) {
-    const meta = { ...got.meta, ...(patch.title ? { title: patch.title } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.domain ? { domain: patch.domain } : {}) };
+    const meta = { ...got.meta, ...(patch.title ? { title: patch.title } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.domain ? { domain: patch.domain } : {}), ...(ownerUidFinal ? { owner_uid: ownerUidFinal } : {}) };
     writeJson(path.join(d, 'meta.json'), meta);
     const config = { ...got.config, ...(patch.time_limit !== undefined ? { time_limit: intOr(patch.time_limit, 1000) } : {}), ...(patch.memory_limit !== undefined ? { memory_limit: intOr(patch.memory_limit, 256 * MB) } : {}), ...(patch.scoring ? { scoring: patch.scoring } : {}), binary_judge: binaryFinal.enabled ? 1 : 0, binary_threshold: binaryFinal.threshold };
     writeJson(path.join(d, 'config.json'), config);

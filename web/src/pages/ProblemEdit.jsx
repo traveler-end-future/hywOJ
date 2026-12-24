@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { get, post, put } from '../api.js';
+import { api, get, post, put, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, MdEditor, TagPicker, DifficultyTag, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
@@ -29,7 +29,12 @@ export default function ProblemEdit() {
   const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [origMode, setOrigMode] = useState('static');
+  const [files, setFiles] = useState([]);
+  const [attFile, setAttFile] = useState(null);
+  const [attNote, setAttNote] = useState('');
+  const [attBusy, setAttBusy] = useState(false);
   const canCreate = !!(me && (me.level === 'super' || me.perms?.problem));
+  const canTransfer = !!(me && (me.level === 'super' || me.perms?.problem));
 
   useEffect(() => {
     if (isNew) {
@@ -39,6 +44,7 @@ export default function ProblemEdit() {
         title: '', difficulty: '入门', tags: '', time_limit: 1000, memory_limit: 256,
         domain: 'private', allow_solution: true, data_mode: 'static',
         binary_judge: false, binary_threshold: 3, statement: {},
+        owner_uid: '',
       });
       return;
     }
@@ -46,8 +52,10 @@ export default function ProblemEdit() {
     get(`/problems/${pid}`).then(r => {
       const mode = r.data_mode === 'generated' ? 'generated' : 'static';
       setOrigMode(mode);
+      setFiles(r.files || []);
       setForm({
         title: r.title || '', difficulty: normalizeDifficulty(r.difficulty), tags: r.tags || '',
+        owner_uid: String(r.owner_uid || ''),
         time_limit: r.time_limit || 1000,
         // 表单内空间限制统一用 MB，仅在读写接口时与后端字节数换算。
         memory_limit: Math.max(1, Math.round((Number(r.memory_limit) || 268435456) / 1048576)),
@@ -75,6 +83,36 @@ export default function ProblemEdit() {
 
   const setS = (k, v) => setForm(f => ({ ...f, statement: { ...f.statement, [k]: v } }));
 
+  async function refreshFiles() {
+    try { setFiles((await get(`/problems/${pid}/files`)).files || []); } catch { /* ignore */ }
+  }
+  async function uploadAttachment() {
+    if (!attFile) return toast('请先选择附件文件', 'error');
+    setAttBusy(true);
+    try {
+      const CHUNK = 4 * 1024 * 1024;
+      const begin = await post('/upload/begin', {
+        kind: 'attach', name: attFile.name, size: attFile.size, chunks: Math.max(1, Math.ceil(attFile.size / CHUNK)),
+      });
+      const size = begin.chunk_size || CHUNK;
+      for (let i = 0, pos = 0; pos < attFile.size; i++, pos += size) {
+        await api(`/upload/chunk?token=${begin.token}&index=${i}`, {
+          method: 'POST', body: attFile.slice(pos, Math.min(pos + size, attFile.size)),
+        });
+      }
+      await post('/upload/finish', { token: begin.token, pid: Number(pid), note: attNote, name: attFile.name });
+      setAttFile(null); setAttNote('');
+      toast('附件已上传', 'success');
+      refreshFiles();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setAttBusy(false); }
+  }
+  async function removeAttachment(f) {
+    if (!(await appConfirm(`删除附件「${f.filename}」？`, { title: '删除附件', danger: true, confirmText: '删除' }))) return;
+    try { await del(`/problems/${pid}/files/${f.id}`); toast('附件已删除', 'success'); refreshFiles(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+
   async function save() {
     const binaryJudge = !!form.binary_judge;
     let binaryThreshold;
@@ -90,6 +128,7 @@ export default function ProblemEdit() {
       domain: form.domain, allow_solution: form.allow_solution, data_mode: form.data_mode || 'static',
       binary_judge: binaryJudge,
       ...(binaryJudge ? { binary_threshold: binaryThreshold } : {}),
+      ...(!isNew && canTransfer && Number(form.owner_uid) > 0 ? { owner_uid: Number(form.owner_uid) } : {}),
       background: form.statement.background || '', description: form.statement.description || '',
       input_desc: form.statement.input_desc || '', output_desc: form.statement.output_desc || '',
       data_range: form.statement.data_range || '', hint: form.statement.hint || '',
@@ -154,6 +193,9 @@ export default function ProblemEdit() {
                 <option value="static">传统式数据</option>
                 <option value="generated">生成式数据</option>
               </select></label>
+            {!isNew && canTransfer && <label className="field"><span>出题人 UID（转让题目）</span>
+              <input className="input" type="number" min="1" value={form.owner_uid || ''}
+                onChange={e => setForm(f => ({ ...f, owner_uid: e.target.value }))} /></label>}
           </div>
           <p className="meta" style={{ marginTop: 0 }}>
             传统式数据：上传静态 .in/.out 测试点文件；生成式数据：由生成器 gen 在沙箱中按测试点与随机 seed 实时生成。
@@ -189,6 +231,28 @@ export default function ProblemEdit() {
         {SECTIONS.map(([k, label]) => <Card key={k} title={label} tight>
           <MdEditor value={form.statement?.[k] || ''} onChange={v => setS(k, v)} minHeight={k === 'description' ? 220 : 110} />
         </Card>)}
+
+        {!isNew && <Card title="题目附件">
+          <p className="meta" style={{ marginTop: 0 }}>附件只提供下载，不会在题面里渲染；上传后立即出现在题目页的「附件」卡片中。</p>
+          {files.length ? <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>文件</th><th>大小</th><th>说明</th><th>下载量</th><th>操作</th></tr></thead>
+            <tbody>{files.map(f => <tr key={f.id}>
+              <td><a href={`/api/problems/${pid}/files/${f.id}/download`}>{f.filename}</a></td>
+              <td className="meta">{f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</td>
+              <td className="meta">{f.note || '—'}</td>
+              <td className="meta">{f.downloads || 0} 次</td>
+              <td><button className="btn sm danger" onClick={() => removeAttachment(f)}>删除</button></td>
+            </tr>)}</tbody>
+          </table></div> : <p className="meta">暂无附件。</p>}
+          <div className="form-row" style={{ alignItems: 'flex-end', marginTop: 10 }}>
+            <label className="field" style={{ margin: 0 }}><span>选择文件</span>
+              <input className="input" type="file" onChange={e => setAttFile(e.target.files?.[0] || null)} /></label>
+            <label className="field" style={{ margin: 0 }}><span>说明（可选）</span>
+              <input className="input" maxLength={200} placeholder="如：大样例包 / 题面 PDF / 图片" value={attNote}
+                onChange={e => setAttNote(e.target.value)} /></label>
+            <button className="btn primary" disabled={!attFile || attBusy} onClick={uploadAttachment}>{attBusy ? '上传中…' : '上传附件'}</button>
+          </div>
+        </Card>}
       </div>
 
       <div className="sticky-side">

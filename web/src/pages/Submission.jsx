@@ -34,6 +34,20 @@ export default function Submission() {
     <Card title={`提交 #${s.id}`} extra={<div className="row">
       <StatusTag value={s.status} />
       {s.hacked ? <span className="tag red">已被 Hack</span> : null}
+      {s.locked ? <span className="tag orange">已锁定</span> : null}
+      {me && Number(me.uid) === Number(s.uid) && s.contest_id > 0 && s.status === 'AC' && !s.locked && !s.hacked && <button className="btn sm" onClick={async () => {
+        if (!(await appConfirm('锁定该提交供其他选手 Hack？锁定后本场比赛内该题不能再提交。', { title: '锁定提交', confirmText: '锁定' }))) return;
+        try {
+          const r = await post(`/contests/${s.contest_id}/submissions/${s.id}/lock`, {});
+          toast(r.message || '已锁定', 'success');
+          load();
+        } catch (e) { toast(e.message, 'error'); }
+      }}>锁定提交</button>}
+      {(me?.perms?.rejudge || me?.level === 'super') && ['PENDING', 'JUDGING'].includes(s.status) && <button className="btn sm danger" onClick={async () => {
+        if (!(await appConfirm(`取消提交 #${s.id} 的评测？提交会记为已中止且不给分。`, { title: '取消评测', danger: true, confirmText: '取消评测' }))) return;
+        try { await post(`/admin/judge/cancel/${s.id}`, {}); toast('已取消评测', 'success'); load(); }
+        catch (e) { toast(e.message, 'error'); }
+      }}>取消评测</button>}
       {(me?.perms?.rejudge || me?.level === 'super') && <button className="btn sm" disabled={['PENDING', 'JUDGING'].includes(s.status)} onClick={async () => {
         try {
           await post(`/admin/rejudge/${s.id}`, { full: true });

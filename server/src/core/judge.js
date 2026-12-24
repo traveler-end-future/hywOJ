@@ -88,6 +88,8 @@ export function submit(user, data, ip = '') {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
   if (!p) throw new ValueError('题目不存在');
   if (!canViewProblem(user, p)) throw new ValueError('题目不可见');
+  if (paused.value) throw new ValueError('站点已暂停评测（管理员操作），请稍后再提交');
+  if (Number(p.judge_paused || 0)) throw new ValueError('这道题的评测已被管理员暂停，请稍后再提交');
   const last = RUN_LAST.get(uid) || 0;
   if (Date.now() - last < (PUBLIC_MODE ? SUBMIT_MIN_GAP : 1) * 1000) throw new ValueError('提交过于频繁，请稍后再试');
   RUN_LAST.set(uid, Date.now());
@@ -117,6 +119,9 @@ export function submit(user, data, ip = '') {
         if (!win) throw new ValueError('本场比赛为灵活参赛，请先参加比赛');
         if (nowStr() > win.deadline) throw new ValueError(`你的灵活参赛时间已结束（截止 ${win.deadline}）`);
       }
+      // Hack 锁定：本人已锁定该题某次提交后，本场比赛内不能再提交该题。
+      const locked = db.prepare('SELECT 1 FROM submissions WHERE contest_id=? AND uid=? AND problem_id=? AND COALESCE(locked,0)=1 LIMIT 1').get(contestId, uid, pid);
+      if (locked) throw new ValueError('该题已锁题，本场比赛内不能再提交');
     }
     if (data.vp) {
       const vp = db.prepare("SELECT * FROM vp_sessions WHERE contest_id=? AND uid=? AND status='running'").get(contestId, uid);
@@ -237,17 +242,22 @@ async function runJob(job) {
   }
 }
 
+export function readSubmissionCode(row) {
+  if (!row) return '';
+  const ext = LANGS[row.language]?.ext || 'txt';
+  const dirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`)) : [];
+  for (const d of dirs) {
+    const p = path.join(USERS_DIR, d, String(row.id), `code.${ext}`);
+    if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
+  }
+  return '';
+}
+
 export function rejudge(sid, { full = false } = {}) {
   const row = db.prepare('SELECT * FROM submissions WHERE id=?').get(intOr(sid));
   if (!row) throw new ValueError('提交记录不存在');
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(row.problem_id);
-  const ext = LANGS[row.language]?.ext || 'txt';
-  const dir = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).find(d => d.startsWith(`${row.uid}_`)) : null;
-  let code = '';
-  if (dir) {
-    const cp = path.join(USERS_DIR, dir, String(row.id), `code.${ext}`);
-    if (fs.existsSync(cp)) code = fs.readFileSync(cp, 'utf8');
-  }
+  const code = readSubmissionCode(row);
   if (!code) return false;
   db.prepare("UPDATE submissions SET status='PENDING',score=0,detail='' WHERE id=?").run(row.id);
   enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full });

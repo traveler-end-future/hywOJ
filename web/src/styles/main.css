@@ -692,6 +692,14 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
   padding: 1px 5px; border-radius: 3px; font-size: 13px;
 }
 .md pre code { background: none; padding: 0; color: inherit; font-family: inherit; }
+.md details.lg-info {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-left: 3px solid var(--primary); border-radius: 8px;
+  padding: 8px 12px; margin: 10px 0;
+}
+.md details.lg-info > summary { cursor: pointer; font-weight: 600; color: var(--text); outline: none; user-select: none; }
+.md details.lg-info > summary:hover { color: var(--primary); }
+.md details.lg-info[open] > summary { margin-bottom: 8px; }
 /* 代码块语法高亮（highlight.js）：统一为参考项目的 Tomorrow 主题，
    与题目页 Monaco/CodeMirror tomorrow 编辑器及 syntect-tomorrow 使用同一套配色。 */
 .md pre code.hljs { display: block; background: none; padding: 0; color: var(--code-fg); overflow-x: visible; font-family: inherit; }

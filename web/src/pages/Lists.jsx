@@ -42,7 +42,7 @@ export default function Lists() {
           <td><Link to={`/list/${l.id}`} style={{ fontWeight: 600 }}>{l.title || '无标题题单'}</Link>
             {l.description && <div className="meta list-desc" style={{ marginTop: 2, maxWidth: 520, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.description}</div>}</td>
           <td className="hide-sm"><UserLink uid={l.owner_uid} name={l.owner_name} /></td>
-          <td className="num">{l.count || 0}</td>
+          <td className="num">{me ? `${l.done || 0}/${l.count || 0}` : (l.count || 0)}</td>
           <td><span className={`tag ${l.domain === 'public' ? 'green' : 'grey'}`}>{l.domain === 'public' ? '公开' : '私有'}</span></td>
           <td className="meta hide-sm">{l.updated_at || l.created_at}</td>
         </tr>)}</tbody>

@@ -8,6 +8,7 @@ export const TICKET_KINDS = [
   ['publish', '申请进入主题库'],
   ['contest', '比赛相关'],
   ['article', '专栏/题解审核'],
+  ['deactivate', '申请注销'],
   ['solution', '题解'],
   ['consult', '咨询'],
   ['mute', '自请禁言'],

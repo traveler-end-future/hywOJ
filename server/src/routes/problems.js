@@ -11,6 +11,9 @@ import {
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
 import { normalizeDataMode, readGenConfig, saveGenConfig, randomSeed, parseSeed, generatePoint } from '../core/generator.js';
+import { listSolutions } from '../core/content.js';
+import { contestSolutionBlock } from '../core/contestHide.js';
+import { intOr } from '../util.js';
 
 function requireEdit(ctx, pid) {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
@@ -61,6 +64,13 @@ export function registerProblemRoutes(r) {
   });
 
   r.get('/api/problems/:pid', ctx => ok(problemView(ctx.user, parseId(ctx, 'pid'))));
+  // 题目题解区：已通过审核的题解按人气排序，另附当前用户自己的待审/被驳回题解。
+  r.get('/api/problems/:pid/solutions', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const [blocked, reason] = contestSolutionBlock(pid, ctx.user, intOr(ctx.query.contest_id));
+    if (blocked) fail(reason, 403);
+    return ok({ solutions: listSolutions(pid, ctx.user) });
+  });
   r.put('/api/problems/:pid', ctx => {
     const u = needLogin(ctx); const pid = parseId(ctx, 'pid'); requireEdit({ ...ctx, user: u }, pid);
     // A problem-level limit is copied to every test case, so validate cases * new limit.

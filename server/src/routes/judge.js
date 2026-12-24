@@ -73,6 +73,33 @@ export function registerJudgeRoutes(r) {
     return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full) }) });
   });
   r.post('/api/admin/judge/pause', ctx => { needPerm(ctx, 'rejudge'); return ok({ paused: pauseJudge(ctx.body.paused !== false) }); });
+  // 按题目 / 按比赛暂停或恢复评测；暂停期间这些题目的新提交会被拒绝（不产生评测记录）。
+  r.get('/api/admin/judge/paused', ctx => {
+    needPerm(ctx, 'rejudge');
+    return ok({
+      global: !!judgeQueueStatus().paused,
+      problems: db.prepare('SELECT id,title FROM problems WHERE COALESCE(judge_paused,0)=1 ORDER BY id').all(),
+      contests: db.prepare('SELECT id,title FROM contests WHERE COALESCE(judge_paused,0)=1 ORDER BY id').all(),
+    });
+  });
+  r.post('/api/admin/judge/pause-target', ctx => {
+    needPerm(ctx, 'rejudge');
+    const scope = String(ctx.body.scope || '');
+    const target = parseInt(ctx.body.target, 10);
+    const on = ctx.body.on === true || ctx.body.on === 1 || ctx.body.on === '1';
+    if (!target || target <= 0) fail('请输入题目或比赛编号', 400);
+    if (scope === 'problem') {
+      if (!db.prepare('SELECT 1 FROM problems WHERE id=?').get(target)) fail('题目不存在', 404);
+      db.prepare('UPDATE problems SET judge_paused=? WHERE id=?').run(on ? 1 : 0, target);
+      return ok({ ok: true, message: `题目 #${target} 评测已${on ? '暂停' : '恢复'}` });
+    }
+    if (scope === 'contest') {
+      if (!db.prepare('SELECT 1 FROM contests WHERE id=?').get(target)) fail('比赛不存在', 404);
+      db.prepare('UPDATE contests SET judge_paused=? WHERE id=?').run(on ? 1 : 0, target);
+      return ok({ ok: true, message: `比赛 #${target} 评测已${on ? '暂停' : '恢复'}` });
+    }
+    fail('范围只能是 problem 或 contest', 400);
+  });
   r.post('/api/admin/judge/stop', ctx => { needPerm(ctx, 'rejudge'); return ok({ stopped: stopAllJudges() }); });
   r.post('/api/admin/judge/cancel/:sid', ctx => { needPerm(ctx, 'rejudge'); cancelJudge(parseId(ctx, 'sid')); return ok({ ok: true }); });
   r.get('/api/admin/judge/status', ctx => { needPerm(ctx, 'rejudge'); return ok(judgeQueueStatus()); });

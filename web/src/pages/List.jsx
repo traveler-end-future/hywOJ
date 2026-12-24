@@ -24,6 +24,7 @@ export default function List() {
   const [newNote, setNewNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [solved, setSolved] = useState(null);
+  const [dragIndex, setDragIndex] = useState(-1);
 
   const load = () => {
     setLoadError(null);
@@ -80,6 +81,17 @@ export default function List() {
     catch (e) { toast(e.message, 'error'); }
   }
 
+  async function dropAt(to) {
+    const from = dragIndex;
+    setDragIndex(-1);
+    if (from < 0 || from === to) return;
+    const next = items.map(i => i.problem_id);
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    try { await post(`/problem-lists/${list.id}/order`, { ids: next }); load(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+
   async function removeList() {
     if (!(await appConfirm(`删除题单「${list.title}」？题单内的题目不会被删除。`, { title: '删除题单', danger: true, confirmText: '删除' }))) return;
     try { await del(`/problem-lists/${list.id}`); toast('题单已删除', 'success'); nav('/lists'); }
@@ -132,14 +144,20 @@ export default function List() {
         <input className="input" style={{ maxWidth: 220 }} placeholder="备注（选填）" value={newNote}
           onChange={e => setNewNote(e.target.value)} onKeyDown={e => e.key === 'Enter' && addItem()} />
         <button className="btn primary sm" onClick={addItem} disabled={busy || !newPid.trim()}>加入题目</button>
-        <span className="meta">按编号加入；用「上移 / 下移」调整顺序。</span>
+        <span className="meta">按编号加入；可拖拽整行或用「上移 / 下移」调整顺序。</span>
       </div>}
       {items.length ? <div className="table-wrap"><table className="tbl">
         <thead><tr><th style={{ width: 56 }}>序</th><th className="hide-sm" style={{ width: 74 }}>编号</th><th>题目</th>
           <th style={{ width: 130 }}>难度</th><th className="hide-sm">标签</th><th className="hide-sm" style={{ width: 90 }}>出题人</th>
           {canManage && <th style={{ width: 190 }}>操作</th>}</tr></thead>
-        <tbody>{items.map((it, i) => <tr key={it.problem_id}>
-          <td className="num meta">{i + 1}</td>
+        <tbody>{items.map((it, i) => <tr key={it.problem_id}
+          draggable={canManage}
+          onDragStart={e => { setDragIndex(i); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch { /* ignore */ } }}
+          onDragOver={e => { if (canManage && dragIndex >= 0) e.preventDefault(); }}
+          onDrop={e => { if (canManage) { e.preventDefault(); dropAt(i); } }}
+          onDragEnd={() => setDragIndex(-1)}
+          style={dragIndex === i ? { opacity: .5 } : undefined}>
+          <td className="num meta">{canManage && <span title="拖拽排序" style={{ cursor: 'grab', marginRight: 4 }}>≡</span>}{i + 1}</td>
           <td className="num meta hide-sm">P{it.problem_id}</td>
           <td><Link to={`/problem/${it.problem_id}`} style={{ fontWeight: 600 }}>{it.title || '（题目已不存在）'}</Link>
             {it.note && <div className="meta" style={{ marginTop: 2 }}>{it.note}</div>}</td>

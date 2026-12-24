@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { initDb, db } from '../src/db.js';
+import { PERM_BITS } from '../src/permissions.js';
+import { createProblem, deleteProblem, problemDir } from '../src/core/problems.js';
+import {
+  createArticle, getArticle, updateArticle, requestArticleAudit, auditArticle, listArticles,
+  listSolutions, deleteArticle, adminBulkDelete, createTicket, getTicket,
+} from '../src/core/content.js';
+
+initDb();
+const tag = `arttest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+const created = { users: [], problems: [], articles: [], tickets: [] };
+
+function makeUser(name, mask = 0) {
+  const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', mask, 0);
+  const uid = Number(info.lastInsertRowid);
+  created.users.push(uid);
+  return db.prepare('SELECT * FROM users WHERE uid=?').get(uid);
+}
+
+const author = makeUser('author', 0);
+const reviewer = makeUser('reviewer', PERM_BITS.solution);
+const reviewer2 = makeUser('reviewer2', PERM_BITS.solution);
+
+const p1 = createProblem(author, { title: `${tag} open`, description: 'desc' });
+const p2 = createProblem(author, { title: `${tag} closed`, description: 'desc' });
+created.problems.push(p1, p2);
+db.prepare("UPDATE problems SET domain='public' WHERE id IN (?,?)").run(p1, p2);
+db.prepare('UPDATE problems SET allow_solution=0 WHERE id=?').run(p2);
+
+test.after(() => {
+  for (const aid of created.articles) db.prepare('DELETE FROM articles WHERE id=?').run(aid);
+  for (const tid of created.tickets) {
+    db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(tid);
+    db.prepare('DELETE FROM tickets WHERE id=?').run(tid);
+  }
+  for (const pid of created.problems) {
+    try { deleteProblem(author, pid); } catch { /* ignore */ }
+    db.prepare('DELETE FROM problems WHERE id=?').run(pid);
+    try { fs.rmSync(problemDir(pid), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  for (const uid of created.users) db.prepare('DELETE FROM users WHERE uid=?').run(uid);
+  db.prepare('DELETE FROM notifications WHERE title LIKE ?').run(`%${tag}%`);
+});
+
+test('题解必须关联开放题解通道的可见题目', () => {
+  assert.throws(() => createArticle(author, {
+    title: 't', content: 'c', category: 'solution', problem_id: 0,
+  }), /题解必须指定题目编号/);
+  assert.throws(() => createArticle(author, {
+    title: 't', content: 'c', category: 'solution', problem_id: p2,
+  }), /未开放题解通道/);
+  assert.throws(() => createArticle(author, {
+    title: 't', content: 'c', category: 'solution', problem_id: 99999999,
+  }), /不存在|不可见/);
+});
+
+test('新文章默认不展示，申请审核生成工单，审核通过后才进入专栏与题解区', () => {
+  const aid = createArticle(author, {
+    title: `${tag} travel`, content: 'hello', category: 'travel', domain: 'link',
+  });
+  created.articles.push(aid);
+  const a = db.prepare('SELECT * FROM articles WHERE id=?').get(aid);
+  assert.equal(a.audit_status, '');
+  assert.equal(a.domain, 'link');
+  // 未审核文章不进入专栏列表；仅链接可见，知道链接可访问。
+  assert.equal(listArticles({ category: 'travel', q: tag }).articles.some(x => x.id === aid), false);
+  assert.equal(getArticle(aid, null, { raw: true }).title, `${tag} travel`);
+
+  // 编辑为公开题解：分类/题号/可见性生效，状态回到审核中。
+  updateArticle(author, aid, { title: `${tag} sol`, content: 'solve', category: 'solution', problem_id: p1, domain: 'public' });
+  const aft = db.prepare('SELECT * FROM articles WHERE id=?').get(aid);
+  assert.equal(aft.category, 'solution');
+  assert.equal(aft.problem_id, p1);
+  assert.equal(aft.audit_status, 'pending');
+  assert.equal(aft.domain, 'public');
+
+  const tid = requestArticleAudit(author, aid);
+  created.tickets.push(tid);
+  const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(tid);
+  assert.equal(t.kind, 'article');
+  assert.equal(t.article_id, aid);
+  assert.equal(listArticles({ category: 'solution', q: tag }).articles.some(x => x.id === aid), false);
+  assert.throws(() => requestArticleAudit(author, aid), /已经在工单/);
+  assert.equal(listSolutions(p1, author).some(x => x.id === aid), true);
+  assert.equal(listSolutions(p1, null).some(x => x.id === aid), false);
+});
+
+test('审核员不能审核自己的文章，其他审核员可通过或驳回', () => {
+  const own = createArticle(reviewer, { title: `${tag} own`, content: 'x', category: 'travel' });
+  created.articles.push(own);
+  assert.throws(() => auditArticle(reviewer, own, true), /不能审核自己/);
+
+  const aid = createArticle(author, { title: `${tag} audit`, content: 'x', category: 'travel', domain: 'public' });
+  created.articles.push(aid);
+  assert.equal(db.prepare('SELECT audit_status FROM articles WHERE id=?').get(aid).audit_status, '');
+  // 管理员直接审核通过
+  auditArticle(reviewer, aid, true, 'nice');
+  assert.equal(listArticles({ category: 'travel', q: tag }).articles.some(x => x.id === aid), true);
+  assert.equal(getArticle(aid, null, { raw: true }).audit_status, 'approved');
+
+  // 改内容后回到未审核，需重新审核
+  updateArticle(author, aid, { content: 'changed' });
+  assert.equal(db.prepare('SELECT audit_status FROM articles WHERE id=?').get(aid).audit_status, '');
+  assert.equal(listArticles({ category: 'travel', q: tag }).articles.some(x => x.id === aid), false);
+
+  // 驳回：作者与审核员可见，其他人不可见
+  auditArticle(reviewer2, aid, false, 'bad');
+  assert.equal(getArticle(aid, author, { raw: true }).audit_status, 'rejected');
+  assert.equal(getArticle(aid, reviewer2, { raw: true }).audit_status, 'rejected');
+  assert.throws(() => getArticle(aid, null, { raw: true }), /未通过审核/);
+});
+
+test('隐藏文章仅作者与管理员可见，删除与批量删除有效', () => {
+  const aid = createArticle(author, { title: `${tag} private`, content: 'x', category: 'travel', domain: 'private' });
+  created.articles.push(aid);
+  assert.throws(() => getArticle(aid, null, { raw: true }), /不可见/);
+  assert.equal(getArticle(aid, author, { raw: true }).id, aid);
+  assert.equal(getArticle(aid, reviewer, { raw: true }).id, aid);
+  deleteArticle(author, aid);
+  assert.equal(db.prepare('SELECT id FROM articles WHERE id=?').get(aid), undefined);
+
+  const a2 = createArticle(author, { title: `${tag} bulk`, content: 'x', category: 'travel' });
+  created.articles.push(a2);
+  assert.equal(adminBulkDelete('article', [a2]), 1);
+  assert.equal(db.prepare('SELECT id FROM articles WHERE id=?').get(a2), undefined);
+});
+
+test('自请禁言工单校验天数范围并保存', () => {
+  const t1 = createTicket(author, { kind: 'mute', title: `${tag} mute`, content: 'self', mute_days: 5 });
+  created.tickets.push(t1);
+  assert.equal(db.prepare('SELECT mute_days FROM tickets WHERE id=?').get(t1).mute_days, 5);
+  const t2 = createTicket(author, { kind: 'mute', title: `${tag} mute2`, content: 'self' });
+  created.tickets.push(t2);
+  assert.equal(db.prepare('SELECT mute_days FROM tickets WHERE id=?').get(t2).mute_days, 7);
+  assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad`, content: 'self', mute_days: 31 }), /0 ~ 30/);
+  assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad2`, content: 'self', mute_days: -1 }), /0 ~ 30/);
+});
