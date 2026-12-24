@@ -258,6 +258,7 @@ export function contestCheatUids(cid) {
 
 export function clearContestCheat(cid, uid) {
   db.prepare('DELETE FROM contest_cheats WHERE contest_id=? AND uid=?').run(intOr(cid), intOr(uid));
+  try { db.prepare("UPDATE contests SET guzhi_settled_at='' WHERE id=?").run(intOr(cid)); } catch { /* ignore */ }
   return [true, '已撤销本场的 -1 成绩'];
 }
 
@@ -282,6 +283,7 @@ export async function setContestCheat(cid, uid, actor) {
   if (!ok) return [false, '标记作弊失败：用户不可处罚'];
   db.prepare('INSERT OR IGNORE INTO contest_cheats(contest_id,uid,score,reason,by_uid,created_at) VALUES(?,?,?,?,?,?)')
     .run(cid, uid, -1, reason, byUid, nowStr());
+  try { db.prepare("UPDATE contests SET guzhi_settled_at='' WHERE id=?").run(cid); } catch { /* ignore */ }
   notify(uid, 'contest', `你在比赛 #${cid} 被判定作弊，成绩记为 -1`,
     `原因：${reason}。账号已按站规标记为作弊者（棕名）。`, `/contest/${cid}`);
   return [true, `已把 ${u.username} 的本场总分改为 -1，并自动棕名（原因：${reason}）`];
@@ -313,7 +315,7 @@ const CONTEST_PUBLIC_FIELDS = [
   'leduo_decay', 'leduo_floor', 'cf_submit_penalty', 'cf_time_penalty', 'cf_min_ratio',
   'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
   'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup', 'allowed_langs',
-  'flexible', 'flexible_minutes',
+  'flexible', 'flexible_minutes', 'guzhi_counted',
 ];
 
 export function publicContest(ct) {
@@ -339,6 +341,7 @@ export function contestSettings(ct) {
     hack_enabled: !!ct.hack_enabled, hack_success_score: intOr(ct.hack_success_score, 100),
     hack_fail_penalty: intOr(ct.hack_fail_penalty, 50), hack_open: !!ct.hack_open,
     rated: !!ct.rated, rating_done: !!ct.rating_done,
+    guzhi_counted: !!ct.guzhi_counted,
     allowed_langs: contestAllowedLangs(ct),
     flexible: contestFlexible(ct), flexible_minutes: contestFlexibleMinutes(ct),
   };
@@ -572,12 +575,12 @@ export function createContest(user, data) {
   // Invite-only / flexible contests always require signup (participation); invite-only gets a 4-letter code up front.
   const requireSignup = inviteOnly || flexible || (data.require_signup ? 1 : 0);
   const inviteCode = inviteOnly ? genInviteCode() : '';
-  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
     hasPerm(user, 'contest') && data.domain ? data.domain : 'public', normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
-    data.rated ? 1 : 0, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
+    data.rated ? 1 : 0, data.guzhi_counted ? 1 : 0, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
     inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes);
   return Number(info.lastInsertRowid);
 }
@@ -586,11 +589,11 @@ export function updateContest(user, cid, patch) {
   const ct = getContest(user, cid);
   if (!(hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('只有出题人或比赛管理员可以修改');
   assertNoSensitive(user, patch.title, patch.description);
-  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'domain', 'rule', 'problem_scores', 'rated', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup', 'allowed_langs'];
+  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'domain', 'rule', 'problem_scores', 'rated', 'guzhi_counted', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup', 'allowed_langs'];
   const sets = [], vals = [];
   for (const k of fields) if (patch[k] !== undefined) {
     sets.push(`${k}=?`);
-    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',') : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
+    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'guzhi_counted', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',') : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
   }
   // 灵活参赛：按最终的时间与开关校验限定时长；开启时强制要求参加（与赛制独立）。
   const flexFinal = patch.flexible !== undefined ? (patch.flexible ? 1 : 0) : intOr(ct.flexible);
@@ -616,12 +619,20 @@ export function updateContest(user, cid, patch) {
     if (!sets.includes('invite_code=?')) { sets.push('invite_code=?'); vals.push(ensureInviteCode(cid)); }
   }
   if (sets.length) db.prepare(`UPDATE contests SET ${sets.join(',')} WHERE id=?`).run(...vals, cid);
+  // 任何比赛设置/赛题变更都可能影响已结算的咕值结果；清空缓存，待下次咕值计算或强制重算时重新结算。
+  if (sets.length) {
+    try {
+      db.prepare('DELETE FROM contest_guzhi_results WHERE contest_id=?').run(cid);
+      db.prepare("UPDATE contests SET guzhi_settled_at='' WHERE id=?").run(cid);
+    } catch { /* ignore */ }
+  }
   return true;
 }
 
 export function deleteContest(user, cid) {
   const ct = getContest(user, cid);
   if (!(hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('没有权限');
+  db.prepare('DELETE FROM contest_guzhi_results WHERE contest_id=?').run(cid);
   db.prepare('DELETE FROM contests WHERE id=?').run(cid);
   return true;
 }
@@ -688,6 +699,46 @@ export function calcRating(ct) {
   });
   db.prepare('UPDATE contests SET rating_done=1 WHERE id=?').run(ct.id);
   return n;
+}
+
+// ---------- 计入咕值的比赛结算 ----------
+// 只有勾选「计入咕值」且已结束的比赛才影响咕值-比赛情况项；结算结果缓存到 contest_guzhi_results，
+// 单场得分同时考虑「得分/满分比例」与「名次百分位」。
+export function settleContestGuzhi(ct) {
+  if (!ct || !Number(ct.guzhi_counted)) return 0;
+  if (contestPhase(ct) !== 'ended') return 0;
+  const s = contestSettings(ct);
+  const board = standings(ct, null, { forceFull: true });
+  const pids = s.pids || [];
+  const maxTotal = s.rule === 'icpc'
+    ? pids.length
+    : pids.reduce((a, pid) => a + Math.max(0, Number(s.scores[pid]) || 0), 0);
+  const rows = (board.rows || []).filter(r => !r.cheat);
+  const endedAt = normalizeTime(ct.end_time) || nowStr();
+  db.transaction(() => {
+    db.prepare('DELETE FROM contest_guzhi_results WHERE contest_id=?').run(ct.id);
+    const ins = db.prepare(`INSERT INTO contest_guzhi_results(contest_id,uid,rank,score,total,participants,created_at)
+      VALUES(?,?,?,?,?,?,?)`);
+    for (const r of rows) {
+      ins.run(ct.id, intOr(r.uid), intOr(r.rank), Math.max(0, Number(r.total) || 0), maxTotal, rows.length, endedAt);
+    }
+    db.prepare('UPDATE contests SET guzhi_settled_at=? WHERE id=?').run(nowStr(), ct.id);
+  })();
+  return rows.length;
+}
+
+const GUZHI_SETTLE_TTL_MS = 30 * 60 * 1000;
+export function settleEndedGuzhiContests({ force = false } = {}) {
+  const rows = db.prepare('SELECT * FROM contests WHERE guzhi_counted=1 AND end_time<=? ORDER BY id').all(nowStr());
+  let settled = 0;
+  for (const ct of rows) {
+    if (!force && ct.guzhi_settled_at) {
+      const ts = parseDt(ct.guzhi_settled_at)?.getTime() || 0;
+      if (ts && Date.now() - ts < GUZHI_SETTLE_TTL_MS) continue;
+    }
+    try { settleContestGuzhi(ct); settled++; } catch { /* 单场结算失败不影响其余比赛 */ }
+  }
+  return settled;
 }
 
 export function autoSettleRatings() {

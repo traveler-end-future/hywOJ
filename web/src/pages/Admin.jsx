@@ -76,6 +76,8 @@ export default function Admin() {
   const [pauseForm, setPauseForm] = useState({ scope: 'problem', target: '', on: '1' });
   const [judgeNodes, setJudgeNodes] = useState([]);
   const [judgeLocal, setJudgeLocal] = useState(null);
+  const [judgeQ, setJudgeQ] = useState(null);
+  const [queueBusy, setQueueBusy] = useState(0);
   const [nodeForm, setNodeForm] = useState({ id: 0, name: '', url: '', token: '', priority: 0, max_concurrent: 0, enabled: true });
   const [capInfo, setCapInfo] = useState(null);
   const [capForm, setCapForm] = useState({ endpoint: '', site_key: '', secret: '' });
@@ -109,6 +111,17 @@ export default function Admin() {
 
   const isAdmin = me && ['admin', 'senior', 'super'].includes(me.level);
   useEffect(() => { if (isAdmin) loadTab(tab); }, [tab, isAdmin]);
+  // 评测/重测队列自动刷新（沙箱页与提交与重测页可见）。
+  useEffect(() => {
+    if (!isAdmin || (tab !== 'sandbox' && tab !== 'submissions')) return undefined;
+    let stopped = false; let timer = null;
+    const tick = async () => {
+      try { const q = await get('/admin/judge/status'); if (!stopped) setJudgeQ(q); } catch { /* 无重测权限时忽略 */ }
+      if (!stopped) timer = setTimeout(tick, 3000);
+    };
+    tick();
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
+  }, [tab, isAdmin]);
   useEffect(() => { if (isAdmin) get('/me/permissions').then(d => setPermDefs(d.permissions)).catch(() => {}); }, [isAdmin]);
 
   async function loadTab(t) {
@@ -135,6 +148,7 @@ export default function Admin() {
         setJudgeNodes(jn.nodes || []);
         setJudgeLocal(jn.local || null);
         try { setJudgePaused(await get('/admin/judge/paused')); } catch { /* ignore */ }
+        try { setJudgeQ(await get('/admin/judge/status')); } catch { /* ignore */ }
       }
       if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
@@ -239,6 +253,59 @@ export default function Admin() {
     if (!n.last_check_at) return { text: '未检测', cls: 'grey' };
     if (n.last_error) return { text: '异常', cls: 'red' };
     return { text: '健康', cls: 'green' };
+  }
+
+  async function cancelQueueItem(sid) {
+    if (!(await appConfirm(`中止提交 #${sid} 的评测？`, { title: '中止评测', danger: true, confirmText: '中止' }))) return;
+    setQueueBusy(sid);
+    try {
+      await post(`/admin/judge/cancel/${sid}`, {});
+      toast(`已中止提交 #${sid}`, 'success');
+      try { setJudgeQ(await get('/admin/judge/status')); } catch { /* ignore */ }
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setQueueBusy(0); }
+  }
+
+  function renderJudgeQueue() {
+    const q = judgeQ;
+    if (!q) return <div className="meta">队列加载中或需要「重测」权限才能查看。</div>;
+    const languageName = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
+    const running = q.running_items || [];
+    const queued = q.queue_items || [];
+    const jobRow = (j, i, active) => <tr key={`${active ? 'r' : 'q'}${j.sid}-${i}`}>
+      <td><Link to={`/submission/${j.sid}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>#{j.sid}</Link></td>
+      <td><Link to={`/problem/${j.pid}`} target="_blank" rel="noreferrer">P{j.pid}</Link></td>
+      <td><UserLink uid={j.uid} name={j.username || `UID ${j.uid}`} /></td>
+      <td className="meta">{languageName[j.language] || j.language || '—'}</td>
+      <td>{j.rejudge ? <span className="tag orange">{j.full ? '完整重测' : '重测'}</span> : <span className="tag grey">提交</span>}</td>
+      <td className="meta">{active
+        ? (j.started_at ? `${Math.max(0, Math.round((Date.now() - j.started_at) / 1000))} 秒` : '—')
+        : (j.enqueued_at ? `${Math.max(0, Math.round((Date.now() - j.enqueued_at) / 1000))} 秒` : '—')}</td>
+      <td><button className="btn sm danger" disabled={queueBusy === j.sid} onClick={() => cancelQueueItem(j.sid)}>中止</button></td>
+    </tr>;
+    return <>
+      <div className="meta" style={{ marginBottom: 8 }}>
+        正在评测 <b>{q.running ?? 0}</b> / 并发 {q.workers ?? '—'} · 等待 <b>{q.queued ?? 0}</b> · {q.paused ? '评测已暂停' : '评测运行中'}
+        {q.remote?.capacity ? ` · 远程并发额度 ${q.remote.capacity}（远程评测中 ${q.remote.active || 0}）` : ''}
+      </div>
+      {running.length > 0 && <div className="table-wrap" style={{ marginBottom: 12 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>正在评测（{running.length}）</div>
+        <table className="tbl">
+          <thead><tr><th style={{ width: 84 }}>提交</th><th style={{ width: 80 }}>题目</th><th>用户</th>
+            <th style={{ width: 100 }}>语言</th><th style={{ width: 90 }}>类型</th><th style={{ width: 84 }}>已运行</th><th style={{ width: 74 }}>操作</th></tr></thead>
+          <tbody>{running.map((j, i) => jobRow(j, i, true))}</tbody>
+        </table>
+      </div>}
+      {queued.length > 0 ? <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}>
+        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>等待评测（{q.queued}）</div>
+        <table className="tbl">
+          <thead><tr><th style={{ width: 84 }}>提交</th><th style={{ width: 80 }}>题目</th><th>用户</th>
+            <th style={{ width: 100 }}>语言</th><th style={{ width: 90 }}>类型</th><th style={{ width: 84 }}>已等待</th><th style={{ width: 74 }}>操作</th></tr></thead>
+          <tbody>{queued.map((j, i) => jobRow(j, i, false))}</tbody>
+        </table>
+      </div> : (!running.length && <div className="meta">当前没有等待或正在评测的提交。</div>)}
+      {q.queue_items_truncated > 0 && <div className="meta" style={{ marginTop: 6 }}>另有 {q.queue_items_truncated} 条等待评测未显示，可使用「强制停止全部」清空队列。</div>}
+    </>;
   }
 
   function pollJob(kind, id) {
@@ -785,6 +852,11 @@ export default function Admin() {
           </div>
           {job && <div className="rulebox" style={{ marginTop: 10 }}>{job.text}（{job.pct}%）</div>}
         </Card>
+        <Card title="当前评测队列" extra={<button className="btn sm" onClick={async () => {
+          try { setJudgeQ(await get('/admin/judge/status')); } catch (e) { toast(e.message, 'error'); }
+        }}>刷新</button>}>
+          {renderJudgeQueue()}
+        </Card>
         <Card title="提交记录" extra={<div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
           <span className="meta">已选 {effectiveSubIds.length}</span>
           <button className="btn sm" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
@@ -938,10 +1010,11 @@ export default function Admin() {
       {tab === 'sandbox' && <div>
         <Card title="评测沙箱" extra={<button className="btn sm" onClick={() => call(() => get('/admin/sandbox-bench').then(r => setSandbox({ ...sandbox, checks: r.checks })), '自检完成')}>运行自检</button>}>
           {sandbox && <>
-            <div className="grid cols-3">
+            <div className="grid cols-4">
               <div><div className="meta">沙箱状态</div>{sandbox.info?.enabled === false ? <span className="tag red">不可用</span> : <span className="tag green">运行正常</span>}</div>
-              <div><div className="meta">等待评测</div>{sandbox.queued ?? '—'}</div>
-              <div><div className="meta">评测并发</div>{sandbox.info?.workers ?? '—'}</div>
+              <div><div className="meta">等待评测</div>{judgeQ?.queued ?? sandbox.queued ?? '—'}</div>
+              <div><div className="meta">正在评测</div>{judgeQ?.running ?? '—'}</div>
+              <div><div className="meta">评测并发</div>{judgeQ?.workers ?? sandbox.info?.workers ?? '—'}</div>
             </div>
             <div className="divider" />
             <div className="row wrap">
@@ -982,6 +1055,11 @@ export default function Admin() {
               </tbody>
             </table></div>}
           </>}
+        </Card>
+        <Card title="当前评测队列（提交与重测）" extra={<button className="btn sm" onClick={async () => {
+          try { setJudgeQ(await get('/admin/judge/status')); } catch (e) { toast(e.message, 'error'); }
+        }}>刷新</button>}>
+          {renderJudgeQueue()}
         </Card>
         <Card title="远程评测节点" extra={<div className="row wrap" style={{ gap: 6 }}>
           <button className="btn sm" onClick={() => probeJudgeNode(0)}>检测全部</button>

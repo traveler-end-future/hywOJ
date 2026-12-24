@@ -33,7 +33,7 @@ import {
 } from './core/paintboard.js';
 import { resumeStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { sandboxInfo } from './sandbox.js';
-import { autoSettleRatings } from './core/contests.js';
+import { autoSettleRatings, settleEndedGuzhiContests } from './core/contests.js';
 
 initDb();
 // Retire legacy base64url paint keys and reissue them as UUIDs.
@@ -42,6 +42,7 @@ try {
   if (n) console.log(`[paint] 已将 ${n} 个旧格式 Access Key 作废并换发 UUID`);
 } catch (e) { console.warn('[paint] Access Key 迁移失败:', e.message); }
 try { autoSettleRatings(); } catch (e) { console.warn('[rating] 结算失败:', e.message); }
+try { settleEndedGuzhiContests({ force: true }); } catch (e) { console.warn('[guzhi] 比赛结算失败:', e.message); }
 const si = sandboxInfo();
 console.log(`[sandbox] backend=${si.backend} enabled=${si.enabled} ${si.bwrap || ''}`);
 console.log(`[judge] workers=${judgeQueueStatus().workers}`);

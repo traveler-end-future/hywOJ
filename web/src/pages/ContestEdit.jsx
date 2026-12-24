@@ -19,7 +19,7 @@ const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++
 
 const BLANK_FORM = {
   title: '', description: '', start_time: '', end_time: '', rule: 'ioi', domain: 'public',
-  rated: false, hack_enabled: false, require_signup: false, invite_only: false,
+  rated: false, guzhi_counted: false, hack_enabled: false, require_signup: false, invite_only: false,
   flexible: false, flexible_minutes: 120,
   allowed_langs: [],
 };
@@ -55,6 +55,7 @@ export default function ContestEdit() {
         rule: s.rule || 'ioi',
         domain: ct.domain || 'public',
         rated: !!s.rated,
+        guzhi_counted: !!s.guzhi_counted,
         hack_enabled: !!s.hack_enabled,
         require_signup: !!Number(ct.require_signup || 0) || !!Number(ct.invite_only || 0),
         invite_only: !!Number(ct.invite_only || 0),
@@ -112,6 +113,7 @@ export default function ContestEdit() {
       end_time: toServerTime(form.end_time),
       rule: form.rule,
       rated: !!form.rated,
+      guzhi_counted: !!form.guzhi_counted,
       hack_enabled: !!form.hack_enabled,
       require_signup: !!(form.require_signup || form.invite_only || form.flexible),
       invite_only: !!form.invite_only,
@@ -186,6 +188,7 @@ export default function ContestEdit() {
       </div>}
       <div className="row wrap" style={{ marginBottom: 4 }}>
         <label><input type="checkbox" checked={form.rated} onChange={e => setF('rated', e.target.checked)} /> 计入 Rating</label>
+        <label title="与计入 Rating 相互独立；只有勾选此项且已结束的比赛才计入咕值的「比赛情况」分项"><input type="checkbox" checked={form.guzhi_counted} onChange={e => setF('guzhi_counted', e.target.checked)} /> 计入咕值</label>
         <label><input type="checkbox" checked={form.hack_enabled} onChange={e => setF('hack_enabled', e.target.checked)} /> 启用 Hack</label>
         <label><input type="checkbox" checked={form.require_signup || form.invite_only || form.flexible} disabled={form.flexible}
           onChange={e => setForm(f => ({ ...f, require_signup: e.target.checked, invite_only: e.target.checked ? f.invite_only : false }))} /> 需要报名</label>
@@ -193,6 +196,9 @@ export default function ContestEdit() {
           onChange={e => setForm(f => ({ ...f, invite_only: e.target.checked, require_signup: e.target.checked ? true : f.require_signup }))} /> 邀请赛（4 位邀请码）</label>
         <label title="与赛制、邀请赛等设置相互独立"><input type="checkbox" checked={form.flexible}
           onChange={e => setForm(f => ({ ...f, flexible: e.target.checked, require_signup: e.target.checked ? true : f.require_signup }))} /> 允许灵活参赛</label>
+      </div>
+      <div className="meta" style={{ marginBottom: 10 }}>
+        「计入咕值」与「计入 Rating」相互独立：咕值的「比赛情况」分项只统计勾选该项且已结束的比赛，按得分占满分的比例与名次百分位综合计算；比赛结束后自动结算。
       </div>
       {form.flexible && (() => {
         const a = new Date(form.start_time).getTime();

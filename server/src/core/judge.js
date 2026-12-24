@@ -24,6 +24,7 @@ setAnomalySink(logSandbox);
 
 const RUN_LAST = new Map();
 const queue = [];
+const runningJobs = new Map();
 let running = 0;
 const paused = { value: false };
 const forced = new Set();
@@ -156,7 +157,8 @@ export function pump() {
   while (!paused.value && running < limit && queue.length) {
     const job = queue.shift();
     running++;
-    runJob(job).finally(() => { running--; setImmediate(pump); });
+    runningJobs.set(job, { ...jobSummary(job), started_at: Date.now() });
+    runJob(job).finally(() => { runningJobs.delete(job); running--; setImmediate(pump); });
   }
 }
 
@@ -296,8 +298,20 @@ export function normalizeJob(raw = {}) {
     username: String(raw.username || inner.username || ''),
     rejudge: !!raw.rejudge,
     no_binary: !!raw.no_binary,
+    enqueued_at: intOr(raw.enqueued_at) || Date.now(),
     ...(Array.isArray(raw.subtasks) ? { subtasks: raw.subtasks } : {}),
     ...(raw.cases ? { cases: raw.cases } : {}),
+  };
+}
+
+// 队列条目的可视摘要（不包含代码/用例等大字段）。
+function jobSummary(job = {}) {
+  return {
+    sid: intOr(job.sid), pid: intOr(job.pid), uid: intOr(job.uid),
+    username: String(job.username || ''), language: String(job.language || ''),
+    rejudge: !!job.rejudge, full: !!job.no_binary,
+    scoring: job.scoring || 'average',
+    enqueued_at: intOr(job.enqueued_at),
   };
 }
 
@@ -307,9 +321,14 @@ export function enqueueJob(job) {
 }
 
 export function judgeQueueStatus() {
+  const queueItems = queue.map(jobSummary);
+  const limit = 300;
   return {
     queued: queue.length, running, paused: paused.value, workers: JUDGE_WORKERS,
     sandbox: sandboxInfo(), remote: remoteJudgeSummary(),
+    queue_items: queueItems.slice(0, limit),
+    queue_items_truncated: Math.max(0, queueItems.length - limit),
+    running_items: Array.from(runningJobs.values()),
   };
 }
 

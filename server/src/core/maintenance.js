@@ -360,7 +360,7 @@ const SHIFT_REFS = {
     ['team_members', 'uid'], ['team_problems', 'added_by'], ['team_lists', 'added_by'],
     ['team_contests', 'added_by'], ['polls', 'uid'], ['poll_votes', 'uid'], ['checkins', 'uid'],
     ['uid_reserved', 'uid'], ['sessions', 'uid'], ['quotes', 'created_by'],
-    ['article_likes', 'uid'],
+    ['article_likes', 'uid'], ['contest_guzhi_results', 'uid'],
   ],
   problems: [
     ['testcases', 'problem_id'], ['problem_files', 'problem_id'], ['submissions', 'problem_id'],
@@ -371,6 +371,7 @@ const SHIFT_REFS = {
     ['submissions', 'contest_id'], ['rating_history', 'contest_id'], ['hacks', 'contest_id'],
     ['vp_sessions', 'contest_id'], ['tickets', 'contest_id'], ['contest_signups', 'contest_id'],
     ['contest_managers', 'contest_id'], ['contest_cheats', 'contest_id'], ['team_contests', 'contest_id'],
+    ['contest_guzhi_results', 'contest_id'],
   ],
   submissions: [['hacks', 'sid']],
   discussions: [['discussion_replies', 'post_id']],

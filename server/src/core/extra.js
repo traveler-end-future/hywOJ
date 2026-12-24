@@ -9,6 +9,7 @@ import { PERM_BITS, ALL_PERM_MASK } from '../permissions.js';
 import { validateUsername, validatePassword, banUser, muteUser, normalizeUserTag } from './users.js';
 import { createTicket } from './content.js';
 import { assertNoSensitive } from './sensitive.js';
+import { settleEndedGuzhiContests } from './contests.js';
 
 const USERNAME_COOLDOWN_DAYS = 30;
 
@@ -179,7 +180,7 @@ export function purgeUser(uid) {
   const tables = ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems',
     'articles', 'discussions', 'discussion_replies', 'tickets', 'ticket_replies', 'problem_lists',
     'team_discussions', 'team_discussion_replies',
-    'vp_sessions', 'rating_history', 'sessions', 'punishments'];
+    'vp_sessions', 'rating_history', 'contest_guzhi_results', 'sessions', 'punishments'];
   db.transaction(() => {
     for (const t of tables) {
       try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* no uid column */ }
@@ -246,9 +247,25 @@ export function calcGuzhi(uid, save = true) {
     SELECT MAX(created_at) d FROM articles WHERE uid=? UNION ALL
     SELECT MAX(created_at) d FROM contests WHERE owner_uid=? AND domain='public')`).get(uid, uid).d;
   const community = decay(Math.min(100, Math.round(15 * sol + 4 * arts + 10 * pubCt)), lastContrib);
-  const hs = db.prepare('SELECT rank,created_at FROM rating_history WHERE uid=?').all(uid);
-  const contest = decay(Math.min(100, hs.reduce((s, h) => s + Math.max(1, 30 - 5 * (intOr(h.rank, 1) - 1)), 0)),
-    hs.map(h => h.created_at).sort().pop() || '', 0.5, 150);
+  // 比赛情况：只统计勾选「计入咕值」且已结束的比赛；每场按「得分/满分比例」与「名次百分位」
+  // 各占一半折算，单场最高 50 分，多场累加封顶 100 分，长期不参赛缓慢衰减。
+  let contestRows = [];
+  try {
+    settleEndedGuzhiContests();
+    contestRows = db.prepare(`SELECT g.rank,g.score,g.total,g.participants,g.created_at
+      FROM contest_guzhi_results g JOIN contests c ON c.id=g.contest_id
+      WHERE g.uid=? AND c.guzhi_counted=1 AND c.end_time<=?`).all(uid, nowStr());
+  } catch { contestRows = []; }
+  const contestRaw = contestRows.reduce((sum, r) => {
+    const total = Math.max(0, Number(r.total) || 0);
+    const ratio = total > 0 ? Math.max(0, Math.min(1, (Number(r.score) || 0) / total)) : 0;
+    const n = Math.max(1, intOr(r.participants, 1));
+    const rank = Math.max(1, Math.min(n, intOr(r.rank, n)));
+    const percentile = (n - rank + 1) / n;
+    return sum + 50 * (0.5 * ratio + 0.5 * percentile);
+  }, 0);
+  const contest = decay(Math.min(100, Math.round(contestRaw)),
+    contestRows.map(r => r.created_at).sort().pop() || '', 0.5, 150);
   const ac = db.prepare(`SELECT DISTINCT p.id,p.difficulty FROM submissions s JOIN problems p ON s.problem_id=p.id
     WHERE s.uid=? AND s.status='AC' AND COALESCE(p.domain,'public')='public'`).all(uid);
   const weight = ac.reduce((s, r) => s + (PRACTICE_WEIGHTS[diffIndex(r.difficulty)] || 0), 0);
@@ -274,6 +291,8 @@ export function ensureGuzhi(uid, force = false) {
 }
 
 export function recalcAllGuzhi() {
+  // 强制重算时同步重新结算所有计入咕值的已结束比赛。
+  try { settleEndedGuzhiContests({ force: true }); } catch { /* ignore */ }
   const rows = db.prepare('SELECT uid FROM users').all();
   let n = 0;
   for (const r of rows) { try { if (calcGuzhi(r.uid, true)) n++; } catch { /* ignore */ } }

@@ -161,6 +161,7 @@ export default function Contest() {
         {phase === 'running' ? '进行中' : phase === 'before' ? '未开始' : '已结束'}</span>
       <span className="tag orange">{ruleLabel}</span>
       {!!data.settings?.rated && <span className="tag green">Rated</span>}
+      {!!data.settings?.guzhi_counted && <span className="tag blue">计入咕值</span>}
       {data.signup?.flexible && <span className="tag grey">灵活参赛 · 限时 {data.signup.flexible_minutes} 分钟</span>}
       {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
       {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
