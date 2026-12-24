@@ -336,6 +336,47 @@ export function failStalePending() {
   return info.changes;
 }
 
+// 服务重启后恢复中断的评测：提交在入库时已持久化代码文件，这里重新读取并重新入队。
+export function resumeStalePending({ enqueue = enqueueJob } = {}) {
+  const rows = db.prepare("SELECT * FROM submissions WHERE status IN ('PENDING','JUDGING') ORDER BY id ASC").all();
+  let n = 0;
+  for (const row of rows) {
+    const code = readSubmissionCode(row);
+    if (!code) {
+      db.prepare("UPDATE submissions SET status='RE',score=0,runtime=0,detail=? WHERE id=?")
+        .run('服务重启：提交代码文件缺失，无法恢复评测。', row.id);
+      continue;
+    }
+    const p = db.prepare('SELECT scoring FROM problems WHERE id=?').get(row.problem_id);
+    db.prepare("UPDATE submissions SET status='PENDING',score=0,runtime=0,detail='' WHERE id=?").run(row.id);
+    enqueue({
+      sid: row.id, pid: row.problem_id, code, language: row.language,
+      scoring: p?.scoring || 'average', uid: row.uid, username: row.username,
+    });
+    n++;
+  }
+  return n;
+}
+
+// 哪些人可以查看某条提交的代码与评测详情：
+// 本人、超级管理员、题目出题人、题目/比赛管理组成员，以及提交管理/重测管理/对应比赛管理权限。
+export function canViewSubmissionCode(user, row, problem = null) {
+  if (!user || !row) return false;
+  if (Number(user.uid) === Number(row.uid) || isSuperUser(user)) return true;
+  if (hasPerm(user, 'submit') || hasPerm(user, 'rejudge')) return true;
+  const p = problem && problem.owner_uid !== undefined
+    ? problem : db.prepare('SELECT owner_uid FROM problems WHERE id=?').get(row.problem_id);
+  if (p && Number(user.uid) === Number(p.owner_uid)) return true;
+  if (hasPerm(user, 'problem')) return true;
+  if (intOr(row.contest_id) > 0) {
+    if (hasPerm(user, 'contest')) return true;
+    const ct = db.prepare('SELECT owner_uid FROM contests WHERE id=?').get(row.contest_id);
+    if (ct && Number(user.uid) === Number(ct.owner_uid)) return true;
+    if (db.prepare('SELECT 1 AS x FROM contest_managers WHERE contest_id=? AND uid=?').get(row.contest_id, user.uid)) return true;
+  }
+  return false;
+}
+
 export function sandboxStatus() {
   return { info: sandboxInfo(), checks: sandboxSelftest(), anomalies: sandboxAnomalies(20) };
 }

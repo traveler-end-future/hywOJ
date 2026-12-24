@@ -523,6 +523,61 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .st-JUDGING { animation: st-pulse 1.4s ease-in-out infinite; }
 .st-CANCELLED { background: var(--surface-3); color: var(--text-3); border-color: var(--border); text-decoration: line-through; }
 .st-SKIP { background: var(--surface-3); color: var(--text-3); border-color: var(--border); }
+
+/* ---------- 评测详情：洛谷风格测试点方块（详情靠悬浮/点击气泡） ---------- */
+.case-group { margin-top: 16px; }
+.case-group:first-child { margin-top: 0; }
+.case-group-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.case-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+.case-box {
+  position: relative; width: 106px; height: 84px; border-radius: 7px; color: #fff; outline: none;
+  background: #7d8896; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  cursor: default; box-shadow: 0 1px 2px rgba(16, 35, 63, .18);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.case-box:hover, .case-box:focus-visible, .case-box.open { transform: translateY(-2px); z-index: 9; box-shadow: 0 8px 20px rgba(16, 35, 63, .26); }
+.case-box .cb-id { position: absolute; top: 5px; left: 8px; font-size: 11px; font-weight: 600; opacity: .9; font-variant-numeric: tabular-nums; }
+.case-box .cb-st { font-size: 20px; font-weight: 700; letter-spacing: .02em; line-height: 1.1; margin-top: 11px; }
+.case-box .cb-meta { font-size: 11px; opacity: .92; margin-top: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.case-box.c-AC { background: #2f9e44; }
+.case-box.c-WA { background: #e03131; }
+.case-box.c-TLE, .case-box.c-UKE { background: #3b4a7d; }
+.case-box.c-MLE { background: #0b7285; }
+.case-box.c-RE { background: #8e3ba8; }
+.case-box.c-CE { background: #6b7280; }
+.case-box.c-OLE { background: #b26a00; }
+.case-box.c-SKIP, .case-box.c-CANCELLED, .case-box.c-PENDING, .case-box.c-JUDGING { background: #7d8896; }
+.case-tip {
+  position: absolute; left: 50%; bottom: calc(100% + 9px); width: max-content; max-width: 300px;
+  padding: 9px 12px; border-radius: 8px; background: #10233f; color: #e8eef6; font-size: 12px; line-height: 1.65;
+  text-align: left; white-space: normal; opacity: 0; visibility: hidden; pointer-events: none; z-index: 60;
+  transform: translateX(-50%) translateY(3px); box-shadow: 0 12px 28px rgba(16, 35, 63, .3);
+  transition: opacity .12s ease, transform .12s ease;
+}
+.case-tip:after {
+  content: ""; position: absolute; left: 50%; top: 100%; margin-left: -5px;
+  border: 5px solid transparent; border-top-color: #10233f;
+}
+.case-box:hover .case-tip, .case-box:focus-visible .case-tip, .case-box.open .case-tip {
+  opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0);
+}
+.case-box.tip-below .case-tip { bottom: auto; top: calc(100% + 9px); transform: translateX(-50%) translateY(-3px); }
+.case-box.tip-below:hover .case-tip, .case-box.tip-below:focus-visible .case-tip, .case-box.tip-below.open .case-tip {
+  transform: translateX(-50%) translateY(0);
+}
+.case-box.tip-below .case-tip:after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: #10233f; }
+.case-tip .ct-t { display: block; font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 3px; }
+.case-tip .ct-row { color: #b9c6d6; }
+.case-tip .ct-row b { color: #fff; font-variant-numeric: tabular-nums; }
+.case-tip code { background: rgba(255, 255, 255, .14); border: 0; color: #fff; padding: 1px 5px; font-size: 11.5px; }
+.case-tip pre {
+  margin: 6px 0 0; padding: 6px 8px; max-height: 150px; overflow: auto; font-size: 11px;
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); color: #f1f5f9;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .case-box { width: calc(33.333% - 7px); height: 76px; }
+}
 @keyframes st-pulse { 50% { opacity: .55; } }
 
 /* ---------- 难度徽章（0 暂无评定 … IOI+，实心底色 + 白字，同 v2） ---------- */

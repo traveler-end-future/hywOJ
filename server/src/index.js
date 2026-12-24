@@ -31,7 +31,7 @@ import {
   paintEnabled, initPaintboard, shutdownPaintboard, getBoardPng,
   verifyAccessKey, issueToken, handlePaintboardUpgrade,
 } from './core/paintboard.js';
-import { failStalePending, pump, judgeQueueStatus } from './core/judge.js';
+import { resumeStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings } from './core/contests.js';
 
@@ -41,8 +41,6 @@ try {
   const n = migrateLegacyAccessKeys();
   if (n) console.log(`[paint] 已将 ${n} 个旧格式 Access Key 作废并换发 UUID`);
 } catch (e) { console.warn('[paint] Access Key 迁移失败:', e.message); }
-const stale = failStalePending();
-if (stale) console.log(`[judge] 已将 ${stale} 条中断的评测标记为已中止`);
 try { autoSettleRatings(); } catch (e) { console.warn('[rating] 结算失败:', e.message); }
 const si = sandboxInfo();
 console.log(`[sandbox] backend=${si.backend} enabled=${si.enabled} ${si.bwrap || ''}`);
@@ -476,6 +474,8 @@ server.listen(PORT, HOST, async () => {
   // only gates the HTTP/WS endpoints, so enabling is instant.
   await initPaintboard();
   console.log(`[paint] Node 冬日绘版已就绪（${paintEnabled() ? '已启用' : '当前关闭，可在管理面板启用'}）`);
+  const resumed = resumeStalePending();
+  if (resumed) console.log(`[judge] 已恢复 ${resumed} 条重启前未完成的评测`);
 });
 
 let shuttingDown = false;
