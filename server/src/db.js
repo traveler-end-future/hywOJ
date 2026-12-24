@@ -233,10 +233,10 @@ CREATE TABLE IF NOT EXISTS articles (
   views INTEGER DEFAULT 0, audit_status TEXT DEFAULT '', audit_uid INTEGER DEFAULT 0,
   audit_note TEXT DEFAULT '', audited_at TEXT DEFAULT '', domain TEXT DEFAULT 'public'
 );
-CREATE TABLE IF NOT EXISTS article_view_daily (
-  article_id INTEGER NOT NULL, uid INTEGER NOT NULL, day TEXT NOT NULL,
-  cnt INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (article_id, uid, day)
+CREATE TABLE IF NOT EXISTS article_likes (
+  article_id INTEGER NOT NULL, uid INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  PRIMARY KEY (article_id, uid)
 );
 CREATE TABLE IF NOT EXISTS tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -392,6 +392,8 @@ const MIGRATIONS = {
 
 export function initDb() {
   db.exec(SCHEMA);
+  // 阅读量统计已下线，清理旧表（隐藏列 views 不再使用）。
+  db.exec('DROP TABLE IF EXISTS article_view_daily');
   for (const [table, cols] of Object.entries(MIGRATIONS)) {
     const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(r => r.name));
     for (const [col, ddl] of cols) {

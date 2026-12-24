@@ -288,7 +288,7 @@ export default function UserPage({ settings = false }) {
             <span className="tag grey">{ARTICLE_CATS[a.category] || a.category}</span>
           </div>
           <div className="meta" style={{ marginTop: 4 }}>
-            {a.created_at} · {a.views || 0} 次阅读
+            {a.created_at} · {a.likes || 0} 赞
             {a.audit_status === 'pending' ? ' · 审核中' : ''}
             {a.domain === 'private' ? ' · 私有' : ''}
           </div>

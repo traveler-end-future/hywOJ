@@ -288,7 +288,7 @@ export default function Problem() {
                     {a.audit_status === 'rejected' ? '已驳回' : '审核中'}</span>}
                   {String(a.audit_status || '') !== 'approved' && !a.mine && <span className="tag grey" style={{ marginLeft: 6 }}>未通过审核</span>}
                 </span>
-                <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.views} 阅读 · {a.created_at}</span>
+                <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.likes || 0} 赞 · {a.created_at}</span>
               </div>)}
             </div> : <p className="meta" style={{ margin: 0 }}>
               {p.allow_solution ? '暂无题解，欢迎来写第一篇。' : '暂无题解。'}

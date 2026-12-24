@@ -190,7 +190,9 @@ export function listArticles({ category = '', q = '', page = 1, size = 20, inclu
     args.push(...ids);
   }
   const total = db.prepare(`SELECT COUNT(*) n FROM articles WHERE ${where.join(' AND ')}`).get(...args).n;
-  const rows = db.prepare(`SELECT id,uid,username,category,problem_id,title,substr(content,1,500) preview,views,created_at,updated_at,domain,audit_status FROM articles WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
+  const rows = db.prepare(`SELECT id,uid,username,category,problem_id,title,substr(content,1,500) preview,created_at,updated_at,domain,audit_status,
+    (SELECT COUNT(*) FROM article_likes l WHERE l.article_id=articles.id) likes
+    FROM articles WHERE ${where.join(' AND ')} ORDER BY likes DESC, id DESC LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
   return { total, page: p, size: s, articles: rows };
 }
 
@@ -200,8 +202,9 @@ export function listUserArticles(uid, viewer = null) {
   const self = !!viewer && Number(viewer.uid) === target;
   const mgr = !!viewer && (hasPerm(viewer, 'solution') || hasPerm(viewer, 'discuss'));
   const hidden = contestHiddenProblemIds(viewer);
-  const rows = db.prepare(`SELECT id,title,category,problem_id,views,audit_status,domain,created_at
-    FROM articles WHERE uid=? ORDER BY id DESC`).all(target);
+  const rows = db.prepare(`SELECT id,title,category,problem_id,audit_status,domain,created_at,
+    (SELECT COUNT(*) FROM article_likes l WHERE l.article_id=articles.id) likes
+    FROM articles WHERE uid=? ORDER BY likes DESC, id DESC`).all(target);
   return rows.filter(a => {
     if (self || mgr) return true;
     if (String(a.audit_status || '') !== 'approved') return false;
@@ -209,22 +212,6 @@ export function listUserArticles(uid, viewer = null) {
     if (a.category === 'solution' && intOr(a.problem_id) && hidden.has(Number(a.problem_id))) return false;
     return true;
   }).slice(0, 100);
-}
-
-// 阅读量按登录用户去重计数：每位用户每天对同一篇文章最多贡献 3 次阅读量。
-export const ARTICLE_VIEW_DAILY_LIMIT = 3;
-
-function recordArticleView(articleId, uid) {
-  if (!uid) return 0;
-  const day = nowStr().slice(0, 10);
-  return db.transaction(() => {
-    const row = db.prepare('SELECT cnt FROM article_view_daily WHERE article_id=? AND uid=? AND day=?').get(articleId, uid, day);
-    if ((Number(row?.cnt) || 0) >= ARTICLE_VIEW_DAILY_LIMIT) return 0;
-    db.prepare(`INSERT INTO article_view_daily(article_id,uid,day,cnt) VALUES(?,?,?,1)
-      ON CONFLICT(article_id,uid,day) DO UPDATE SET cnt=cnt+1`).run(articleId, uid, day);
-    db.prepare('UPDATE articles SET views=COALESCE(views,0)+1 WHERE id=?').run(articleId);
-    return 1;
-  })();
 }
 
 export function getArticle(id, user, { raw = false } = {}) {
@@ -236,11 +223,26 @@ export function getArticle(id, user, { raw = false } = {}) {
   const domain = normalizeArticleDomain(a.domain);
   if (domain === 'private' && !owner && !privileged) throw new ValueError('文章不可见');
   if (String(a.audit_status || '') === 'rejected' && !owner && !privileged) throw new ValueError('文章未通过审核');
-  if (!raw) {
-    const inc = recordArticleView(a.id, uid);
-    if (inc) a.views = (Number(a.views) || 0) + inc;
-  }
-  return { ...a, domain, audit_status: String(a.audit_status || '') };
+  const likes = db.prepare('SELECT COUNT(*) n FROM article_likes WHERE article_id=?').get(a.id).n;
+  const liked = !!uid && !!db.prepare('SELECT 1 AS x FROM article_likes WHERE article_id=? AND uid=?').get(a.id, uid);
+  const { views, ...rest } = a;
+  return { ...rest, likes, liked: raw ? false : liked, domain, audit_status: String(a.audit_status || '') };
+}
+
+// 每用户每篇专栏最多计一次赞；再次调用为取消点赞。
+export function toggleArticleLike(user, id) {
+  if (!user || !user.uid) throw new ValueError('请先登录后再点赞');
+  const a = getArticle(id, user, { raw: true });
+  return db.transaction(() => {
+    const existing = db.prepare('SELECT 1 AS x FROM article_likes WHERE article_id=? AND uid=?').get(a.id, user.uid);
+    if (existing) {
+      db.prepare('DELETE FROM article_likes WHERE article_id=? AND uid=?').run(a.id, user.uid);
+    } else {
+      db.prepare('INSERT INTO article_likes(article_id,uid,created_at) VALUES(?,?,?)').run(a.id, user.uid, nowStr());
+    }
+    const likes = db.prepare('SELECT COUNT(*) n FROM article_likes WHERE article_id=?').get(a.id).n;
+    return { liked: !existing, likes };
+  })();
 }
 
 export function createArticle(user, data) {
@@ -285,7 +287,7 @@ export function deleteArticle(user, id) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
   if (Number(user.uid) !== Number(a.uid) && !hasPerm(user, 'solution') && !isSuperUser(user)) throw new ValueError('没有权限');
-  db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(a.id);
+  db.prepare('DELETE FROM article_likes WHERE article_id=?').run(a.id);
   db.prepare('DELETE FROM articles WHERE id=?').run(a.id);
   return true;
 }
@@ -324,12 +326,14 @@ export function requestArticleAudit(user, id) {
 
 export function listSolutions(pid, viewer = null) {
   const problemId = intOr(pid);
-  const rows = db.prepare(`SELECT id,uid,username,title,views,created_at,audit_status,domain
+  const rows = db.prepare(`SELECT id,uid,username,title,created_at,audit_status,domain,
+    (SELECT COUNT(*) FROM article_likes l WHERE l.article_id=articles.id) likes
     FROM articles WHERE category='solution' AND problem_id=? AND audit_status='approved' AND domain<>'private'
-    ORDER BY views DESC,id DESC LIMIT 200`).all(problemId);
+    ORDER BY likes DESC,id DESC LIMIT 200`).all(problemId);
   const out = rows.map(r => ({ ...r, audit_status: 'approved' }));
   if (viewer) {
-    const mine = db.prepare(`SELECT id,uid,username,title,views,created_at,audit_status,domain
+    const mine = db.prepare(`SELECT id,uid,username,title,created_at,audit_status,domain,
+      (SELECT COUNT(*) FROM article_likes l WHERE l.article_id=articles.id) likes
       FROM articles WHERE category='solution' AND problem_id=? AND uid=? AND audit_status IN ('pending','rejected')
       ORDER BY id DESC LIMIT 50`).all(problemId, viewer.uid);
     for (const r of mine) if (!out.some(x => x.id === r.id)) out.push({ ...r, mine: true });
@@ -610,7 +614,7 @@ export function adminBulkDelete(kind, ids) {
         db.prepare('DELETE FROM tickets WHERE id=?').run(id);
         count++;
       } else {
-        db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(id);
+        db.prepare('DELETE FROM article_likes WHERE article_id=?').run(id);
         const info = db.prepare('DELETE FROM articles WHERE id=?').run(id);
         if (info.changes) count++;
       }

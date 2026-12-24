@@ -14,6 +14,7 @@ export default function Article() {
   const [a, setA] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [likeBusy, setLikeBusy] = useState(false);
 
   const load = () => {
     setLoadError(null);
@@ -45,8 +46,21 @@ export default function Article() {
     catch (e) { toast(e.message, 'error'); }
   }
 
+  async function toggleLike() {
+    if (!me) return toast('请先登录后再点赞', 'error');
+    setLikeBusy(true);
+    try {
+      const r = await post(`/articles/${id}/like`, {});
+      setA(prev => ({ ...prev, liked: !!r.liked, likes: Number(r.likes) || 0 }));
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setLikeBusy(false); }
+  }
+
   return <Card title={a.title} extra={<div className="row wrap">
-    <span className="meta" title="按登录用户统计，每人每天最多贡献 3 次阅读量"><UserLink uid={a.uid} name={a.username} /> · {a.created_at} · {a.views} 阅读</span>
+    <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at}</span>
+    <button className={`btn sm ${a.liked ? 'primary' : ''}`} disabled={likeBusy}
+      title={me ? (a.liked ? '再次点击取消点赞' : '每人对每篇文章限赞一次') : '登录后可点赞'}
+      onClick={toggleLike}>{a.liked ? '已点赞' : '点赞'} {a.likes || 0}</button>
     {canEdit && <a className="btn sm" href={`/article/${id}/edit`} target="_blank" rel="noreferrer">编辑</a>}
     {canRequest && <button className="btn sm primary" disabled={busy} onClick={requestAudit}>{busy ? '提交中…' : '申请审核'}</button>}
     {canEdit && <button className="btn sm danger" onClick={remove}>删除</button>}

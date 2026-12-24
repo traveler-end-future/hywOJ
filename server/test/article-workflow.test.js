@@ -6,7 +6,7 @@ import { PERM_BITS } from '../src/permissions.js';
 import { createProblem, deleteProblem, problemDir } from '../src/core/problems.js';
 import {
   createArticle, getArticle, updateArticle, requestArticleAudit, auditArticle, listArticles,
-  listSolutions, deleteArticle, adminBulkDelete, createTicket, getTicket,
+  listSolutions, deleteArticle, adminBulkDelete, createTicket, getTicket, toggleArticleLike,
 } from '../src/core/content.js';
 
 initDb();
@@ -32,7 +32,7 @@ db.prepare("UPDATE problems SET domain='public' WHERE id IN (?,?)").run(p1, p2);
 db.prepare('UPDATE problems SET allow_solution=0 WHERE id=?').run(p2);
 
 test.after(() => {
-  for (const aid of created.articles) db.prepare('DELETE FROM article_view_daily WHERE article_id=?').run(aid);
+  for (const aid of created.articles) db.prepare('DELETE FROM article_likes WHERE article_id=?').run(aid);
   for (const aid of created.articles) db.prepare('DELETE FROM articles WHERE id=?').run(aid);
   for (const tid of created.tickets) {
     db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(tid);
@@ -157,26 +157,54 @@ test('关闭题解通道只禁止新投稿，已有题解仍可查看', () => {
   assert.equal(getArticle(aid, null, { raw: true }).id, aid);
 });
 
-test('阅读量按登录用户计数，每人每天对同一文章最多贡献三次', () => {
-  const aid = createArticle(author, { title: `${tag} views`, content: 'x', category: 'travel' });
+test('点赞每用户每篇最多计一次，取消点赞会减少', () => {
+  const aid = createArticle(author, { title: `${tag} likes`, content: 'x', category: 'travel' });
   created.articles.push(aid);
-  const viewer = makeUser('viewer', 0);
-  const viewer2 = makeUser('viewer2', 0);
-  const views = () => db.prepare('SELECT views FROM articles WHERE id=?').get(aid).views;
-  // 匿名访问不贡献阅读量
-  for (let i = 0; i < 5; i++) getArticle(aid, null);
-  assert.equal(views(), 0);
-  // 同一登录用户同一天刷新/重复访问最多只加 3 次
-  for (let i = 0; i < 10; i++) getArticle(aid, viewer);
-  assert.equal(views(), 3);
-  // 其他用户正常贡献
-  getArticle(aid, viewer2);
-  assert.equal(views(), 4);
-  // raw=1（如编辑页读取）不计数
-  getArticle(aid, viewer2, { raw: true });
-  assert.equal(views(), 4);
-  // 次日重置该用户的每日上限
-  db.prepare("UPDATE article_view_daily SET day='2000-01-01' WHERE article_id=? AND uid=?").run(aid, viewer.uid);
-  getArticle(aid, viewer);
-  assert.equal(views(), 5);
+  const viewer = makeUser('liker', 0);
+  const viewer2 = makeUser('liker2', 0);
+  const detail = u => getArticle(aid, u);
+  assert.equal(detail(viewer).likes, 0);
+  assert.equal(detail(viewer).liked, false);
+  const r1 = toggleArticleLike(viewer, aid);
+  assert.deepEqual(r1, { liked: true, likes: 1 });
+  // 重复请求只会取消，不会无限累加
+  const r2 = toggleArticleLike(viewer, aid);
+  assert.deepEqual(r2, { liked: false, likes: 0 });
+  toggleArticleLike(viewer, aid);
+  toggleArticleLike(viewer2, aid);
+  assert.equal(detail(viewer).likes, 2);
+  assert.equal(detail(viewer).liked, true);
+  assert.equal(detail(null).likes, 2);
+  assert.equal(detail(null).liked, false);
+  // 返回中不再包含阅读量字段
+  assert.equal('views' in detail(viewer), false);
+  assert.throws(() => toggleArticleLike(null, aid), /请先登录/);
+});
+
+test('专栏与题解列表按点赞数降序排序', () => {
+  const tok = `${tag}_bylikes`;
+  const oldTravel = createArticle(author, { title: `${tok} old`, content: 'a', category: 'travel' });
+  const newTravel = createArticle(author, { title: `${tok} new`, content: 'b', category: 'travel' });
+  created.articles.push(oldTravel, newTravel);
+  auditArticle(reviewer, oldTravel, true);
+  auditArticle(reviewer, newTravel, true);
+  const v1 = makeUser('rank1', 0);
+  const v2 = makeUser('rank2', 0);
+  // 旧文章获得 2 赞，新文章 0 赞；除非按点赞排序，否则新文章会排前面
+  toggleArticleLike(v1, oldTravel);
+  toggleArticleLike(v2, oldTravel);
+  const listed = listArticles({ category: 'travel', q: tok }).articles;
+  assert.deepEqual(listed.map(x => x.id), [oldTravel, newTravel]);
+  assert.deepEqual(listed.map(x => x.likes), [2, 0]);
+
+  const solOld = createArticle(author, { title: `${tok} sol old`, content: 'a', category: 'solution', problem_id: p1 });
+  const solNew = createArticle(author, { title: `${tok} sol new`, content: 'b', category: 'solution', problem_id: p1 });
+  created.articles.push(solOld, solNew);
+  auditArticle(reviewer, solOld, true);
+  auditArticle(reviewer, solNew, true);
+  toggleArticleLike(v1, solNew);
+  const sols = listSolutions(p1, null);
+  assert.ok(sols.findIndex(x => x.id === solNew) < sols.findIndex(x => x.id === solOld));
+  assert.equal(sols.find(x => x.id === solNew).likes, 1);
+  assert.equal('views' in sols.find(x => x.id === solNew), false);
 });

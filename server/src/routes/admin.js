@@ -306,7 +306,7 @@ export function registerAdminRoutes(r) {
     needPerm(ctx, 'solution');
     return ok({
       articles: db.prepare("SELECT id,uid,username,title,category,problem_id,created_at FROM articles WHERE audit_status='pending' ORDER BY id DESC").all(),
-      all: db.prepare("SELECT id,uid,username,title,category,problem_id,domain,audit_status,views,created_at FROM articles ORDER BY id DESC LIMIT 100").all(),
+      all: db.prepare("SELECT id,uid,username,title,category,problem_id,domain,audit_status,created_at FROM articles ORDER BY id DESC LIMIT 100").all(),
     });
   });
   // 批量删除讨论 / 工单 / 专栏文章 / 提交（按对应管理权限校验）。

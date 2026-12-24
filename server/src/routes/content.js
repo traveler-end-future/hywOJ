@@ -3,7 +3,7 @@ import {
   listDiscussions, getDiscussion, createDiscussion, replyDiscussion, pinDiscussion,
   moveDiscussion, deleteDiscussion, deleteReply, updatePost,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
-  requestArticleAudit, listSolutions,
+  requestArticleAudit, listSolutions, toggleArticleLike,
   listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
   ticketAuthorEditAvailable, updateTicketByAuthor,
   linkChildTicket, unlinkChildTicket,
@@ -51,6 +51,10 @@ export function registerContentRoutes(r) {
   r.post('/api/articles/:id/request-audit', ctx => {
     const u = needLogin(ctx);
     return ok({ ticket_id: requestArticleAudit(u, parseId(ctx, 'id')) }, { status: 201 });
+  });
+  r.post('/api/articles/:id/like', ctx => {
+    const u = needLogin(ctx);
+    return ok(toggleArticleLike(u, parseId(ctx, 'id')));
   });
   r.post('/api/articles/:id/audit', ctx => {
     needPerm(ctx, 'solution');
