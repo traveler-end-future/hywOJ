@@ -901,30 +901,28 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
   display: flex; flex-wrap: wrap; gap: 6px; padding: 6px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: none;
 }
-/* Tabs share a solid near-black block that follows the dark-surface tokens;
-   the selected one is highlighted by an accent border (never white) plus a
-   slightly stronger accent tint, with light label text for strong contrast.
-   The border is a lightened primary so presets whose primary is near-black
-   (archive/paper light) still show a visible outline on the dark block. */
+/* 选项卡跟随当前主题：未选中项为轻量文字按钮，选中项使用主题主色填充 */
 .tab {
-  --tab-accent: color-mix(in srgb, var(--primary) 68%, #ffffff);
+  display: inline-flex; align-items: center; justify-content: center;
   padding: 8px 16px; border: 1px solid transparent; border-radius: 8px;
-  background: var(--st-dark); color: var(--st-dark-text);
-  font-size: 13.5px; font-weight: 600; cursor: pointer;
+  background: transparent; color: var(--text-2);
+  font-size: 13.5px; font-weight: 600; line-height: 1.35; cursor: pointer;
+  text-decoration: none;
   transition: background .18s, color .18s, border-color .18s;
 }
 .tab:hover {
-  background: color-mix(in srgb, var(--tab-accent) 22%, var(--st-dark));
-  color: var(--st-dark-text);
+  background: var(--surface-2);
+  color: var(--text);
 }
 .tab.sel {
-  background: color-mix(in srgb, var(--tab-accent) 30%, var(--st-dark));
-  border-color: var(--tab-accent);
-  color: var(--st-dark-text);
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
 }
 .tab.sel:hover {
-  background: color-mix(in srgb, var(--tab-accent) 38%, var(--st-dark));
-  color: var(--st-dark-text);
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: #fff;
 }
 .prob-count { color: var(--text-2); }
 .tbl .row { flex-wrap: wrap; gap: 6px; }
