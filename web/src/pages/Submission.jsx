@@ -1,9 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import CodeMirror from '@uiw/react-codemirror';
+import { cpp } from '@codemirror/lang-cpp';
+import { python } from '@codemirror/lang-python';
+import { indentUnit } from '@codemirror/language';
 import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, StatusTag, UserLink, Empty, LoadError, statusCode, STATUS_LABELS_CN } from '../components/Common.jsx';
 import { appConfirm } from '../alert.js';
+import { useTheme } from '../theme/ThemeContext.jsx';
+import { tomorrow, tomorrowDark } from '../theme/codeEditor.js';
+
+const LANG_LABELS = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
 
 // 测试点方块只显示短码（洛谷风格），详情放在悬浮/点击气泡里。
 const CASE_SHORT = { CANCELLED: 'CANCEL', PENDING: 'WAIT', JUDGING: 'RUN' };
@@ -69,10 +77,17 @@ function CaseBox({ r }) {
 export default function Submission() {
   const { sid } = useParams();
   const { me, toast } = useApp();
+  const { scheme } = useTheme();
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const timerRef = useRef(null);
   const detailRef = useRef(null);
+
+  const codeLang = data?.language || '';
+  const codeExtensions = useMemo(() => [
+    codeLang === 'python3' ? python() : (codeLang === 'cpp14' || codeLang === 'plusc') ? cpp() : [],
+    indentUnit.of('    '),
+  ], [codeLang]);
 
   const load = useCallback(() => {
     setLoadError(null);
@@ -265,7 +280,25 @@ export default function Submission() {
       </div>
     </Card>}
 
-    {s.code !== undefined && <Card title="提交代码"><pre style={{ margin: 0, fontSize: 13 }}>{s.code}</pre></Card>}
+    {s.code !== undefined && <Card title="提交代码" extra={<div className="row wrap" style={{ gap: 6 }}>
+      <span className="tag grey">{LANG_LABELS[s.language] || s.language || '代码'}</span>
+      <button className="btn sm" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(s.code);
+          toast('代码已复制', 'success');
+        } catch { toast('复制失败，请手动选择代码复制', 'error'); }
+      }}>复制代码</button>
+    </div>}>
+      <div className="submission-code">
+        <CodeMirror value={s.code} extensions={codeExtensions} editable={false}
+          theme={scheme === 'dark' ? tomorrowDark : tomorrow}
+          basicSetup={{
+            lineNumbers: true, foldGutter: true, bracketMatching: true,
+            highlightActiveLine: false, highlightActiveLineGutter: false,
+            autocompletion: false, closeBrackets: false, highlightSelectionMatches: false,
+          }} />
+      </div>
+    </Card>}
     {s.detail && !results.length && <Card title="评测信息"><pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{s.detail}</pre></Card>}
   </div>;
 }

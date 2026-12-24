@@ -908,6 +908,13 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .cm-editor.cm-focused { outline: none !important; border-color: var(--code-focus); box-shadow: none; }
 .cm-editor .cm-scroller { scrollbar-width: none; }
 .cm-editor .cm-scroller::-webkit-scrollbar { width: 0; height: 0; }
+/* 提交详情中的只读代码查看器：高度受限，超出后滚动并显示滚动条 */
+.submission-code .cm-editor { max-height: 560px; }
+.submission-code .cm-scroller { overflow: auto; scrollbar-width: thin; }
+.submission-code .cm-scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+.submission-code .cm-scroller::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.submission-code .cm-scroller::-webkit-scrollbar-track { background: transparent; }
+.submission-code .cm-gutters { position: sticky; left: 0; z-index: 2; }
 
 /* 带预览的 Markdown 编辑框 */
 .md-editor { border: 1px solid var(--control-border); border-radius: 10px; overflow: hidden; background: var(--control); }
