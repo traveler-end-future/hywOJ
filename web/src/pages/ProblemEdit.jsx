@@ -224,7 +224,7 @@ export default function ProblemEdit() {
             <TagPicker value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} /></label>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={!!form.allow_solution} onChange={e => setForm(f => ({ ...f, allow_solution: e.target.checked }))} />
-            <span>允许题解/专栏关联本题</span>
+            <span>开放题解通道（关闭后仅禁止新提交题解，已有题解仍可查看）</span>
           </label>
         </Card>
 

@@ -170,7 +170,7 @@ function validateSolutionProblem(user, problemId) {
   const visible = p && (p.domain === 'public' || p.domain === 'link' ||
     (user && (hasPerm(user, 'problem') || Number(user.uid) === Number(p.owner_uid))));
   if (!visible) throw new ValueError('关联题目不存在或不可见');
-  if (!Number(p.allow_solution)) throw new ValueError('该题未开放题解通道，不能提交题解（可在题目编辑中开启）');
+  if (!Number(p.allow_solution)) throw new ValueError('该题题解通道已关闭，暂不能提交新题解（已有题解仍可查看；可在题目编辑中开启）');
   return pid;
 }
 

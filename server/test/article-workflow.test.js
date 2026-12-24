@@ -52,7 +52,7 @@ test('题解必须关联开放题解通道的可见题目', () => {
   }), /题解必须指定题目编号/);
   assert.throws(() => createArticle(author, {
     title: 't', content: 'c', category: 'solution', problem_id: p2,
-  }), /未开放题解通道/);
+  }), /题解通道已关闭/);
   assert.throws(() => createArticle(author, {
     title: 't', content: 'c', category: 'solution', problem_id: 99999999,
   }), /不存在|不可见/);
@@ -138,4 +138,20 @@ test('自请禁言工单校验天数范围并保存', () => {
   assert.equal(db.prepare('SELECT mute_days FROM tickets WHERE id=?').get(t2).mute_days, 7);
   assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad`, content: 'self', mute_days: 31 }), /0 ~ 30/);
   assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad2`, content: 'self', mute_days: -1 }), /0 ~ 30/);
+});
+
+test('关闭题解通道只禁止新投稿，已有题解仍可查看', () => {
+  const aid = createArticle(author, {
+    title: `${tag} closed-view`, content: 'solution', category: 'solution', problem_id: p1,
+  });
+  created.articles.push(aid);
+  auditArticle(reviewer, aid, true);
+  // 模拟该题原本已有题解，之后关闭了题解通道（p2.allow_solution=0）
+  db.prepare('UPDATE articles SET problem_id=? WHERE id=?').run(p2, aid);
+  assert.throws(() => createArticle(author, {
+    title: `${tag} new-sol`, content: 'solution', category: 'solution', problem_id: p2,
+  }), /题解通道已关闭/);
+  const list = listSolutions(p2, null);
+  assert.equal(list.some(x => x.id === aid), true);
+  assert.equal(getArticle(aid, null, { raw: true }).id, aid);
 });

@@ -271,24 +271,28 @@ export default function Problem() {
         {p.allow_solution
           ? (me ? <a className="btn sm primary" href={`/article/new?problem_id=${pid}`} target="_blank" rel="noreferrer">+ 写题解</a>
             : <span className="meta">登录后可写题解</span>)
-          : <span className="tag grey">题解通道已关闭</span>}
-        <button className="btn sm" disabled={solLoading || !p.allow_solution} onClick={loadSolutions}>
+          : <span className="tag grey" title="题解通道已关闭，仅停止新题解投稿，已有题解仍可查看">题解通道已关闭</span>}
+        <button className="btn sm" disabled={solLoading} onClick={loadSolutions}>
           {solLoading ? '加载中…' : sols === null ? '查看题解' : '刷新题解'}
         </button>
       </div>}>
-        {!p.allow_solution ? <p className="meta" style={{ margin: 0 }}>本题未开放题解通道，暂不能提交题解。</p>
-          : solError ? <p className="meta" style={{ margin: 0, color: 'var(--danger)' }}>{solError}</p>
-            : sols === null ? <p className="meta" style={{ margin: 0 }}>题解发布后需管理员审核通过，才会出现在这里；点击「查看题解」加载。</p>
-              : sols.length ? <div>
-                {sols.map(a => <div key={a.id} className="row wrap" style={{ justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
-                  <span><Link to={`/article/${a.id}`} style={{ fontWeight: 600 }}>{a.title}</Link>
-                    {a.mine && <span className={`tag ${a.audit_status === 'rejected' ? 'red' : 'orange'}`} style={{ marginLeft: 6 }}>
-                      {a.audit_status === 'rejected' ? '已驳回' : '审核中'}</span>}
-                    {String(a.audit_status || '') !== 'approved' && !a.mine && <span className="tag grey" style={{ marginLeft: 6 }}>未通过审核</span>}
-                  </span>
-                  <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.views} 阅读 · {a.created_at}</span>
-                </div>)}
-              </div> : <p className="meta" style={{ margin: 0 }}>暂无题解，欢迎来写第一篇。</p>}
+        {solError ? <p className="meta" style={{ margin: 0, color: 'var(--danger)' }}>{solError}</p>
+          : sols === null ? <p className="meta" style={{ margin: 0 }}>
+            {p.allow_solution ? '题解发布后需管理员审核通过，才会出现在这里；点击「查看题解」加载。'
+              : '本题已停止接收新题解，但已有题解仍可正常查看；点击「查看题解」加载。'}
+          </p>
+            : sols.length ? <div>
+              {sols.map(a => <div key={a.id} className="row wrap" style={{ justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border)' }}>
+                <span><Link to={`/article/${a.id}`} style={{ fontWeight: 600 }}>{a.title}</Link>
+                  {a.mine && <span className={`tag ${a.audit_status === 'rejected' ? 'red' : 'orange'}`} style={{ marginLeft: 6 }}>
+                    {a.audit_status === 'rejected' ? '已驳回' : '审核中'}</span>}
+                  {String(a.audit_status || '') !== 'approved' && !a.mine && <span className="tag grey" style={{ marginLeft: 6 }}>未通过审核</span>}
+                </span>
+                <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.views} 阅读 · {a.created_at}</span>
+              </div>)}
+            </div> : <p className="meta" style={{ margin: 0 }}>
+              {p.allow_solution ? '暂无题解，欢迎来写第一篇。' : '暂无题解。'}
+            </p>}
       </Card>}
     </div>
 
