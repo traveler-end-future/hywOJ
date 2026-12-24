@@ -771,7 +771,7 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .uc-tag {
   display: inline-block; margin-left: 4px; padding: 0 4px;
   background: var(--ui-user-purple-color, #8E44AD); color: #fff;
-  font-size: inherit; line-height: inherit; font-weight: 600; vertical-align: baseline;
+  font-size: inherit; line-height: 1.3; font-weight: 600; vertical-align: baseline;
   white-space: nowrap; border: 0; border-radius: 4px;
 }
 /* 标签配色跟随用户当前名字颜色（藏紫后随咕值颜色） */
