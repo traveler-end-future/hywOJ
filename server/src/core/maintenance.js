@@ -623,7 +623,52 @@ function renameDataDirs(users, problems, subs) {
   const pp = [];
   for (const [old, next] of problems) if (old !== next) pp.push([path.join(PROBLEMS_DIR, String(old)), path.join(PROBLEMS_DIR, String(next))]);
   twoPhase(pp);
-  void subs;
+  // 提交代码目录同样跟随编号前移：新版 <userdir>/<sid>/ 与旧版 <userdir>/submissions/<sid>/。
+  // 使用先全部暂存再落位的安全移动，任何目标已存在时保留原目录不覆盖。
+  if (subs && subs.size) {
+    const sp = [];
+    let uDirs = [];
+    try { uDirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR) : []; } catch { uDirs = []; }
+    for (const name of uDirs) {
+      const base = path.join(USERS_DIR, name);
+      let isDir = false;
+      try { isDir = fs.statSync(base).isDirectory(); } catch { /* ignore */ }
+      if (!isDir) continue;
+      for (const subParent of [base, path.join(base, 'submissions')]) {
+        let existsParent = false;
+        try { existsParent = fs.existsSync(subParent) && fs.statSync(subParent).isDirectory(); } catch { /* ignore */ }
+        if (!existsParent) continue;
+        let entries = [];
+        try { entries = fs.readdirSync(subParent); } catch { entries = []; }
+        for (const name of entries) {
+          if (!/^\d+$/.test(name)) continue;
+          const old = Number(name);
+          if (!subs.has(old)) continue;
+          const next = subs.get(old);
+          if (next === old) continue;
+          sp.push([path.join(subParent, name), path.join(subParent, String(next))]);
+        }
+      }
+    }
+    const staged = [];
+    for (const [src, dst] of sp) {
+      if (src === dst) continue;
+      const tmp = src + '.rn_tmp';
+      try {
+        if (fs.existsSync(tmp)) fs.rmSync(tmp, { recursive: true, force: true });
+        fs.renameSync(src, tmp);
+        staged.push([src, tmp, dst]);
+      } catch { /* ignore */ }
+    }
+    for (const [src, tmp, dst] of staged) {
+      try {
+        if (fs.existsSync(dst)) { fs.renameSync(tmp, src); continue; }
+        fs.renameSync(tmp, dst);
+      } catch {
+        try { if (fs.existsSync(tmp) && !fs.existsSync(src)) fs.renameSync(tmp, src); } catch { /* ignore */ }
+      }
+    }
+  }
 }
 
 // 题目目录内的 meta.json 也保存了 id / owner_uid 等冗余字段；前移后目录改名了，

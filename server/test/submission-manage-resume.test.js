@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { initDb, db } from '../src/db.js';
+import { USERS_DIR } from '../src/config.js';
 import { PERM_BITS } from '../src/permissions.js';
 import { createProblem, problemDir } from '../src/core/problems.js';
-import { saveSubmissionCode, canViewSubmissionCode, resumeStalePending, deleteSubmission } from '../src/core/judge.js';
+import {
+  saveSubmissionCode, canViewSubmissionCode, resumeStalePending, deleteSubmission,
+  submissionView, readSubmissionCode,
+} from '../src/core/judge.js';
 
 initDb();
 const tag = `submgr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -102,4 +107,19 @@ test('重启恢复：PENDING/JUDGING 读取已存代码重新入队，缺代码�
   const r3 = db.prepare('SELECT status,detail FROM submissions WHERE id=?').get(s3.id);
   assert.equal(r3.status, 'RE');
   assert.match(r3.detail, /代码文件缺失/);
+});
+
+test('旧版 submissions/<sid>/ 与新目录均可读取提交代码，且新目录优先', () => {
+  const s = makeSub(other, pid, 'AC', { code: null });
+  const base = path.join(USERS_DIR, `${other.uid}_${other.username}`);
+  const legacyDir = path.join(base, 'submissions', String(s.id));
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'code.py'), 'print("legacy")\n');
+  assert.equal(readSubmissionCode(s), 'print("legacy")\n');
+  assert.equal(submissionView(s, { withCode: true }).code, 'print("legacy")\n');
+
+  const modernDir = path.join(base, String(s.id));
+  fs.mkdirSync(modernDir, { recursive: true });
+  fs.writeFileSync(path.join(modernDir, 'code.py'), 'print("modern")\n');
+  assert.equal(readSubmissionCode(s), 'print("modern")\n');
 });

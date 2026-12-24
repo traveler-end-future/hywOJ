@@ -1,23 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { db } from '../db.js';
-import { LANGS, MB, USERS_DIR } from '../config.js';
+import { MB } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { contestPhase, contestSettings, isContestManagerView } from './contests.js';
 import { runOnInput, normalize } from './runner.js';
-
-// 读取提交源码（与 judge.js 同目录约定：data/users/<uid>_<name>/<sid>/code.<ext>）。
-export function readSubmissionCode(row) {
-  if (!row) return '';
-  const ext = LANGS[row.language]?.ext || 'txt';
-  const dirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`)) : [];
-  for (const d of dirs) {
-    const p = path.join(USERS_DIR, d, String(row.id), `code.${ext}`);
-    if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
-  }
-  return '';
-}
+import { readSubmissionCode } from './judge.js';
 
 export function isHackManager(user, ct) {
   return !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || isContestManagerView(user, ct)));

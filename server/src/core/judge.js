@@ -56,16 +56,47 @@ export function statusText(s) {
   return ({ AC: '通过', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限', CE: '编译错误', RE: '运行错误', PENDING: '等待评测', JUDGING: '评测中', CANCELLED: '已中止' })[s] || s;
 }
 
+function safeUserDirName(s) { return String(s || '').replace(/[\\/:*?"<>|]/g, '_'); }
+
+// 找到某个用户自己的提交目录：优先精确匹配当前用户名，其次同后缀旧目录，最后准备新建精确目录。
+function userDirFor(row) {
+  if (!fs.existsSync(USERS_DIR)) return path.join(USERS_DIR, `${row.uid}_${safeUserDirName(row.username)}`);
+  const dirs = fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`));
+  const exact = `${row.uid}_${safeUserDirName(row.username)}`;
+  if (dirs.includes(exact)) return path.join(USERS_DIR, exact);
+  const suffix = safeUserDirName(row.username);
+  const sameName = dirs.find(d => d.split('_').slice(1).join('_') === suffix);
+  return path.join(USERS_DIR, sameName || exact);
+}
+
+// 提交代码可能存在于新版 <uid>_<name>/<sid>/code.ext，也可能来自旧版的
+// <uid>_<name>/submissions/<sid>/code.ext；两处都查，避免数据前移或老数据导致看不到代码。
+export function findSubmissionCodePath(row) {
+  if (!row) return '';
+  const ext = LANGS[row.language]?.ext || 'txt';
+  if (!fs.existsSync(USERS_DIR)) return '';
+  const uid = intOr(row.uid);
+  const dirs = fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${uid}_`));
+  const exact = `${uid}_${safeUserDirName(row.username)}`;
+  dirs.sort((a, b) => (b === exact ? 1 : 0) - (a === exact ? 1 : 0));
+  for (const d of dirs) {
+    const base = path.join(USERS_DIR, d);
+    for (const p of [
+      path.join(base, String(row.id), `code.${ext}`),
+      path.join(base, 'submissions', String(row.id), `code.${ext}`),
+    ]) {
+      try { if (fs.existsSync(p)) return p; } catch { /* ignore */ }
+    }
+  }
+  return '';
+}
+
 export function submissionView(row, { withCode = false } = {}) {
   if (!row) return null;
   const out = { ...row, status_text: statusText(row.status) };
   if (withCode) {
-    const ext = LANGS[row.language]?.ext || 'txt';
-    const dirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`)) : [];
-    for (const d of dirs) {
-      const p = path.join(USERS_DIR, d, String(row.id), `code.${ext}`);
-      if (fs.existsSync(p)) { out.code = fs.readFileSync(p, 'utf8'); break; }
-    }
+    const p = findSubmissionCodePath(row);
+    if (p) { try { out.code = fs.readFileSync(p, 'utf8'); } catch { /* ignore */ } }
   }
   try { out.detail_obj = JSON.parse(row.detail || '{}'); } catch { out.detail_obj = {}; }
   return out;
@@ -73,8 +104,7 @@ export function submissionView(row, { withCode = false } = {}) {
 
 export function saveSubmissionCode(row, code) {
   const ext = LANGS[row.language]?.ext || 'txt';
-  const dirname = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).find(d => d.startsWith(`${row.uid}_`)) : null;
-  const dir = path.join(USERS_DIR, dirname || `${row.uid}_${row.username}`, String(row.id));
+  const dir = path.join(userDirFor(row), String(row.id));
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `code.${ext}`), String(code), 'utf8');
 }
@@ -245,14 +275,9 @@ async function runJob(job) {
 }
 
 export function readSubmissionCode(row) {
-  if (!row) return '';
-  const ext = LANGS[row.language]?.ext || 'txt';
-  const dirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`)) : [];
-  for (const d of dirs) {
-    const p = path.join(USERS_DIR, d, String(row.id), `code.${ext}`);
-    if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
-  }
-  return '';
+  const p = findSubmissionCodePath(row);
+  if (!p) return '';
+  try { return fs.readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
 export function rejudge(sid, { full = false } = {}) {
@@ -275,8 +300,15 @@ export function deleteSubmission(sid, { silent = false } = {}) {
   db.prepare('UPDATE hacks SET sid=0 WHERE sid=?').run(row.id);
   db.prepare('DELETE FROM submissions WHERE id=?').run(row.id);
   try {
-    const dir = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).find(d => d.startsWith(`${row.uid}_`)) : null;
-    if (dir) fs.rmSync(path.join(USERS_DIR, dir, String(row.id)), { recursive: true, force: true });
+    const dirs = fs.existsSync(USERS_DIR) ? fs.readdirSync(USERS_DIR).filter(d => d.startsWith(`${row.uid}_`)) : [];
+    for (const dir of dirs) {
+      for (const target of [
+        path.join(USERS_DIR, dir, String(row.id)),
+        path.join(USERS_DIR, dir, 'submissions', String(row.id)),
+      ]) {
+        try { fs.rmSync(target, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    }
   } catch { /* code directory is an attachment; failure must not fail the request */ }
   return true;
 }
