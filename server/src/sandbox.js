@@ -229,6 +229,9 @@ export function run(cmd, options = {}) {
     }
     child.on('error', e => { result.error = String(e); finish(); });
     child.on('close', code => { result.returncode = code ?? -1; finish(); });
+    // 子进程可能提前退出或超时被杀，此时继续写入大输入会触发 EPIPE；
+    // 必须监听 stdin 的 error，否则未处理的 error 事件会使整个服务进程崩溃。
+    child.stdin.on('error', () => { /* ignore broken pipe */ });
     try { child.stdin.write(String(stdinData)); child.stdin.end(); } catch { /* ignore */ }
   });
 }
