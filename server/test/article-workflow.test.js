@@ -84,6 +84,17 @@ test('新文章默认不展示，申请审核生成工单，审核通过后才�
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(tid);
   assert.equal(t.kind, 'article');
   assert.equal(t.article_id, aid);
+  // 工单模板中的文章链接使用站内快捷链接语法，直接渲染成可点击链接。
+  assert.match(t.content, new RegExp(`\\?\\[article\\]\\(${aid}\\)`));
+  assert.equal(t.content.includes(`/article/${aid}`), false);
+  // 审核员/管理员也不能替他人申请专栏审核工单。
+  assert.throws(() => requestArticleAudit(reviewer, aid), /只能为自己的文章申请审核/);
+  assert.throws(() => createTicket(reviewer, {
+    kind: 'article', title: '代提交', content: '代提交', article_id: aid,
+  }), /只能为自己的文章提交审核工单/);
+  assert.throws(() => createTicket(author, {
+    kind: 'article', title: '重复', content: '重复', article_id: aid,
+  }), /已经在工单/);
   assert.equal(listArticles({ category: 'solution', q: tag }).articles.some(x => x.id === aid), false);
   assert.throws(() => requestArticleAudit(author, aid), /已经在工单/);
   assert.equal(listSolutions(p1, author).some(x => x.id === aid), true);

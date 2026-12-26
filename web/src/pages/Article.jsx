@@ -27,7 +27,7 @@ export default function Article() {
   const owner = !!(me && Number(me.uid) === Number(a.uid));
   const canEdit = owner || !!(me && (me.perms?.solution || me.level === 'super'));
   const status = String(a.audit_status || '');
-  const canRequest = status !== 'approved' && (owner || !!(me && (me.perms?.solution || me.level === 'super')));
+  const canRequest = owner && status !== 'approved';
   const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/article/${a.id}` : `/article/${a.id}`;
 
   async function requestAudit() {

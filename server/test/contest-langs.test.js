@@ -7,8 +7,9 @@ import { registerContestRoutes } from '../src/routes/contests.js';
 import { createProblem, deleteProblem, problemDir } from '../src/core/problems.js';
 import {
   createContest, deleteContest, updateContest, standings, contestSettings,
-  normalizeAllowedLangs, contestLangAllowed,
+  normalizeAllowedLangs, contestLangAllowed, listContests,
 } from '../src/core/contests.js';
+import { PERM_BITS } from '../src/permissions.js';
 import { submit } from '../src/core/judge.js';
 
 initDb();
@@ -135,4 +136,24 @@ test('提交被比赛限定语言拦截', () => {
   assert.equal(count, 0, '被拒绝的提交不应写入提交表');
   assert.equal(contestLangAllowed(ct, 'cpp14'), true);
   assert.equal(contestLangAllowed(ct, 'python3'), false);
+});
+
+test('首页比赛预览只返回公开比赛，比赛管理员请求也不包含非公开比赛', () => {
+  const owner = makeUser('previewowner');
+  const manager = makeUser('previewmanager');
+  db.prepare('UPDATE users SET perm_mask=? WHERE uid=?').run(PERM_BITS.contest, manager.uid);
+  const mgr = db.prepare('SELECT * FROM users WHERE uid=?').get(manager.uid);
+  const pub = makeContest(owner, []);
+  const priv = makeContest(owner, []);
+  db.prepare("UPDATE contests SET domain='private' WHERE id=?").run(priv.id);
+
+  // 客户端预览接口即使带管理员会话也仅给公开比赛。
+  const preview = call('/api/contests?preview=1', mgr).json;
+  assert.equal(preview.contests.some(c => c.id === pub.id), true);
+  assert.equal(preview.contests.some(c => c.id === priv.id), false);
+  // 比赛列表页的管理员视角仍可看到非公开比赛。
+  const full = call('/api/contests', mgr).json;
+  assert.equal(full.contests.some(c => c.id === priv.id), true);
+  // 直接调用核心函数同样遵守 publicOnly。
+  assert.equal(listContests(mgr, { publicOnly: true, size: 100 }).contests.some(c => c.id === priv.id), false);
 });

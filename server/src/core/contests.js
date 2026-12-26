@@ -545,10 +545,11 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
   return { rule: s.rule, pids: s.pids, letters: Object.fromEntries(s.pids.map((p, i) => [p, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)])), scores: s.scores, rows: out, mode, hidden, note, frozen: mode === 'frozen', phase: contestPhase(ct, now), settings: s, hack_enabled: s.hack_enabled };
 }
 
-export function listContests(user, { page = 1, size = 20 } = {}) {
+export function listContests(user, { page = 1, size = 20, publicOnly = false } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   let rows = db.prepare(`SELECT c.*, u.username AS owner_name FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid ORDER BY c.start_time DESC,c.id DESC`).all();
-  if (!user || !hasPerm(user, 'contest')) rows = rows.filter(c => (c.domain || 'public') === 'public');
+  // 首页预览等场景只返回公开比赛，即使请求者拥有比赛管理权限也不展示非公开比赛。
+  if (publicOnly || !user || !hasPerm(user, 'contest')) rows = rows.filter(c => (c.domain || 'public') === 'public');
   return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c) })) };
 }
 

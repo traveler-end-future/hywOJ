@@ -309,13 +309,15 @@ export function auditArticle(user, id, approve, note = '') {
 export function requestArticleAudit(user, id) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
-  if (Number(user.uid) !== Number(a.uid) && !hasAnyPerm(user) && !isSuperUser(user)) throw new ValueError('只能为自己的文章申请审核');
+  // 只能为本人文章申请审核，管理员也不能代他人提交专栏审核工单。
+  if (Number(user.uid) !== Number(a.uid)) throw new ValueError('只能为自己的文章申请审核');
   if (String(a.audit_status || '') === 'approved') throw new ValueError('这篇已经通过审核了');
   const exist = db.prepare("SELECT id FROM tickets WHERE kind='article' AND article_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(a.id);
   if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
   const label = ARTICLE_CATEGORY_LABELS[a.category] || '文章';
   const title = `专栏审核 #${a.id}《${a.title}》`;
-  const content = `申请审核${label}《${a.title}》。\n\n- 文章链接：/article/${a.id}\n- 分类：${label}\n- 作者：${a.username}\n\n审核通过后会进入${a.category === 'solution' ? '题目页的题解区' : '专栏区'}推荐展示。`;
+  // 工单正文里的文章链接使用站内快捷链接语法，渲染为可直接点击的站内链接。
+  const content = `申请审核${label}《${a.title}》。\n\n- 文章链接：?[article](${a.id})\n- 分类：${label}\n- 作者：${a.username}\n\n审核通过后会进入${a.category === 'solution' ? '题目页的题解区' : '专栏区'}推荐展示。`;
   let tid = 0;
   db.transaction(() => {
     db.prepare("UPDATE articles SET audit_status='pending' WHERE id=?").run(a.id);
@@ -425,10 +427,21 @@ export function createTicket(user, data) {
     if (data.mute_days === undefined || data.mute_days === null || data.mute_days === '') muteDays = 7;
     if (!Number.isInteger(muteDays) || muteDays < 0 || muteDays > 30) throw new ValueError('自请禁言天数需在 0 ~ 30 之间（0 为永久）');
   }
+  // 专栏/题解审核工单只能由文章作者本人提交，且不能重复提交待处理工单；
+  // 其他类型工单忽略传入的 article_id，避免绕过审核流程。
+  let articleId = 0;
+  if (kind === 'article') {
+    articleId = intOr(data.article_id);
+    const art = articleId > 0 ? db.prepare('SELECT id, uid FROM articles WHERE id=?').get(articleId) : null;
+    if (!art) throw new ValueError('文章不存在');
+    if (Number(art.uid) !== Number(user.uid)) throw new ValueError('只能为自己的文章提交审核工单');
+    const exist = db.prepare("SELECT id FROM tickets WHERE kind='article' AND article_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(articleId);
+    if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
+  }
   const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(user.uid, user.username, kind, kind === 'contest' ? 0 : intOr(data.problem_id),
       kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
-      permItems, String(data.improve_item || '').slice(0, 100), tagItem, intOr(data.article_id), muteDays, intOr(data.parent_id));
+      permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id));
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);
   notifyMentions(content, 'ticket', `工单提及：${title}`, `/ticket/${info.lastInsertRowid}`, user);
   return Number(info.lastInsertRowid);
