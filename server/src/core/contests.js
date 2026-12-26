@@ -56,6 +56,90 @@ export function formatTime(d) {
 }
 export function normalizeTime(s) { const d = parseDt(s); if (!d) return String(s || '').trim(); return formatTime(d); }
 export function minutesBetween(a, b) { const x = parseDt(a), y = parseDt(b); return x && y ? Math.max(0, Math.floor((y - x) / 60000)) : 0; }
+export const MAX_CONTEST_DURATION_YEARS = 1;
+export const CONTEST_DOMAINS = ['public', 'link', 'private'];
+export function normalizeContestDomain(v) {
+  const s = String(v || '').trim().toLowerCase();
+  return CONTEST_DOMAINS.includes(s) ? s : 'public';
+}
+export function canPublishContest(user) {
+  return !!(user && (isSuperUser(user) || hasPerm(user, 'contest')));
+}
+export function contestIsPublic(ct) {
+  return !!ct && (ct.domain || 'public') === 'public' && String(ct.audit_status || '') === 'approved';
+}
+function addOneYear(d) {
+  const limit = new Date(d.getTime());
+  const month = limit.getMonth();
+  limit.setFullYear(limit.getFullYear() + MAX_CONTEST_DURATION_YEARS);
+  // 2 月 29 日加一年落到 3 月 1 日时回退到 2 月 28 日。
+  if (limit.getMonth() !== month) limit.setDate(0);
+  return limit;
+}
+// 任意比赛不得超过 1 年（无论赛制、报名类型或创建者），且结束时间必须晚于开始时间。
+export function validateContestTime(startRaw, endRaw) {
+  const start = normalizeTime(startRaw);
+  const end = normalizeTime(endRaw);
+  const sd = parseDt(start), ed = parseDt(end);
+  if (!start || !end || !sd || !ed) throw new ValueError('请填写有效的开始与结束时间');
+  if (ed <= sd) throw new ValueError('结束时间必须晚于开始时间');
+  if (ed > addOneYear(sd)) throw new ValueError('比赛时长不能超过 1 年');
+  return [start, end];
+}
+export function contestPendingTicket(cid) {
+  return db.prepare(`SELECT id,status,created_at FROM tickets
+    WHERE kind='contest' AND contest_id=? AND status IN ('open','processing')
+    ORDER BY id DESC LIMIT 1`).get(intOr(cid)) || null;
+}
+export function requestContestPublic(user, cid) {
+  const ct = getContest(user, cid);
+  if (!isContestManagerView(user, ct)) throw new ValueError('只有举办者或比赛管理员可以申请公开比赛');
+  if (contestIsPublic(ct)) throw new ValueError('该比赛已经是公开比赛');
+  if (String(ct.audit_status || '') === 'pending') {
+    const pending = contestPendingTicket(ct.id);
+    throw new ValueError(pending ? `已提交过公开申请（工单 #${pending.id}），请等待管理员处理` : '该比赛的公开申请正在审核中，请耐心等待');
+  }
+  const pending = contestPendingTicket(ct.id);
+  if (pending) throw new ValueError(`已提交过公开申请（工单 #${pending.id}），请等待管理员处理`);
+  const title = `比赛公开审核 #${ct.id}《${ct.title || ('比赛 #' + ct.id)}》`;
+  const content = `申请将比赛 #${ct.id}《${ct.title}》设为公开比赛。\n\n- 比赛链接：?[contest](${ct.id})\n- 当前可见性：${ct.domain || 'public'}\n- 申请人：${user.username}\n\n审核通过后该比赛将进入公开比赛列表，后续修改无需再次审核。`;
+  let tid = 0;
+  db.transaction(() => {
+    db.prepare("UPDATE contests SET audit_status='pending', audit_uid=0, audit_note='', audited_at='' WHERE id=?").run(ct.id);
+    const info = db.prepare(`INSERT INTO tickets(uid,username,kind,contest_id,title,content,status,created_at,updated_at)
+      VALUES(?,?, 'contest',?,?,?,'open',?,?)`).run(user.uid, user.username, ct.id, title, content, nowStr(), nowStr());
+    tid = Number(info.lastInsertRowid);
+    notify(1, 'ticket', '新工单', title, `/ticket/${tid}`, user.uid, user.username);
+  })();
+  return tid;
+}
+export function approveContestTicket(tid, actor, approve = true, note = '') {
+  if (!actor || !(isSuperUser(actor) || hasPerm(actor, 'contest'))) throw new ValueError('只有比赛管理员可以审核比赛公开申请');
+  const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(tid));
+  if (!t || t.kind !== 'contest') throw new ValueError('工单不存在或不是比赛公开审核工单');
+  if (!['open', 'processing'].includes(t.status)) throw new ValueError('该工单已经处理完毕');
+  const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(intOr(t.contest_id));
+  if (!ct) throw new ValueError('相关比赛不存在');
+  const text = String(note || '').trim().slice(0, 500);
+  const msg = approve
+    ? '审核通过，比赛已设为公开；后续修改无需再次审核。'
+    : `公开审核未通过${text ? `：${text}` : ''}`;
+  db.transaction(() => {
+    if (approve) {
+      db.prepare(`UPDATE contests SET domain='public', audit_status='approved', audit_uid=?, audit_note=?, audited_at=? WHERE id=?`)
+        .run(intOr(actor.uid), text, nowStr(), ct.id);
+    } else {
+      db.prepare(`UPDATE contests SET audit_status='rejected', audit_uid=?, audit_note=?, audited_at=? WHERE id=?`)
+        .run(intOr(actor.uid), text, nowStr(), ct.id);
+    }
+    db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)')
+      .run(t.id, actor.uid, actor.username, msg, nowStr());
+    db.prepare('UPDATE tickets SET status=?,updated_at=? WHERE id=?').run(approve ? 'done' : 'rejected', nowStr(), t.id);
+    notify(ct.owner_uid, 'system', approve ? `比赛《${ct.title}》已通过公开审核` : `比赛《${ct.title}》公开审核未通过`,
+      approve ? '比赛已设为公开，后续修改无需再次审核。' : (text || '未填写理由'), `/contest/${ct.id}`, actor.uid, actor.username);
+  })();
+  return true;
+}
 // ---------- Contest managers: owners, contest-perm admins, and per-contest managers ----------
 export function isContestManager(cid, uid) {
   cid = intOr(cid); uid = intOr(uid);
@@ -315,7 +399,7 @@ const CONTEST_PUBLIC_FIELDS = [
   'leduo_decay', 'leduo_floor', 'cf_submit_penalty', 'cf_time_penalty', 'cf_min_ratio',
   'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
   'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup', 'allowed_langs',
-  'flexible', 'flexible_minutes', 'guzhi_counted',
+  'flexible', 'flexible_minutes', 'guzhi_counted', 'audit_status', 'audited_at',
 ];
 
 export function publicContest(ct) {
@@ -546,25 +630,36 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
 }
 
 export function listContests(user, { page = 1, size = 20, publicOnly = false } = {}) {
-  const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
+  const p = Math.max(1, Math.floor(intOr(page, 1))); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   let rows = db.prepare(`SELECT c.*, u.username AS owner_name FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid ORDER BY c.start_time DESC,c.id DESC`).all();
   // 首页预览等场景只返回公开比赛，即使请求者拥有比赛管理权限也不展示非公开比赛。
-  if (publicOnly || !user || !hasPerm(user, 'contest')) rows = rows.filter(c => (c.domain || 'public') === 'public');
+  if (publicOnly) rows = rows.filter(c => contestIsPublic(c));
+  else if (!canPublishContest(user)) rows = rows.filter(c => contestIsPublic(c) || (user && Number(c.owner_uid) === Number(user.uid)));
   return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c) })) };
 }
 
 export function getContest(user, cid) {
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(intOr(cid));
   if (!ct) throw new ValueError('比赛不存在');
-  if ((ct.domain || 'public') !== 'public' && !(user && (hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid)))) throw new ValueError('比赛不可见');
+  const visible = contestIsPublic(ct) || isContestManagerView(user, ct);
+  if (!visible) throw new ValueError('比赛不可见');
   return ct;
 }
 
 export function createContest(user, data) {
   const pids = Array.isArray(data.problem_ids) ? data.problem_ids.join(',') : String(data.problem_ids || '').replace(/\s+/g, '');
-  const start = normalizeTime(data.start_time); const end = normalizeTime(data.end_time);
-  if (!start || !end || !parseDt(start) || !parseDt(end)) throw new ValueError('请填写有效的开始与结束时间');
+  const [start, end] = validateContestTime(data.start_time, data.end_time);
   assertNoSensitive(user, data.title || '', data.description || '');
+  // 只有拥有比赛管理权限的管理员可以直接创建公开比赛；普通用户创建的比赛默认未公开，需申请并通过公开审核。
+  const canPublish = canPublishContest(user);
+  const domain = canPublish ? normalizeContestDomain(data.domain) : 'private';
+  const audited = canPublish && domain === 'public';
+  const auditStatus = audited ? 'approved' : '';
+  const rated = data.rated ? 1 : 0;
+  const guzhiCounted = data.guzhi_counted ? 1 : 0;
+  if ((rated || guzhiCounted) && !contestIsPublic({ domain, audit_status: auditStatus })) {
+    throw new ValueError('只有公开比赛可以计入 Rating 或咕值，请等待比赛通过公开审核后再开启');
+  }
   const inviteOnly = data.invite_only ? 1 : 0;
   const flexible = data.flexible ? 1 : 0;
   let flexibleMinutes = 0;
@@ -576,34 +671,65 @@ export function createContest(user, data) {
   // Invite-only / flexible contests always require signup (participation); invite-only gets a 4-letter code up front.
   const requireSignup = inviteOnly || flexible || (data.require_signup ? 1 : 0);
   const inviteCode = inviteOnly ? genInviteCode() : '';
-  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes,audit_status,audit_uid,audit_note,audited_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
-    hasPerm(user, 'contest') && data.domain ? data.domain : 'public', normalizeRule(data.rule),
+    domain, normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
-    data.rated ? 1 : 0, data.guzhi_counted ? 1 : 0, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
-    inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes);
+    rated, guzhiCounted, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
+    inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes,
+    auditStatus, audited ? intOr(user.uid) : 0, '', audited ? nowStr() : '');
   return Number(info.lastInsertRowid);
 }
 
 export function updateContest(user, cid, patch) {
   const ct = getContest(user, cid);
-  if (!(hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('只有出题人或比赛管理员可以修改');
+  const canPublish = canPublishContest(user);
+  if (!(canPublish || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('只有出题人或比赛管理员可以修改');
   assertNoSensitive(user, patch.title, patch.description);
-  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'domain', 'rule', 'problem_scores', 'rated', 'guzhi_counted', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup', 'allowed_langs'];
+  // 时长限制对所有比赛、所有修改者生效。
+  const startFinal = patch.start_time !== undefined ? normalizeTime(patch.start_time) : ct.start_time;
+  const endFinal = patch.end_time !== undefined ? normalizeTime(patch.end_time) : ct.end_time;
+  const [checkedStart, checkedEnd] = validateContestTime(startFinal, endFinal);
+  // 可见性与公开审核：只有比赛管理员可以直接修改；普通举办者修改比赛不会改变/重置公开审核状态。
+  let finalDomain = normalizeContestDomain(ct.domain);
+  let finalAudit = String(ct.audit_status || '');
   const sets = [], vals = [];
+  if (canPublish && patch.domain !== undefined) {
+    const nextDomain = normalizeContestDomain(patch.domain);
+    if (nextDomain !== finalDomain) {
+      finalDomain = nextDomain;
+      sets.push('domain=?'); vals.push(finalDomain);
+    }
+    if (nextDomain === 'public' && finalAudit !== 'approved') {
+      finalAudit = 'approved';
+      sets.push('audit_status=?'); vals.push('approved');
+      sets.push('audit_uid=?'); vals.push(intOr(user.uid));
+      sets.push('audit_note=?'); vals.push('');
+      sets.push('audited_at=?'); vals.push(nowStr());
+    }
+  }
+  const fields = ['title', 'description', 'start_time', 'end_time', 'problem_ids', 'rule', 'problem_scores', 'rated', 'guzhi_counted', 'freeze_time', 'penalty_min', 'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'judge_paused', 'hack_open', 'invite_only', 'require_signup', 'allowed_langs'];
   for (const k of fields) if (patch[k] !== undefined) {
     sets.push(`${k}=?`);
-    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k) ? normalizeTime(patch[k]) : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k]) : ['rated', 'guzhi_counted', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0) : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',') : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
+    vals.push(['start_time', 'end_time', 'freeze_time'].includes(k)
+      ? (k === 'start_time' ? checkedStart : k === 'end_time' ? checkedEnd : normalizeTime(patch[k]))
+      : ['penalty_min', 'hack_success_score', 'hack_fail_penalty'].includes(k) ? intOr(patch[k])
+        : ['rated', 'guzhi_counted', 'hack_enabled', 'judge_paused', 'hack_open', 'invite_only', 'require_signup'].includes(k) ? (patch[k] ? 1 : 0)
+          : k === 'rule' ? normalizeRule(patch[k]) : k === 'allowed_langs' ? normalizeAllowedLangs(patch[k]).join(',')
+            : Array.isArray(patch[k]) ? patch[k].join(',') : String(patch[k]));
+  }
+  const finalRated = patch.rated !== undefined ? (patch.rated ? 1 : 0) : intOr(ct.rated);
+  const finalGuzhi = patch.guzhi_counted !== undefined ? (patch.guzhi_counted ? 1 : 0) : intOr(ct.guzhi_counted);
+  if ((finalRated || finalGuzhi) && !contestIsPublic({ domain: finalDomain, audit_status: finalAudit })) {
+    throw new ValueError('只有公开比赛可以计入 Rating 或咕值，请先取消勾选或申请公开审核');
   }
   // 灵活参赛：按最终的时间与开关校验限定时长；开启时强制要求参加（与赛制独立）。
   const flexFinal = patch.flexible !== undefined ? (patch.flexible ? 1 : 0) : intOr(ct.flexible);
-  const startFinal = patch.start_time !== undefined ? normalizeTime(patch.start_time) : ct.start_time;
-  const endFinal = patch.end_time !== undefined ? normalizeTime(patch.end_time) : ct.end_time;
   const flexMinutesRaw = patch.flexible_minutes !== undefined ? patch.flexible_minutes : ct.flexible_minutes;
   let flexMinutesFinal = 0;
   if (flexFinal) {
-    const check = validateFlexibleMinutes(startFinal, endFinal, flexMinutesRaw);
+    const check = validateFlexibleMinutes(checkedStart, checkedEnd, flexMinutesRaw);
     if (!check.ok) throw new ValueError(check.message);
     flexMinutesFinal = check.minutes;
   }
@@ -680,6 +806,7 @@ export function ratingRanking(limit = 100) {
 }
 
 export function calcRating(ct) {
+  if (!contestIsPublic(ct)) return 0;
   const s = contestSettings(ct);
   if (!s.rated || s.rating_done) return 0;
   const board = standings(ct, null, { forceFull: true });
@@ -707,6 +834,7 @@ export function calcRating(ct) {
 // 单场得分同时考虑「得分/满分比例」与「名次百分位」。
 export function settleContestGuzhi(ct) {
   if (!ct || !Number(ct.guzhi_counted)) return 0;
+  if (!contestIsPublic(ct)) return 0;
   if (contestPhase(ct) !== 'ended') return 0;
   const s = contestSettings(ct);
   const board = standings(ct, null, { forceFull: true });
@@ -730,7 +858,8 @@ export function settleContestGuzhi(ct) {
 
 const GUZHI_SETTLE_TTL_MS = 30 * 60 * 1000;
 export function settleEndedGuzhiContests({ force = false } = {}) {
-  const rows = db.prepare('SELECT * FROM contests WHERE guzhi_counted=1 AND end_time<=? ORDER BY id').all(nowStr());
+  const rows = db.prepare(`SELECT * FROM contests WHERE guzhi_counted=1 AND end_time<=?
+    AND COALESCE(domain,'public')='public' AND COALESCE(audit_status,'')='approved' ORDER BY id`).all(nowStr());
   let settled = 0;
   for (const ct of rows) {
     if (!force && ct.guzhi_settled_at) {
@@ -743,7 +872,8 @@ export function settleEndedGuzhiContests({ force = false } = {}) {
 }
 
 export function autoSettleRatings() {
-  const rows = db.prepare("SELECT * FROM contests WHERE rated=1 AND rating_done=0 AND end_time<=?").all(nowStr());
+  const rows = db.prepare(`SELECT * FROM contests WHERE rated=1 AND rating_done=0 AND end_time<=?
+    AND COALESCE(domain,'public')='public' AND COALESCE(audit_status,'')='approved'`).all(nowStr());
   let n = 0;
   for (const ct of rows) n += calcRating(ct);
   return n;

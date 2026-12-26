@@ -5,6 +5,7 @@ import { initDb, db } from '../src/db.js';
 import { submit } from '../src/core/judge.js';
 import { createProblem, deleteProblem, problemDir } from '../src/core/problems.js';
 import { createContest, deleteContest } from '../src/core/contests.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 // V11 回归测试：提交接口以前只检查题目存在，私有题不可见也能提交；
 // 比赛模式也不校验题目是否属于该比赛。现在必须在入队前拒绝。
@@ -15,9 +16,9 @@ const tag = `v11test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const createdProblems = [];
 const createdContests = [];
 
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   return db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
 }
 
@@ -60,7 +61,7 @@ test('私有题对不可见用户拒绝提交', () => {
 });
 
 test('比赛不可见或题目不属于比赛时拒绝提交', () => {
-  const owner = makeUser('cowner');
+  const owner = makeUser('cowner', PERM_BITS.contest);
   const victim = makeUser('cuser');
   const victim2 = makeUser('cuser2');
   const p1 = makeProblem(owner, 'public');
@@ -83,6 +84,6 @@ test('比赛不可见或题目不属于比赛时拒绝提交', () => {
   assert.throws(() => sub(victim, { problem_id: p1, contest_id: cid }), /比赛不可见/);
 
   // 公开比赛但题目不在赛题列表中
-  db.prepare("UPDATE contests SET domain='public' WHERE id=?").run(cid);
+  db.prepare("UPDATE contests SET domain='public', audit_status='approved' WHERE id=?").run(cid);
   assert.throws(() => sub(victim2, { problem_id: p2, contest_id: cid }), /该题目不属于本场比赛/);
 });

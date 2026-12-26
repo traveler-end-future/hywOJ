@@ -2,7 +2,7 @@ import { db } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { isSuperUser, hasPerm, notify } from '../auth.js';
 import { canViewProblem } from './problems.js';
-import { publicContest } from './contests.js';
+import { publicContest, contestIsPublic } from './contests.js';
 import { contestHiddenProblemIds } from './contestHide.js';
 import { assertNoSensitive } from './sensitive.js';
 
@@ -206,8 +206,7 @@ function resourceVisible(user, row, kind) {
   if (!row) return false;
   if (kind === 'problem') return canViewProblem(user, row);
   if (kind === 'contest') {
-    const domain = row.domain || 'public';
-    return domain === 'public' || !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || Number(user.uid) === Number(row.owner_uid)));
+    return contestIsPublic(row) || !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || Number(user.uid) === Number(row.owner_uid)));
   }
   // problem list: public or owned
   return (row.domain || 'public') === 'public' || !!(user && Number(user.uid) === Number(row.owner_uid));
@@ -326,13 +325,19 @@ export function applyTeamContestPublic(teamId, contestId, actor) {
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(intOr(contestId));
   if (!rel) throw new ValueError('该比赛不在团队比赛中');
   if (!resourceVisible(actor, ct, 'contest')) throw new ValueError('比赛不存在或你无权查看');
-  if ((ct.domain || 'public') === 'public') throw new ValueError('该比赛已经是公开比赛');
+  if (contestIsPublic(ct)) throw new ValueError('该比赛已经是公开比赛');
   const pending = teamContestPendingTicket(contestId);
   if (pending) throw new ValueError(`已提交过公开申请（工单 #${pending.id}），请等待管理员处理`);
-  const title = `申请将团队比赛《${ct.title || ('#' + ct.id)}》设为公开赛`;
-  const content = `团队：${team.name}（团队 #${team.id}）\n\n比赛：#${ct.id}《${ct.title}》\n\n希望将该团队比赛设为公开赛，进入公开比赛列表。`;
-  const info = db.prepare(`INSERT INTO tickets(uid,username,kind,contest_id,title,content,status,created_at,updated_at)
-    VALUES(?,?, 'contest',?,?,?,'open',?,?)`).run(actor.uid, actor.username, ct.id, title, content, nowStr(), nowStr());
-  notify(team.owner_uid, 'ticket', '团队比赛公开申请已提交', title, `/ticket/${info.lastInsertRowid}`, actor.uid, actor.username);
-  return Number(info.lastInsertRowid);
+  const title = `比赛公开审核 #${ct.id}《${ct.title || ('比赛 #' + ct.id)}》`;
+  const content = `团队：${team.name}（团队 #${team.id}）\n\n申请将比赛 #${ct.id}《${ct.title}》设为公开比赛。\n\n- 比赛链接：?[contest](${ct.id})\n\n审核通过后该比赛将进入公开比赛列表，后续修改无需再次审核。`;
+  let tid = 0;
+  db.transaction(() => {
+    db.prepare("UPDATE contests SET audit_status='pending', audit_uid=0, audit_note='', audited_at='' WHERE id=?").run(ct.id);
+    const info = db.prepare(`INSERT INTO tickets(uid,username,kind,contest_id,title,content,status,created_at,updated_at)
+      VALUES(?,?, 'contest',?,?,?,'open',?,?)`).run(actor.uid, actor.username, ct.id, title, content, nowStr(), nowStr());
+    tid = Number(info.lastInsertRowid);
+  })();
+  notify(team.owner_uid, 'ticket', '团队比赛公开申请已提交', title, `/ticket/${tid}`, actor.uid, actor.username);
+  notify(1, 'ticket', '新工单', title, `/ticket/${tid}`, actor.uid, actor.username);
+  return tid;
 }

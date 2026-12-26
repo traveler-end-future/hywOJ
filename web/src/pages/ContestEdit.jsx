@@ -54,6 +54,8 @@ export default function ContestEdit() {
         end_time: toLocalInput(ct.end_time),
         rule: s.rule || 'ioi',
         domain: ct.domain || 'public',
+        audit_status: r.audit?.status || ct.audit_status || '',
+        audit_note: r.audit?.note || '',
         rated: !!s.rated,
         guzhi_counted: !!s.guzhi_counted,
         hack_enabled: !!s.hack_enabled,
@@ -75,7 +77,10 @@ export default function ContestEdit() {
   if (!form) return <Card>加载中…</Card>;
 
   const isContestAdmin = !!(me && (me.level === 'super' || me.perms?.contest));
+  // 只有公开且通过公开审核的比赛可以计入 Rating / 咕值；管理员直接设为公开视为已审核通过。
+  const publicReady = isContestAdmin ? form.domain === 'public' : (!isNew && form.domain === 'public' && form.audit_status === 'approved');
   const setF = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const setDomain = (v) => setForm(f => ({ ...f, domain: v, rated: v === 'public' ? f.rated : false, guzhi_counted: v === 'public' ? f.guzhi_counted : false }));
   const letter = idx => (idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1));
 
   const setScore = (pid, value) => {
@@ -98,11 +103,17 @@ export default function ContestEdit() {
   async function save() {
     if (!form.title.trim()) return toast('请填写比赛标题', 'error');
     if (!form.start_time || !form.end_time) return toast('请填写开始与结束时间', 'error');
+    const startMs = new Date(form.start_time).getTime();
+    const endMs = new Date(form.end_time).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return toast('请填写有效的开始与结束时间', 'error');
+    if (endMs <= startMs) return toast('结束时间必须晚于开始时间', 'error');
+    const limit = new Date(startMs);
+    const startMonth = limit.getMonth();
+    limit.setFullYear(limit.getFullYear() + 1);
+    if (limit.getMonth() !== startMonth) limit.setDate(0);
+    if (endMs > limit.getTime()) return toast('比赛时长不能超过 1 年', 'error');
     if (form.flexible) {
-      const a = new Date(form.start_time).getTime();
-      const b = new Date(form.end_time).getTime();
-      if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return toast('灵活参赛要求结束时间晚于开始时间', 'error');
-      const maxMin = Math.max(1, Math.ceil((b - a) / 60000));
+      const maxMin = Math.max(1, Math.ceil((endMs - startMs) / 60000));
       const minutes = Number(form.flexible_minutes);
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > maxMin) return toast(`灵活参赛限定时长需为 1 ~ ${maxMin} 分钟`, 'error');
     }
@@ -179,7 +190,7 @@ export default function ContestEdit() {
             {rules.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select></label>
         {isContestAdmin && <label className="field"><span>可见性</span>
-          <select className="select" value={form.domain} onChange={e => setF('domain', e.target.value)}>
+          <select className="select" value={form.domain} onChange={e => setDomain(e.target.value)}>
             {DOMAINS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select></label>}
       </div>
@@ -187,8 +198,8 @@ export default function ContestEdit() {
         <span className="meta">{rules.find(r => r.key === form.rule)?.desc}</span>
       </div>}
       <div className="row wrap" style={{ marginBottom: 4 }}>
-        <label><input type="checkbox" checked={form.rated} onChange={e => setF('rated', e.target.checked)} /> 计入 Rating</label>
-        <label title="与计入 Rating 相互独立；只有勾选此项且已结束的比赛才计入咕值的「比赛情况」分项"><input type="checkbox" checked={form.guzhi_counted} onChange={e => setF('guzhi_counted', e.target.checked)} /> 计入咕值</label>
+        <label title={publicReady ? '' : '只有公开比赛可以计入 Rating'}><input type="checkbox" disabled={!publicReady} checked={publicReady && form.rated} onChange={e => setF('rated', e.target.checked)} /> 计入 Rating</label>
+        <label title={publicReady ? '与计入 Rating 相互独立；只有勾选此项且已结束的比赛才计入咕值的「比赛情况」分项' : '只有公开比赛可以计入咕值'}><input type="checkbox" disabled={!publicReady} checked={publicReady && form.guzhi_counted} onChange={e => setF('guzhi_counted', e.target.checked)} /> 计入咕值</label>
         <label><input type="checkbox" checked={form.hack_enabled} onChange={e => setF('hack_enabled', e.target.checked)} /> 启用 Hack</label>
         <label><input type="checkbox" checked={form.require_signup || form.invite_only || form.flexible} disabled={form.flexible}
           onChange={e => setForm(f => ({ ...f, require_signup: e.target.checked, invite_only: e.target.checked ? f.invite_only : false }))} /> 需要报名</label>
@@ -199,7 +210,23 @@ export default function ContestEdit() {
       </div>
       <div className="meta" style={{ marginBottom: 10 }}>
         「计入咕值」与「计入 Rating」相互独立：咕值的「比赛情况」分项只统计勾选该项且已结束的比赛，按得分占满分的比例与名次百分位综合计算；比赛结束后自动结算。
+        <b> 只有公开比赛可以计入 Rating 或咕值</b>；比赛时长最长 1 年。
       </div>
+      {isContestAdmin
+        ? <div className="meta" style={{ marginBottom: 10 }}>管理员可直接设置可见性；设为公开即视为通过公开审核，后续修改无需再次审核。</div>
+        : <div className="rulebox" style={{ marginBottom: 12 }}>
+          <div className="meta">
+            {isNew
+              ? '普通用户创建的比赛默认为未公开，创建后需在比赛页提交公开审核；审核通过后才会进入公开比赛列表。'
+              : publicReady
+                ? '本比赛已通过公开审核；后续修改比赛信息不会重置公开状态，无需再次提交审核。'
+                : form.audit_status === 'pending'
+                  ? '本比赛的公开申请正在审核中，请等待管理员处理。'
+                  : form.audit_status === 'rejected'
+                    ? `公开审核未通过${form.audit_note ? `：${form.audit_note}` : ''}。可修改后在比赛页重新申请公开。`
+                    : '本比赛当前未公开，可在比赛页申请公开审核；通过后进入公开比赛列表。'}
+          </div>
+        </div>}
       {form.flexible && (() => {
         const a = new Date(form.start_time).getTime();
         const b = new Date(form.end_time).getTime();

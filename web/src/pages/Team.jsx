@@ -49,7 +49,8 @@ export default function Team() {
         const d = await get(`/teams/${id}${suffix}`); setItems(d.items || []);
         if (tab === 'contests') {
           const statuses = {};
-          await Promise.all((d.items || []).filter(c => (c.domain || 'public') !== 'public').map(async c => {
+          const isPub = c => c.domain === 'public' && (c.audit_status || '') === 'approved';
+          await Promise.all((d.items || []).filter(c => !isPub(c)).map(async c => {
             try { const s = await get(`/teams/${id}/contests/${c.id}/public-status`); statuses[c.id] = s.pending || 0; } catch { /* ignore */ }
           }));
           setPending(statuses);
@@ -211,9 +212,9 @@ export default function Team() {
             <td className="meta">#{c.id}</td>
             <td><Link to={`/contest/${c.id}`}>{c.title}</Link></td>
             <td className="meta">{c.start_time} ~ {c.end_time}</td>
-            <td className="meta">{timeState(c)} {c.domain === 'public' ? '· 公开赛' : ''}</td>
+            <td className="meta">{timeState(c)} {c.domain === 'public' && (c.audit_status || '') === 'approved' ? '· 公开赛' : ''}</td>
             <td><div className="row" style={{ gap: 6 }}>
-              {canManage && c.domain !== 'public' && (pending[c.id]
+              {canManage && !(c.domain === 'public' && (c.audit_status || '') === 'approved') && (pending[c.id]
                 ? <Link className="btn sm" to={`/ticket/${pending[c.id]}`}>已申请公开（#{pending[c.id]}）</Link>
                 : <button className="btn sm" onClick={() => act(`/contests/${c.id}/apply-public`, {}, '已提交公开申请')}>申请公开赛</button>)}
               {canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队比赛移除比赛 #${c.id}？`, { title: '移除比赛', danger: true, confirmText: '移除' })) act(`/contests/${c.id}/remove`, {}); }}>移除</button>}

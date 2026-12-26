@@ -6,6 +6,7 @@ import { Router } from '../src/routes/router.js';
 import { registerContestRoutes } from '../src/routes/contests.js';
 import { createProblem, deleteProblem, problemDir } from '../src/core/problems.js';
 import { createContest, deleteContest, startVp } from '../src/core/contests.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 // V07 回归测试：榜单接口以前直接信任 ?full=1 / ?vp=1，匿名即可绕过隐藏/封榜。
 // 现在 full 仅管理组可用；普通用户的 vp 只能看自己的 VP 提交并沿用隐藏规则。
@@ -23,9 +24,9 @@ function fmt(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const u = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
   created.users.push(u.uid);
   return u;
@@ -86,7 +87,7 @@ test.after(() => {
 });
 
 test('OI 隐藏榜单不受 full/vp 查询参数绕过，管理组仍可看完整榜', () => {
-  const owner = makeUser('owner');
+  const owner = makeUser('owner', PERM_BITS.contest);
   const victim = makeUser('victim');
   const pid = makeProblem(owner);
   const ct = makeContest(owner, pid, 'oi');
@@ -108,7 +109,7 @@ test('OI 隐藏榜单不受 full/vp 查询参数绕过，管理组仍可看完�
 });
 
 test('普通用户的 VP 榜单只包含自己的 VP 提交', () => {
-  const owner = makeUser('owner2');
+  const owner = makeUser('owner2', PERM_BITS.contest);
   const victim = makeUser('victim2');
   const other = makeUser('other2');
   const pid = makeProblem(owner);

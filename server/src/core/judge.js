@@ -6,7 +6,7 @@ import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
-import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow } from './contests.js';
+import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
@@ -129,7 +129,7 @@ export function submit(user, data, ip = '') {
   if (contestId) {
     const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(contestId);
     if (!ct) throw new ValueError('比赛不存在');
-    const canSeeContest = (ct.domain || 'public') === 'public' ||
+    const canSeeContest = contestIsPublic(ct) ||
       hasPerm(user, 'contest') || isSuperUser(user) || Number(uid) === Number(ct.owner_uid);
     if (!canSeeContest) throw new ValueError('比赛不可见');
     const pids = String(ct.problem_ids || '').split(',').map(s => s.trim()).filter(Boolean);

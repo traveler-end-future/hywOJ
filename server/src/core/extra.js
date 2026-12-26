@@ -242,10 +242,10 @@ export function calcGuzhi(uid, save = true) {
   // 社区贡献：只计通过审核的题解、专栏文章与举办公开赛；讨论与回复不计入（防止水帖刷分）。
   const sol = db.prepare("SELECT COUNT(*) n FROM articles WHERE uid=? AND category='solution' AND COALESCE(audit_status,'approved')='approved'").get(uid).n;
   const arts = db.prepare("SELECT COUNT(*) n FROM articles WHERE uid=? AND category!='solution'").get(uid).n;
-  const pubCt = db.prepare("SELECT COUNT(*) n FROM contests WHERE owner_uid=? AND domain='public'").get(uid).n;
+  const pubCt = db.prepare("SELECT COUNT(*) n FROM contests WHERE owner_uid=? AND domain='public' AND COALESCE(audit_status,'')='approved'").get(uid).n;
   const lastContrib = db.prepare(`SELECT MAX(d) d FROM (
     SELECT MAX(created_at) d FROM articles WHERE uid=? UNION ALL
-    SELECT MAX(created_at) d FROM contests WHERE owner_uid=? AND domain='public')`).get(uid, uid).d;
+    SELECT MAX(created_at) d FROM contests WHERE owner_uid=? AND domain='public' AND COALESCE(audit_status,'')='approved')`).get(uid, uid).d;
   const community = decay(Math.min(100, Math.round(15 * sol + 4 * arts + 10 * pubCt)), lastContrib);
   // 比赛情况：只统计勾选「计入咕值」且已结束的比赛；每场按「得分/满分比例」与「名次百分位」
   // 各占一半折算，单场最高 50 分，多场累加封顶 100 分，长期不参赛缓慢衰减。
@@ -254,7 +254,8 @@ export function calcGuzhi(uid, save = true) {
     settleEndedGuzhiContests();
     contestRows = db.prepare(`SELECT g.rank,g.score,g.total,g.participants,g.created_at
       FROM contest_guzhi_results g JOIN contests c ON c.id=g.contest_id
-      WHERE g.uid=? AND c.guzhi_counted=1 AND c.end_time<=?`).all(uid, nowStr());
+      WHERE g.uid=? AND c.guzhi_counted=1 AND c.end_time<=?
+      AND COALESCE(c.domain,'public')='public' AND COALESCE(c.audit_status,'')='approved'`).all(uid, nowStr());
   } catch { contestRows = []; }
   const contestRaw = contestRows.reduce((sum, r) => {
     const total = Math.max(0, Number(r.total) || 0);

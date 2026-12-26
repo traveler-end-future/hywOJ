@@ -25,9 +25,9 @@ function fmt(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const u = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
   created.users.push(u.uid);
   return u;
@@ -84,7 +84,7 @@ test.after(() => {
 });
 
 test('IOI 排行榜按总分降序排列，同分并列名次', () => {
-  const owner = makeUser('rankowner');
+  const owner = makeUser('rankowner', PERM_BITS.contest);
   const a = makeUser('ranka');
   const b = makeUser('rankb');
   const c = makeUser('rankc');
@@ -104,7 +104,7 @@ test('IOI 排行榜按总分降序排列，同分并列名次', () => {
 });
 
 test('限定提交语言可创建、读取与清空，非法值被忽略', () => {
-  const owner = makeUser('langowner');
+  const owner = makeUser('langowner', PERM_BITS.contest);
   const pid = makeProblem(owner);
   const ct = makeContest(owner, [pid], { allowed_langs: ['cpp14', 'bogus', 'cpp14', 'python3'] });
   assert.equal(ct.allowed_langs, 'cpp14,python3');
@@ -123,7 +123,7 @@ test('限定提交语言可创建、读取与清空，非法值被忽略', () =>
 });
 
 test('提交被比赛限定语言拦截', () => {
-  const owner = makeUser('blockowner');
+  const owner = makeUser('blockowner', PERM_BITS.contest);
   const victim = makeUser('blockuser');
   const pid = makeProblem(owner);
   const ct = makeContest(owner, [pid], { allowed_langs: ['cpp14'] });
@@ -139,7 +139,7 @@ test('提交被比赛限定语言拦截', () => {
 });
 
 test('首页比赛预览只返回公开比赛，比赛管理员请求也不包含非公开比赛', () => {
-  const owner = makeUser('previewowner');
+  const owner = makeUser('previewowner', PERM_BITS.contest);
   const manager = makeUser('previewmanager');
   db.prepare('UPDATE users SET perm_mask=? WHERE uid=?').run(PERM_BITS.contest, manager.uid);
   const mgr = db.prepare('SELECT * FROM users WHERE uid=?').get(manager.uid);

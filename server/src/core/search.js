@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { isSuperUser, hasPerm } from '../auth.js';
 import { canViewProblem } from './problems.js';
-import { publicContest } from './contests.js';
+import { publicContest, contestIsPublic } from './contests.js';
 import { contestHiddenProblemIds, articleHiddenInContest } from './contestHide.js';
 
 function articleListable(a, user) {
@@ -12,8 +12,7 @@ function articleListable(a, user) {
 }
 
 function contestVisible(c, user) {
-  const domain = c.domain || 'public';
-  return domain === 'public' || !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || Number(user.uid) === Number(c.owner_uid)));
+  return contestIsPublic(c) || !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || Number(user.uid) === Number(c.owner_uid)));
 }
 
 // Global search across users, articles, public problems and visible discussions.

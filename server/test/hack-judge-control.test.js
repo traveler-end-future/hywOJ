@@ -11,6 +11,7 @@ import {
 } from '../src/core/hacks.js';
 import { Router } from '../src/routes/router.js';
 import { registerContestRoutes } from '../src/routes/contests.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 initDb();
 const tag = `hacktest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -22,9 +23,9 @@ function fmt(ms) {
   const d = new Date(ms); const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const uid = Number(info.lastInsertRowid);
   created.users.push(uid);
   return db.prepare('SELECT * FROM users WHERE uid=?').get(uid);
@@ -54,7 +55,7 @@ function makeSub(uid, username, pid, cid, status = 'AC') {
   return db.prepare('SELECT * FROM submissions WHERE id=?').get(sid);
 }
 
-const owner = makeUser('owner');
+const owner = makeUser('owner', PERM_BITS.contest);
 const hacker = makeUser('hacker');
 const target = makeUser('target');
 const pid = makeProblem(owner);

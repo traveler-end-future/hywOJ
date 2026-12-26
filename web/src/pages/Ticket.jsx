@@ -91,6 +91,18 @@ export default function Ticket() {
         try { await del(`/tickets/${id}`); toast('工单已删除', 'success'); nav('/tickets'); }
         catch (e) { toast(e.message, 'error'); }
       }}>删除</button>}
+      {t.kind === 'contest' && (me?.perms?.contest || me?.level === 'super') && t.status !== 'done' && t.status !== 'rejected' && <>
+        <button className="btn sm primary" onClick={async () => {
+          try { const r = await post(`/tickets/${id}/approve-contest`, { approve: true, note }); toast(r.message || '已通过公开审核', 'success'); setNote(''); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>通过公开申请</button>
+        <button className="btn sm danger" onClick={async () => {
+          const reason = await appPrompt('驳回比赛公开申请', { text: '填写驳回理由（会通知申请人，可选）', placeholder: '驳回理由（可选）', confirmText: '驳回' });
+          if (reason === null) return;
+          try { const r = await post(`/tickets/${id}/approve-contest`, { approve: false, note: reason || note || '' }); toast(r.message || '已驳回', 'success'); setNote(''); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>驳回公开申请</button>
+      </>}
       {t.kind === 'article' && me?.perms?.solution && t.status !== 'done' && t.status !== 'rejected' && <>
         <button className="btn sm primary" onClick={async () => {
           try { const r = await post(`/tickets/${id}/approve-article`, { approve: true, note }); toast(r.message || '已通过审核', 'success'); setNote(''); load(); }

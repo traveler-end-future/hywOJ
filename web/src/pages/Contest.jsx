@@ -119,6 +119,14 @@ export default function Contest() {
     } catch (e) { toast(e.message, 'error'); }
   }
 
+  async function requestPublic() {
+    try {
+      const r = await post(`/contests/${cid}/request-public`, {});
+      toast(`已提交公开审核工单 #${r.ticket_id}`, 'success');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
   if (loadError) return <Card><LoadError error={loadError} onRetry={load} /></Card>;
   if (!data) return <Card>加载中…</Card>;
   const ct = data.contest;
@@ -162,6 +170,14 @@ export default function Contest() {
       <span className="tag orange">{ruleLabel}</span>
       {!!data.settings?.rated && <span className="tag green">Rated</span>}
       {!!data.settings?.guzhi_counted && <span className="tag blue">计入咕值</span>}
+      {!data.audit?.is_public && (data.audit?.status === 'pending'
+        ? <span className="tag orange">公开审核中</span>
+        : data.audit?.status === 'rejected'
+          ? <span className="tag red">公开审核未通过</span>
+          : <span className="tag grey">未公开</span>)}
+      {data.audit?.pending_ticket > 0 && <Link className="btn sm" to={`/ticket/${data.audit.pending_ticket}`}>已申请公开（#{data.audit.pending_ticket}）</Link>}
+      {data.editable && !data.audit?.is_public && data.audit?.status !== 'pending' && !data.audit?.pending_ticket &&
+        <button className="btn sm" onClick={requestPublic}>申请公开</button>}
       {data.signup?.flexible && <span className="tag grey">灵活参赛 · 限时 {data.signup.flexible_minutes} 分钟</span>}
       {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
       {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
@@ -171,6 +187,9 @@ export default function Contest() {
         <span>出题人 <UserLink uid={ct.owner_uid} name={data.owner_name || `UID ${ct.owner_uid}`} plain /></span>
         <span>{problems.length} 道题</span>
       </div>
+      {data.audit?.status === 'rejected' && data.audit?.note && <div className="rulebox" style={{ marginTop: 10 }}>
+        <span className="meta">公开审核未通过：{data.audit.note}。修改后可在右上角重新申请公开。</span>
+      </div>}
     </Card>
 
     <div className="tabs" role="tablist">

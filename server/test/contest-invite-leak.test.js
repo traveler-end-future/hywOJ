@@ -7,6 +7,7 @@ import { registerTeamRoutes } from '../src/routes/teams.js';
 import { createContest, deleteContest } from '../src/core/contests.js';
 import { createTeam, addTeamContest } from '../src/core/teams.js';
 import { globalSearch } from '../src/core/search.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 // V06 回归测试：比赛列表/详情/搜索/团队比赛以前直接返回整行，泄露 invite_code。
 // 现在公开接口使用白名单且不含邀请码，仅管理组专属接口可见。
@@ -26,9 +27,9 @@ function fmt(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const u = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
   created.users.push(u.uid);
   return u;
@@ -56,7 +57,7 @@ test.after(() => {
 });
 
 test('公开比赛接口与搜索、团队比赛列表均不泄露邀请码', () => {
-  const owner = makeUser('owner');
+  const owner = makeUser('owner', PERM_BITS.contest);
   const now = Date.now();
   const cid = createContest(owner, {
     title: `${tag} SecretInvite`, description: 'invite contest',

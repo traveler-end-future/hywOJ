@@ -21,7 +21,7 @@ import {
   jobBusy, repoInfo, runUpdate, scheduleRestart, renumberSelected, renumberAll, shiftOptions, backupBeforeShift, startRejudgeJob,
   sandboxBench,
 } from '../core/maintenance.js';
-import { getContest } from '../core/contests.js';
+import { getContest, approveContestTicket } from '../core/contests.js';
 import { auditArticle, listUserArticles } from '../core/content.js';
 
 function superOnly(ctx) {
@@ -179,6 +179,17 @@ export function registerExtraRoutes(r) {
       .run(t.id, ctx.user.uid, ctx.user.username, msg, nowStr());
     db.prepare('UPDATE tickets SET status=?,updated_at=? WHERE id=?').run(approve ? 'done' : 'rejected', nowStr(), t.id);
     return ok({ ok: true, message: msg });
+  });
+  // 比赛公开审核：通过后比赛设为公开；之后举办者修改比赛信息不会重置审核状态，无需再次审核。
+  r.post('/api/tickets/:id/approve-contest', ctx => {
+    const u = needPerm(ctx, 'contest');
+    const approve = ctx.body?.approve !== false;
+    const note = String(ctx.body?.note || '').trim().slice(0, 500);
+    const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
+    if (!t || t.kind !== 'contest') fail('工单不存在或不是比赛公开审核工单', 400);
+    try { approveContestTicket(t.id, u, approve, note); }
+    catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+    return ok({ ok: true, message: approve ? '审核通过，比赛已设为公开。' : `已驳回公开申请${note ? `：${note}` : ''}` });
   });
 
   // ---------- Problem list maintenance ----------

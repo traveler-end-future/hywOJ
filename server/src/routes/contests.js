@@ -1,5 +1,5 @@
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, isContestManagementMember, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestFlexWindow, contestProblems, publicContest } from '../core/contests.js';
+import { listContests, getContest, createContest, updateContest, deleteContest, standings, contestSettings, contestPhase, contestBoardMode, activeVp, startVp, stopVp, CONTEST_RULES, ratingRanking, isContestManager, isContestManagerView, isContestManagementMember, signupContest, cancelSignup, isSignedUp, signupCount, listSignups, listContestManagers, addContestManager, removeContestManager, setContestCheat, clearContestCheat, ensureInviteCode, regenerateInviteCode, contestSignupRequired, contestFlexWindow, contestProblems, publicContest, contestIsPublic, contestPendingTicket, requestContestPublic } from '../core/contests.js';
 import { hasPerm, isSuperUser } from '../auth.js';
 import { db } from '../db.js';
 import { contestMetaHidden } from '../core/contestHide.js';
@@ -61,15 +61,27 @@ export function registerContestRoutes(r) {
     const problems = contestProblems(ctx.user, ct).map(p => (hideMeta ? { ...p, difficulty: '', tags: '' } : p));
     // 可编辑比赛：比赛管理员（contest 权限）、超管、或举办者本人（与 updateContest 的权限判定一致）。
     const editable = !!(ctx.user && (isSuperUser(ctx.user) || hasPerm(ctx.user, 'contest') || Number(ctx.user.uid) === Number(ct.owner_uid)));
+    const pendingPublic = contestPendingTicket(ct.id);
     return ok({
       contest: publicContest(ct), settings: s, problems, owner_name: owner?.username || '', hide_problem_meta: hideMeta,
       phase: contestPhase(ct), vp: vp ? { id: vp.id, start_at: vp.start_at, end_at: vp.end_at } : null,
       editable, signup: signupInfo,
+      audit: {
+        status: String(ct.audit_status || ''),
+        is_public: contestIsPublic(ct),
+        pending_ticket: pendingPublic ? Number(pendingPublic.id) : 0,
+        note: String(ct.audit_note || ''),
+      },
       hack: {
         enabled: !!ct.hack_enabled, open: !!ct.hack_open,
         available: !!hackAvailable, reason: hackReason || '',
       },
     });
+  });
+
+  r.post('/api/contests/:cid/request-public', ctx => {
+    const u = needLogin(ctx);
+    return ok({ ticket_id: requestContestPublic(u, parseId(ctx, 'cid')) }, { status: 201 });
   });
 
   r.put('/api/contests/:cid', ctx => {

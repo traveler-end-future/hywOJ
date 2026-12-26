@@ -10,6 +10,7 @@ import {
   signupContest, cancelSignup, isSignedUp, contestFlexWindow, contestSignupRequired,
 } from '../src/core/contests.js';
 import { submit } from '../src/core/judge.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 // 灵活参赛：比赛开始后点击参加才开始计时，从参加时刻起连续限定时长；
 // deadline = min(参加时间 + 限定时长, 比赛结束时间)，不会延长到比赛结束之后。
@@ -26,9 +27,9 @@ function fmt(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
-    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    VALUES(?,?,?,?,?,?)`).run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const u = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(info.lastInsertRowid));
   created.users.push(u.uid);
   return u;
@@ -85,7 +86,7 @@ test.after(() => {
 });
 
 test('灵活参赛设置可创建、读取、修改与关闭，非法限定时长被拒绝', () => {
-  const owner = makeUser('setowner');
+  const owner = makeUser('setowner', PERM_BITS.contest);
   const pid = makeProblem(owner);
   const now = Date.now();
   const cid = createContest(owner, {
@@ -127,7 +128,7 @@ test('灵活参赛设置可创建、读取、修改与关闭，非法限定时�
 });
 
 test('灵活参赛开始前不可报名；开始后参加即开始计时，晚参加则随比赛结束截断', () => {
-  const owner = makeUser('joinowner');
+  const owner = makeUser('joinowner', PERM_BITS.contest);
   const u = makeUser('joinuser');
   const pid = makeProblem(owner);
   const now = Date.now();
@@ -178,7 +179,7 @@ test('灵活参赛开始前不可报名；开始后参加即开始计时，晚�
 });
 
 test('灵活参赛提交校验：未参加与个人截止后都会被拒绝', () => {
-  const owner = makeUser('subowner');
+  const owner = makeUser('subowner', PERM_BITS.contest);
   const a = makeUser('subunreg');
   const b = makeUser('subexpired');
   const pid = makeProblem(owner);
@@ -199,7 +200,7 @@ test('灵活参赛提交校验：未参加与个人截止后都会被拒绝', ()
 });
 
 test('灵活参赛排行榜按参加时刻计算罚时，并只统计个人截止前的提交', () => {
-  const owner = makeUser('rankowner');
+  const owner = makeUser('rankowner', PERM_BITS.contest);
   const a = makeUser('ranka');
   const b = makeUser('rankb');
   const c = makeUser('rankc');

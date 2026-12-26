@@ -5,6 +5,7 @@ import { initDb, db } from '../src/db.js';
 import { createProblem, problemDir } from '../src/core/problems.js';
 import { createContest, updateContest, contestSettings, settleEndedGuzhiContests } from '../src/core/contests.js';
 import { calcGuzhi } from '../src/core/extra.js';
+import { PERM_BITS } from '../src/permissions.js';
 
 initDb();
 const tag = `cguzhi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -14,9 +15,9 @@ function fmt(d) {
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-function makeUser(name) {
+function makeUser(name, perm = 0) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin) VALUES(?,?,?,?,?,?)`)
-    .run(`${tag}_${name}`, name, 'salt', 'hash', 0, 0);
+    .run(`${tag}_${name}`, name, 'salt', 'hash', perm, 0);
   const uid = Number(info.lastInsertRowid);
   created.users.push(uid);
   return db.prepare('SELECT * FROM users WHERE uid=?').get(uid);
@@ -29,7 +30,7 @@ function makeSubmission(user, pid, cid, status, detail, createdAt) {
   return sid;
 }
 
-const owner = makeUser('owner');
+const owner = makeUser('owner', PERM_BITS.contest);
 const u1 = makeUser('u1');
 const u2 = makeUser('u2');
 const pid = createProblem(owner, { title: `${tag} prob`, description: 'desc' });
