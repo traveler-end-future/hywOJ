@@ -300,6 +300,8 @@ export default function Problem() {
       <Card title="题目信息" tight>
         <div className="kv"><span>题目编号</span><b>P{p.id}</b></div>
         <div className="kv"><span>提供者</span><UserLink uid={p.owner_uid} name={p.owner_name || `UID ${p.owner_uid}`} /></div>
+        {Number(p.source_team_id) > 0 && <div className="kv"><span>来源</span>
+          <Link to={`/team/${p.source_team_id}`}>{p.source_team_name || `团队 #${p.source_team_id}`}</Link></div>}
         <div className="kv"><span>难度</span>{p.contest_hidden
           ? <span className="meta">赛时隐藏</span>
           : <DifficultyTag value={p.difficulty} />}</div>

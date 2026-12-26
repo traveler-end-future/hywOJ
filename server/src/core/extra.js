@@ -10,6 +10,7 @@ import { validateUsername, validatePassword, banUser, muteUser, normalizeUserTag
 import { createTicket } from './content.js';
 import { assertNoSensitive } from './sensitive.js';
 import { settleEndedGuzhiContests } from './contests.js';
+import { resolveSourceTeam, canManageTeam } from './teamSource.js';
 
 const USERNAME_COOLDOWN_DAYS = 30;
 
@@ -441,21 +442,27 @@ export function approvePublishTicket(tid, actor) {
 }
 
 // ---------- Problem set items ----------
+function canManageProblemList(actor, l) {
+  return Number(l.owner_uid) === Number(actor.uid) || hasPerm(actor, 'problem') || isSuperUser(actor)
+    || !!(l.source_team_id && canManageTeam(l.source_team_id, actor));
+}
+
 export function updateProblemList(actor, id, patch) {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (Number(l.owner_uid) !== Number(actor.uid) && !hasPerm(actor, 'problem') && !isSuperUser(actor)) throw new ValueError('没有权限');
+  if (!canManageProblemList(actor, l)) throw new ValueError('没有权限');
   assertNoSensitive(actor, patch.title ?? l.title, patch.description ?? l.description);
-  db.prepare('UPDATE problem_lists SET title=?,description=?,domain=?,updated_at=? WHERE id=?')
+  const sourceTeamId = patch.source_team_id !== undefined ? resolveSourceTeam(actor, patch.source_team_id, l.source_team_id) : intOr(l.source_team_id);
+  db.prepare('UPDATE problem_lists SET title=?,description=?,domain=?,source_team_id=?,updated_at=? WHERE id=?')
     .run(String(patch.title ?? l.title).trim().slice(0, 200) || l.title, String(patch.description ?? l.description).slice(0, 5000),
-      patch.domain === 'private' ? 'private' : 'public', nowStr(), l.id);
+      patch.domain === 'private' ? 'private' : 'public', sourceTeamId, nowStr(), l.id);
   return true;
 }
 
 export function deleteProblemList(actor, id) {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (Number(l.owner_uid) !== Number(actor.uid) && !hasPerm(actor, 'problem') && !isSuperUser(actor)) throw new ValueError('没有权限');
+  if (!canManageProblemList(actor, l)) throw new ValueError('没有权限');
   db.transaction(() => {
     db.prepare('DELETE FROM problem_list_items WHERE list_id=?').run(l.id);
     db.prepare('DELETE FROM problem_lists WHERE id=?').run(l.id);
@@ -466,7 +473,7 @@ export function deleteProblemList(actor, id) {
 export function addListItem(actor, id, pid, note = '') {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (Number(l.owner_uid) !== Number(actor.uid) && !hasPerm(actor, 'problem') && !isSuperUser(actor)) throw new ValueError('没有权限');
+  if (!canManageProblemList(actor, l)) throw new ValueError('没有权限');
   const pidN = intOr(pid);
   if (!db.prepare('SELECT 1 FROM problems WHERE id=?').get(pidN)) throw new ValueError('题目不存在');
   assertNoSensitive(actor, note);
@@ -478,7 +485,7 @@ export function addListItem(actor, id, pid, note = '') {
 export function removeListItem(actor, id, pid) {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (Number(l.owner_uid) !== Number(actor.uid) && !hasPerm(actor, 'problem') && !isSuperUser(actor)) throw new ValueError('没有权限');
+  if (!canManageProblemList(actor, l)) throw new ValueError('没有权限');
   db.prepare('DELETE FROM problem_list_items WHERE list_id=? AND problem_id=?').run(l.id, intOr(pid));
   return true;
 }
@@ -487,7 +494,7 @@ export function removeListItem(actor, id, pid) {
 export function reorderListItems(actor, id, ids = []) {
   const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (Number(l.owner_uid) !== Number(actor.uid) && !hasPerm(actor, 'problem') && !isSuperUser(actor)) throw new ValueError('没有权限');
+  if (!canManageProblemList(actor, l)) throw new ValueError('没有权限');
   const own = new Set(db.prepare('SELECT problem_id FROM problem_list_items WHERE list_id=?').all(l.id).map(r => r.problem_id));
   const order = (Array.isArray(ids) ? ids : []).map(intOr).filter(pid => own.has(pid));
   const upd = db.prepare('UPDATE problem_list_items SET sort_order=? WHERE list_id=? AND problem_id=?');

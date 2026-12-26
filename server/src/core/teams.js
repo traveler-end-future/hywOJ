@@ -5,6 +5,7 @@ import { canViewProblem } from './problems.js';
 import { publicContest, contestIsPublic } from './contests.js';
 import { contestHiddenProblemIds } from './contestHide.js';
 import { assertNoSensitive } from './sensitive.js';
+import { canManageTeam } from './teamSource.js';
 
 export const TEAM_NAME_MIN = 2;
 export const TEAM_NAME_MAX = 30;
@@ -75,11 +76,12 @@ export function teamMembers(teamId) {
 export function teamCounts(teamId) {
   const t = intOr(teamId);
   const c = (table, col) => db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE ${col}=?`).get(t).n;
+  const unionCount = (sql, ...args) => db.prepare(`SELECT COUNT(*) n FROM (${sql})`).get(...args).n;
   return {
     members: c('team_members', 'team_id'),
-    problems: c('team_problems', 'team_id'),
-    lists: c('team_lists', 'team_id'),
-    contests: c('team_contests', 'team_id'),
+    problems: unionCount('SELECT problem_id AS id FROM team_problems WHERE team_id=? UNION SELECT id FROM problems WHERE source_team_id=?', t, t),
+    lists: unionCount('SELECT list_id AS id FROM team_lists WHERE team_id=? UNION SELECT id FROM problem_lists WHERE source_team_id=?', t, t),
+    contests: unionCount('SELECT contest_id AS id FROM team_contests WHERE team_id=? UNION SELECT id FROM contests WHERE source_team_id=?', t, t),
   };
 }
 
@@ -206,17 +208,23 @@ function resourceVisible(user, row, kind) {
   if (!row) return false;
   if (kind === 'problem') return canViewProblem(user, row);
   if (kind === 'contest') {
-    return contestIsPublic(row) || !!(user && (isSuperUser(user) || hasPerm(user, 'contest') || Number(user.uid) === Number(row.owner_uid)));
+    return contestIsPublic(row) || !!(user && (isSuperUser(user) || hasPerm(user, 'contest')
+      || Number(user.uid) === Number(row.owner_uid) || (row.source_team_id && canManageTeam(row.source_team_id, user))));
   }
-  // problem list: public or owned
-  return (row.domain || 'public') === 'public' || !!(user && Number(user.uid) === Number(row.owner_uid));
+  // problem list: public, owned, or managed through source team
+  return (row.domain || 'public') === 'public' || !!(user && (Number(user.uid) === Number(row.owner_uid)
+    || (row.source_team_id && canManageTeam(row.source_team_id, user))));
 }
 
 export function listTeamProblems(teamId, viewer) {
-  const rows = db.prepare(`SELECT p.*,tp.added_by,tp.added_at FROM team_problems tp
-    JOIN problems p ON p.id=tp.problem_id WHERE tp.team_id=? ORDER BY tp.id DESC`).all(intOr(teamId));
+  const tid = intOr(teamId);
+  const rows = db.prepare(`SELECT p.*,tp.added_by,tp.added_at, 0 AS source_only FROM team_problems tp
+    JOIN problems p ON p.id=tp.problem_id WHERE tp.team_id=? ORDER BY tp.id DESC`).all(tid);
+  const have = new Set(rows.map(r => Number(r.id)));
+  const sourced = db.prepare(`SELECT p.*, p.owner_uid AS added_by, p.created_at AS added_at, 1 AS source_only
+    FROM problems p WHERE p.source_team_id=? ORDER BY p.id DESC`).all(tid).filter(p => !have.has(Number(p.id)));
   const hidden = contestHiddenProblemIds(viewer);
-  return rows.filter(r => resourceVisible(viewer, r, 'problem')).map(r => (
+  return [...rows, ...sourced].filter(r => resourceVisible(viewer, r, 'problem')).map(r => (
     hidden.has(Number(r.id)) ? { ...r, difficulty: '', tags: '', contest_hidden: true } : r
   ));
 }
@@ -247,10 +255,15 @@ export function removeTeamProblem(teamId, pid, actor) {
 }
 
 export function listTeamLists(teamId, viewer) {
+  const tid = intOr(teamId);
   const rows = db.prepare(`SELECT l.*,tl.added_by,tl.added_at,
+      (SELECT COUNT(*) FROM problem_list_items i WHERE i.list_id=l.id) AS problem_count, 0 AS source_only
+    FROM team_lists tl JOIN problem_lists l ON l.id=tl.list_id WHERE tl.team_id=? ORDER BY tl.id DESC`).all(tid);
+  const have = new Set(rows.map(r => Number(r.id)));
+  const sourced = db.prepare(`SELECT l.*, l.owner_uid AS added_by, l.created_at AS added_at, 1 AS source_only,
       (SELECT COUNT(*) FROM problem_list_items i WHERE i.list_id=l.id) AS problem_count
-    FROM team_lists tl JOIN problem_lists l ON l.id=tl.list_id WHERE tl.team_id=? ORDER BY tl.id DESC`).all(intOr(teamId));
-  return rows.filter(r => resourceVisible(viewer, r, 'list'));
+    FROM problem_lists l WHERE l.source_team_id=? ORDER BY l.id DESC`).all(tid).filter(l => !have.has(Number(l.id)));
+  return [...rows, ...sourced].filter(r => resourceVisible(viewer, r, 'list'));
 }
 
 export function addTeamList(teamId, lid, actor) {
@@ -279,10 +292,14 @@ export function removeTeamList(teamId, lid, actor) {
 }
 
 export function listTeamContests(teamId, viewer) {
-  const rows = db.prepare(`SELECT ct.*,tc.added_by,tc.added_at FROM team_contests tc
-    JOIN contests ct ON ct.id=tc.contest_id WHERE tc.team_id=? ORDER BY tc.id DESC`).all(intOr(teamId));
-  return rows.filter(r => resourceVisible(viewer, r, 'contest'))
-    .map(r => ({ ...publicContest(r), added_by: r.added_by, added_at: r.added_at }));
+  const tid = intOr(teamId);
+  const rows = db.prepare(`SELECT ct.*,tc.added_by,tc.added_at, 0 AS source_only FROM team_contests tc
+    JOIN contests ct ON ct.id=tc.contest_id WHERE tc.team_id=? ORDER BY tc.id DESC`).all(tid);
+  const have = new Set(rows.map(r => Number(r.id)));
+  const sourced = db.prepare(`SELECT ct.*, ct.owner_uid AS added_by, ct.created_at AS added_at, 1 AS source_only
+    FROM contests ct WHERE ct.source_team_id=? ORDER BY ct.id DESC`).all(tid).filter(c => !have.has(Number(c.id)));
+  return [...rows, ...sourced].filter(r => resourceVisible(viewer, r, 'contest'))
+    .map(r => ({ ...publicContest(r), added_by: r.added_by, added_at: r.added_at, source_only: r.source_only }));
 }
 
 export function addTeamContest(teamId, cid, actor) {
@@ -323,7 +340,7 @@ export function applyTeamContestPublic(teamId, contestId, actor) {
   if (!teamCanManage(team, actor)) throw new ValueError('只有团长或团队管理员可以申请公开团队比赛');
   const rel = db.prepare('SELECT 1 FROM team_contests WHERE team_id=? AND contest_id=?').get(intOr(teamId), intOr(contestId));
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(intOr(contestId));
-  if (!rel) throw new ValueError('该比赛不在团队比赛中');
+  if (!rel && Number(ct?.source_team_id) !== intOr(teamId)) throw new ValueError('该比赛不在团队比赛中');
   if (!resourceVisible(actor, ct, 'contest')) throw new ValueError('比赛不存在或你无权查看');
   if (contestIsPublic(ct)) throw new ValueError('该比赛已经是公开比赛');
   const pending = teamContestPendingTicket(contestId);

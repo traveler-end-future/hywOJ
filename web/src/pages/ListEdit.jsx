@@ -10,7 +10,8 @@ export default function ListEdit() {
   const isNew = !id;
   const nav = useNavigate();
   const { me, toast } = useApp();
-  const [form, setForm] = useState(isNew ? { title: '', description: '', domain: 'public' } : null);
+  const [form, setForm] = useState(isNew ? { title: '', description: '', domain: 'public', source_team_id: 0, source_team_name: '' } : null);
+  const [sourceTeams, setSourceTeams] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -18,10 +19,14 @@ export default function ListEdit() {
     if (isNew) return;
     setLoadError(null);
     get(`/problem-lists/${id}`).then(r => {
-      setForm({ title: r.list.title || '', description: r.list.description || '', domain: r.list.domain || 'public' });
+      setForm({
+        title: r.list.title || '', description: r.list.description || '', domain: r.list.domain || 'public',
+        source_team_id: Number(r.list.source_team_id) || 0, source_team_name: r.list.source_team_name || '',
+      });
     }).catch(e => { setForm(null); setLoadError(e); });
   };
   useEffect(load, [id]);
+  useEffect(() => { if (me) get('/teams/manageable').then(r => setSourceTeams(r.teams || [])).catch(() => {}); }, [me?.uid]);
 
   if (!isNew && loadError) return <Card><LoadError error={loadError} onRetry={load} /></Card>;
   if (!form) return <Card>{me ? '加载中…' : '请先登录后再编辑题单'}</Card>;
@@ -64,11 +69,22 @@ export default function ListEdit() {
       <label className="field"><span>简介（支持 Markdown）</span>
         <MdEditor value={form.description} onChange={v => setF('description', v)} minHeight={200}
           placeholder="这份题单适合谁、按什么顺序刷" /></label>
-      <label className="field"><span>可见性</span>
-        <select className="select" value={form.domain} onChange={e => setF('domain', e.target.value)}>
-          <option value="public">公开（出现在题单广场）</option>
-          <option value="private">私有（只有自己能看到）</option>
-        </select></label>
+      <div className="form-grid-2">
+        <label className="field"><span>可见性</span>
+          <select className="select" value={form.domain} onChange={e => setF('domain', e.target.value)}>
+            <option value="public">公开（出现在题单广场）</option>
+            <option value="private">私有（只有自己能看到）</option>
+          </select></label>
+        <label className="field"><span>来源团队（可选）</span>
+          <select className="select" value={Number(form.source_team_id) || 0}
+            onChange={e => setForm(f => ({ ...f, source_team_id: Number(e.target.value) || 0 }))}>
+            <option value="0">个人 / 不指定团队</option>
+            {sourceTeams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {Number(form.source_team_id) > 0 && !sourceTeams.some(t => Number(t.id) === Number(form.source_team_id)) &&
+              <option value={form.source_team_id}>{form.source_team_name || `团队 #${form.source_team_id}`}</option>}
+          </select></label>
+      </div>
+      <div className="meta">来源团队仅用于标注来源；来源团队的团长/管理员也会获得该题单的管理权限。</div>
     </Card>
   </div>;
 }

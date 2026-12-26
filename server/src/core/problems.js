@@ -7,6 +7,7 @@ import { nowStr, intOr, ValueError, humanSize } from '../util.js';
 import { hasPerm, userRow, canManage, isSuperUser } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
+import { resolveSourceTeam, canManageTeam } from './teamSource.js';
 import { clearGenConfig, normalizeDataMode } from './generator.js';
 import { resolveBinarySettings, binaryConfigFromRow } from './binaryJudge.js';
 import {
@@ -94,9 +95,9 @@ export function readCase(pid, seq, ext = 'in') {
 }
 
 export function getProblemLock(pid) {
-  const row = db.prepare('SELECT locked,locked_by,locked_at,owner_uid FROM problems WHERE id=?').get(intOr(pid));
-  if (!row) return { locked: false, by: 0, at: '', owner_uid: 0 };
-  return { locked: !!row.locked, by: Number(row.locked_by) || 0, at: row.locked_at || '', owner_uid: Number(row.owner_uid) || 0 };
+  const row = db.prepare('SELECT locked,locked_by,locked_at,owner_uid,source_team_id FROM problems WHERE id=?').get(intOr(pid));
+  if (!row) return { locked: false, by: 0, at: '', owner_uid: 0, source_team_id: 0 };
+  return { locked: !!row.locked, by: Number(row.locked_by) || 0, at: row.locked_at || '', owner_uid: Number(row.owner_uid) || 0, source_team_id: Number(row.source_team_id) || 0 };
 }
 
 export function setProblemLock(pid, on, byUid = 0) {
@@ -112,6 +113,8 @@ export function canEditProblem(user, pid, ownerUid = null) {
   const st = getProblemLock(pid);
   const own = ownerUid === null ? st.owner_uid : intOr(ownerUid);
   if (uid && uid === own) return [true, ''];
+  // 来源团队（团队团长/管理员）也可以维护该题目。
+  if (st.source_team_id && canManageTeam(st.source_team_id, user)) return [true, ''];
   if (!(isSuperUser(user) || hasPerm(user, 'problem'))) return [false, '只有出题人或题目管理员可以操作'];
   if (!st.locked || isSuperUser(user) || uid === st.by || canManage(user, st.by)) return [true, ''];
   return [false, `这道题已被题目管理员锁定（锁定人 UID ${st.by}，级别不低于你），只有出题人与更高层管理员可以修改或解锁`];
@@ -124,6 +127,7 @@ export function canViewProblem(user, p) {
   if (!user) return false;
   if (isSuperUser(user) || hasPerm(user, 'problem')) return true;
   if (uid === Number(p.owner_uid)) return true;
+  if (p.source_team_id && canManageTeam(p.source_team_id, user)) return true;
   return domain === 'link';
 }
 
@@ -138,6 +142,7 @@ export function canDownloadCase(user, p, caseCfg) {
   if (caseCfg && caseCfg.is_sample) return [true, ''];
   if (!user) return [false, '请先登录'];
   if (Number(user.uid) === Number(p.owner_uid)) return [true, ''];
+  if (p.source_team_id && canManageTeam(p.source_team_id, user)) return [true, ''];
   if (isSuperUser(user) || hasPerm(user, 'problem')) return [true, ''];
   return [false, '只有出题人或题目管理员可以下载测试数据'];
 }
@@ -151,22 +156,23 @@ export function createProblem(user, data) {
   assertNoSensitive(user, title, description, data.background || '', data.input_desc || '', data.output_desc || '', data.data_range || '', data.hint || '', data.tags || '');
   const isAdmin = hasPerm(user, 'problem');
   const domain = isAdmin && data.domain ? String(data.domain) : 'private';
+  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
   const dataMode = normalizeDataMode(data.data_mode);
   const bin = resolveBinarySettings({}, { binary_judge: data.binary_judge, binary_threshold: data.binary_threshold });
-  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode,binary_judge,binary_threshold)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode,binary_judge,binary_threshold,source_team_id)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     uid, title, description, String(data.input_desc || ''), String(data.output_desc || ''),
     String(data.data_range || ''), String(data.hint || ''), String(data.sample_in || ''), String(data.sample_out || ''),
     intOr(data.time_limit, 1000), intOr(data.memory_limit, 256 * MB), normalizeDifficulty(data.difficulty),
     String(data.tags || ''), String(data.scoring || 'average'), domain,
     data.allow_solution === undefined ? 1 : (data.allow_solution ? 1 : 0), nowStr(), dataMode,
-    bin.enabled ? 1 : 0, bin.threshold);
+    bin.enabled ? 1 : 0, bin.threshold, sourceTeamId);
   const pid = Number(info.lastInsertRowid);
   const d = problemDir(pid);
   fs.mkdirSync(path.join(d, 'data'), { recursive: true });
   fs.mkdirSync(path.join(d, 'attach'), { recursive: true });
   const row = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
-  const meta = { id: pid, owner_uid: uid, title, difficulty: row.difficulty, tags: row.tags, domain };
+  const meta = { id: pid, owner_uid: uid, title, difficulty: row.difficulty, tags: row.tags, domain, source_team_id: sourceTeamId };
   writeJson(path.join(d, 'meta.json'), meta);
   const config = { time_limit: row.time_limit, memory_limit: row.memory_limit, scoring: row.scoring, binary_judge: bin.enabled ? 1 : 0, binary_threshold: bin.threshold, subtasks: [] };
   writeJson(path.join(d, 'config.json'), config);
@@ -269,6 +275,11 @@ export function updateProblem(user, pid, patch) {
   if (patch.difficulty !== undefined) patch = { ...patch, difficulty: normalizeDifficulty(patch.difficulty) };
   let binaryFinal = binaryConfigFromRow(row);
   let ownerUidFinal = null;
+  let sourceTeamFinal = null;
+  if (patch.source_team_id !== undefined) {
+    sourceTeamFinal = resolveSourceTeam(user, patch.source_team_id, row.source_team_id);
+    sets.push('source_team_id=?'); vals.push(sourceTeamFinal);
+  }
   if (patch.owner_uid !== undefined) {
     const targetUid = Number(patch.owner_uid);
     if (!Number.isInteger(targetUid) || targetUid <= 0 || !db.prepare('SELECT 1 FROM users WHERE uid=?').get(targetUid)) {
@@ -307,7 +318,7 @@ export function updateProblem(user, pid, patch) {
   const d = problemDir(pid);
   const got = readProblemText(pid);
   if (got) {
-    const meta = { ...got.meta, ...(patch.title ? { title: patch.title } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.domain ? { domain: patch.domain } : {}), ...(ownerUidFinal ? { owner_uid: ownerUidFinal } : {}) };
+    const meta = { ...got.meta, ...(patch.title ? { title: patch.title } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.tags !== undefined ? { tags: patch.tags } : {}), ...(patch.domain ? { domain: patch.domain } : {}), ...(ownerUidFinal ? { owner_uid: ownerUidFinal } : {}), ...(sourceTeamFinal !== null ? { source_team_id: sourceTeamFinal } : {}) };
     writeJson(path.join(d, 'meta.json'), meta);
     const config = { ...got.config, ...(patch.time_limit !== undefined ? { time_limit: intOr(patch.time_limit, 1000) } : {}), ...(patch.memory_limit !== undefined ? { memory_limit: intOr(patch.memory_limit, 256 * MB) } : {}), ...(patch.scoring ? { scoring: patch.scoring } : {}), binary_judge: binaryFinal.enabled ? 1 : 0, binary_threshold: binaryFinal.threshold };
     writeJson(path.join(d, 'config.json'), config);
@@ -363,6 +374,7 @@ export function problemView(user, pid, { withCases = false } = {}) {
   const files = db.prepare('SELECT id,filename,size,note,uploaded_by,downloads,created_at FROM problem_files WHERE problem_id=? ORDER BY id').all(pid);
   const [editable, editMsg] = canEditProblem(user, pid, row.owner_uid);
   const owner = db.prepare('SELECT username FROM users WHERE uid=?').get(row.owner_uid);
+  const sourceTeam = row.source_team_id ? db.prepare('SELECT id,name FROM teams WHERE id=?').get(row.source_team_id) : null;
   // 赛时（及 VP）对非管理成员隐藏算法标签、难度、题解通道等信息。
   const contestHidden = contestHiddenProblemIds(user).has(Number(pid));
   // 题目页右栏「历史分数」：当前用户在这道题上的最高分与是否通过。
@@ -380,6 +392,8 @@ export function problemView(user, pid, { withCases = false } = {}) {
     allow_solution: contestHidden ? 0 : row.allow_solution,
     contest_hidden: contestHidden,
     owner_name: owner?.username || `UID ${row.owner_uid}`,
+    source_team_id: Number(row.source_team_id) || 0,
+    source_team_name: sourceTeam?.name || '',
     my_score: myScore, my_solved: mySolved,
     statement: got.statement,
     config: got.config,
@@ -444,8 +458,10 @@ export function listProblems(user, { q = '', tag = '', difficulty = '', domain =
   }
   const total = db.prepare(`SELECT COUNT(*) n FROM problems p WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = db.prepare(`SELECT p.id,p.title,p.difficulty,p.tags,p.domain,p.time_limit,p.memory_limit,
-      p.owner_uid,p.allow_solution,p.locked,p.created_at, u.username AS owner_name
+      p.owner_uid,p.allow_solution,p.locked,p.created_at,p.source_team_id, u.username AS owner_name,
+      st.name AS source_team_name
     FROM problems p LEFT JOIN users u ON u.uid=p.owner_uid
+    LEFT JOIN teams st ON st.id=p.source_team_id
     WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
 
   // 当前用户在这批题目上的通过情况：v2 列表首列是 ✓ / ✗ / –

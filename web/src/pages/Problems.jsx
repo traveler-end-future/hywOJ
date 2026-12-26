@@ -101,7 +101,7 @@ export default function Problems() {
         <div className="table-wrap"><table className="tbl">
           <thead><tr>
             <th className="pv-cell">通过</th><th style={{ width: 70 }}>编号</th><th>题目</th>
-            <th style={{ width: 130 }}>难度</th><th>标签</th><th className="hide-sm">出题人</th>
+            <th style={{ width: 130 }}>难度</th><th>标签</th><th className="hide-sm">来源 / 出题人</th>
             {isAdmin && <th className="hide-sm">域</th>}<th className="pv-cell hide-sm">题解</th>
           </tr></thead>
           <tbody>{data.problems.map(p => <tr key={p.id}>
@@ -115,7 +115,11 @@ export default function Problems() {
             <td>{p.contest_hidden ? <span className="meta">—</span> : (p.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
               <TagPill key={t} name={t} color={tagColor.get(t)} />
             ))}</td>
-            <td className="meta hide-sm">{p.owner_name || `UID ${p.owner_uid}`}</td>
+            <td className="meta hide-sm">
+              {Number(p.source_team_id) > 0
+                ? <><Link to={`/team/${p.source_team_id}`}>{p.source_team_name || `团队 #${p.source_team_id}`}</Link>{p.owner_name ? <span> · {p.owner_name}</span> : null}</>
+                : (p.owner_name || `UID ${p.owner_uid}`)}
+            </td>
             {isAdmin && <td className="hide-sm"><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
               {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span></td>}
             <td className="pv-cell hide-sm">{p.contest_hidden ? <span className="meta">—</span> : (p.allow_solution === 0

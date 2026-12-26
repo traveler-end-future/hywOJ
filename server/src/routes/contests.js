@@ -60,7 +60,7 @@ export function registerContestRoutes(r) {
     const hideMeta = contestMetaHidden(ct, ctx.user);
     const problems = contestProblems(ctx.user, ct).map(p => (hideMeta ? { ...p, difficulty: '', tags: '' } : p));
     // 可编辑比赛：比赛管理员（contest 权限）、超管、或举办者本人（与 updateContest 的权限判定一致）。
-    const editable = !!(ctx.user && (isSuperUser(ctx.user) || hasPerm(ctx.user, 'contest') || Number(ctx.user.uid) === Number(ct.owner_uid)));
+    const editable = !!(ctx.user && isContestManagerView(ctx.user, ct));
     const pendingPublic = contestPendingTicket(ct.id);
     return ok({
       contest: publicContest(ct), settings: s, problems, owner_name: owner?.username || '', hide_problem_meta: hideMeta,

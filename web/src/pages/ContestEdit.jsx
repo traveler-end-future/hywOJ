@@ -19,6 +19,7 @@ const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++
 
 const BLANK_FORM = {
   title: '', description: '', start_time: '', end_time: '', rule: 'ioi', domain: 'public',
+  source_team_id: 0, source_team_name: '',
   rated: false, guzhi_counted: false, hack_enabled: false, require_signup: false, invite_only: false,
   flexible: false, flexible_minutes: 120,
   allowed_langs: [],
@@ -31,6 +32,7 @@ export default function ContestEdit() {
   const nav = useNavigate();
   const { me, toast } = useApp();
   const [rules, setRules] = useState([]);
+  const [sourceTeams, setSourceTeams] = useState([]);
   const [form, setForm] = useState(isNew ? BLANK_FORM : null);
   const [problems, setProblems] = useState([]);
   const [addPid, setAddPid] = useState('');
@@ -39,6 +41,7 @@ export default function ContestEdit() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => { get('/contests/rules').then(r => setRules(r.rules || [])).catch(() => {}); }, []);
+  useEffect(() => { if (me) get('/teams/manageable').then(r => setSourceTeams(r.teams || [])).catch(() => {}); }, [me?.uid]);
 
   const load = () => {
     if (isNew) return;
@@ -54,6 +57,8 @@ export default function ContestEdit() {
         end_time: toLocalInput(ct.end_time),
         rule: s.rule || 'ioi',
         domain: ct.domain || 'public',
+        source_team_id: Number(ct.source_team_id) || 0,
+        source_team_name: ct.source_team_name || '',
         audit_status: r.audit?.status || ct.audit_status || '',
         audit_note: r.audit?.note || '',
         rated: !!s.rated,
@@ -123,6 +128,7 @@ export default function ContestEdit() {
       start_time: toServerTime(form.start_time),
       end_time: toServerTime(form.end_time),
       rule: form.rule,
+      source_team_id: Number(form.source_team_id) || 0,
       rated: !!form.rated,
       guzhi_counted: !!form.guzhi_counted,
       hack_enabled: !!form.hack_enabled,
@@ -193,10 +199,19 @@ export default function ContestEdit() {
           <select className="select" value={form.domain} onChange={e => setDomain(e.target.value)}>
             {DOMAINS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select></label>}
+        <label className="field"><span>来源团队（可选）</span>
+          <select className="select" value={Number(form.source_team_id) || 0}
+            onChange={e => setForm(f => ({ ...f, source_team_id: Number(e.target.value) || 0 }))}>
+            <option value="0">个人 / 不指定团队</option>
+            {sourceTeams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {Number(form.source_team_id) > 0 && !sourceTeams.some(t => Number(t.id) === Number(form.source_team_id)) &&
+              <option value={form.source_team_id}>{form.source_team_name || `团队 #${form.source_team_id}`}</option>}
+          </select></label>
       </div>
       {rules.find(r => r.key === form.rule)?.desc && <div className="rulebox" style={{ marginBottom: 12 }}>
         <span className="meta">{rules.find(r => r.key === form.rule)?.desc}</span>
       </div>}
+      <div className="meta" style={{ marginBottom: 10 }}>来源团队仅用于标注来源；来源团队的团长/管理员也会获得该比赛的管理权限。</div>
       <div className="row wrap" style={{ marginBottom: 4 }}>
         <label title={publicReady ? '' : '只有公开比赛可以计入 Rating'}><input type="checkbox" disabled={!publicReady} checked={publicReady && form.rated} onChange={e => setF('rated', e.target.checked)} /> 计入 Rating</label>
         <label title={publicReady ? '与计入 Rating 相互独立；只有勾选此项且已结束的比赛才计入咕值的「比赛情况」分项' : '只有公开比赛可以计入咕值'}><input type="checkbox" disabled={!publicReady} checked={publicReady && form.guzhi_counted} onChange={e => setF('guzhi_counted', e.target.checked)} /> 计入咕值</label>

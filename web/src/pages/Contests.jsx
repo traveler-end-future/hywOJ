@@ -21,7 +21,10 @@ export default function Contests() {
         <tbody>{data.contests.map(c => <tr key={c.id}>
           <td className="num meta hide-sm">#{c.id}</td>
           <td className="cell-main"><Link to={`/contest/${c.id}`} style={{ fontWeight: 600 }}>{c.title}</Link>
-            {!!Number(c.flexible || 0) && <span className="tag grey" style={{ marginLeft: 6 }}>灵活参赛</span>}</td>
+            {!!Number(c.flexible || 0) && <span className="tag grey" style={{ marginLeft: 6 }}>灵活参赛</span>}
+            {Number(c.source_team_id) > 0 && <span className="meta" style={{ marginLeft: 8 }}>
+              来源 <Link to={`/team/${c.source_team_id}`}>{c.source_team_name || `团队 #${c.source_team_id}`}</Link>
+            </span>}</td>
           <td className="meta hide-sm">{c.rule}</td>
           <td data-label="状态">{phaseTag(c.phase)}</td>
           <td data-label="开始时间" className="meta">{c.start_time}</td>

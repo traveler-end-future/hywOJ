@@ -28,6 +28,7 @@ export default function ProblemEdit() {
   const [loadError, setLoadError] = useState(null);
   const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [sourceTeams, setSourceTeams] = useState([]);
   const [origMode, setOrigMode] = useState('static');
   const [files, setFiles] = useState([]);
   const [attFile, setAttFile] = useState(null);
@@ -35,6 +36,10 @@ export default function ProblemEdit() {
   const [attBusy, setAttBusy] = useState(false);
   const canCreate = !!(me && (me.level === 'super' || me.perms?.problem));
   const canTransfer = !!(me && (me.level === 'super' || me.perms?.problem));
+
+  useEffect(() => {
+    get('/teams/manageable').then(r => setSourceTeams(r.teams || [])).catch(() => {});
+  }, [me?.uid]);
 
   useEffect(() => {
     if (isNew) {
@@ -56,6 +61,8 @@ export default function ProblemEdit() {
       setForm({
         title: r.title || '', difficulty: normalizeDifficulty(r.difficulty), tags: r.tags || '',
         owner_uid: String(r.owner_uid || ''),
+        source_team_id: Number(r.source_team_id) || 0,
+        source_team_name: r.source_team_name || '',
         time_limit: r.time_limit || 1000,
         // 表单内空间限制统一用 MB，仅在读写接口时与后端字节数换算。
         memory_limit: Math.max(1, Math.round((Number(r.memory_limit) || 268435456) / 1048576)),
@@ -126,6 +133,7 @@ export default function ProblemEdit() {
       time_limit: Number(form.time_limit) || 1000,
       memory_limit: Math.round((Number(form.memory_limit) || 256) * 1048576),
       domain: form.domain, allow_solution: form.allow_solution, data_mode: form.data_mode || 'static',
+      source_team_id: Number(form.source_team_id) || 0,
       binary_judge: binaryJudge,
       ...(binaryJudge ? { binary_threshold: binaryThreshold } : {}),
       ...(!isNew && canTransfer && Number(form.owner_uid) > 0 ? { owner_uid: Number(form.owner_uid) } : {}),
@@ -196,10 +204,19 @@ export default function ProblemEdit() {
             {!isNew && canTransfer && <label className="field"><span>出题人 UID（转让题目）</span>
               <input className="input" type="number" min="1" value={form.owner_uid || ''}
                 onChange={e => setForm(f => ({ ...f, owner_uid: e.target.value }))} /></label>}
+            <label className="field"><span>来源团队（可选）</span>
+              <select className="select" value={Number(form.source_team_id) || 0}
+                onChange={e => setForm(f => ({ ...f, source_team_id: Number(e.target.value) || 0 }))}>
+                <option value="0">个人 / 不指定团队</option>
+                {sourceTeams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                {Number(form.source_team_id) > 0 && !sourceTeams.some(t => Number(t.id) === Number(form.source_team_id)) &&
+                  <option value={form.source_team_id}>{form.source_team_name || `团队 #${form.source_team_id}`}</option>}
+              </select></label>
           </div>
           <p className="meta" style={{ marginTop: 0 }}>
             传统式数据：上传静态 .in/.out 测试点文件；生成式数据：由生成器 gen 在沙箱中按测试点与随机 seed 实时生成。
             保存后可再修改，切换数据模式会自动删除旧配置（样例保留）。
+            来源团队仅用于标注来源，来源团队的团长/管理员也会获得该题的管理权限。
           </p>
           <div className="rulebox" style={{ marginBottom: 14 }}>
             <label className="row" style={{ gap: 8 }}>

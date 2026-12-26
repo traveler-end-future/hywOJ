@@ -6,6 +6,7 @@ import { assertNoSensitive } from './sensitive.js';
 import { contestHiddenProblemIds } from './contestHide.js';
 import { normalizeUserTag } from './users.js';
 import { PERM_BITS } from '../permissions.js';
+import { resolveSourceTeam, canManageTeam } from './teamSource.js';
 
 const MENTION_RE = /@([A-Za-z0-9_\-\u4e00-\u9fa5]{2,24})/g;
 
@@ -642,7 +643,9 @@ export function listProblemLists(user, { page = 1, size = 50 } = {}) {
   const where = "domain='public' OR owner_uid=?";
   const uid = user?.uid || 0;
   const total = db.prepare(`SELECT COUNT(*) n FROM problem_lists WHERE ${where}`).get(uid).n;
-  const rows = db.prepare(`SELECT * FROM problem_lists WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`).all(uid, s, (p - 1) * s);
+  const rows = db.prepare(`SELECT l.*, st.name AS source_team_name FROM problem_lists l
+    LEFT JOIN teams st ON st.id=l.source_team_id
+    WHERE ${where.replace(/owner_uid/g, 'l.owner_uid')} ORDER BY l.id DESC LIMIT ? OFFSET ?`).all(uid, s, (p - 1) * s);
   const doneStmt = user ? db.prepare(`SELECT COUNT(DISTINCT i.problem_id) n FROM problem_list_items i
     JOIN (SELECT DISTINCT problem_id FROM submissions WHERE uid=? AND status='AC') s ON s.problem_id=i.problem_id
     WHERE i.list_id=?`) : null;
@@ -654,9 +657,11 @@ export function listProblemLists(user, { page = 1, size = 50 } = {}) {
 }
 
 export function getProblemList(user, id) {
-  const l = db.prepare('SELECT * FROM problem_lists WHERE id=?').get(intOr(id));
+  const l = db.prepare(`SELECT l.*, st.name AS source_team_name FROM problem_lists l
+    LEFT JOIN teams st ON st.id=l.source_team_id WHERE l.id=?`).get(intOr(id));
   if (!l) throw new ValueError('题单不存在');
-  if (l.domain !== 'public' && Number(user?.uid || 0) !== Number(l.owner_uid)) throw new ValueError('题单不可见');
+  if (l.domain !== 'public' && Number(user?.uid || 0) !== Number(l.owner_uid)
+    && !(l.source_team_id && canManageTeam(l.source_team_id, user))) throw new ValueError('题单不可见');
   const hiddenIds = contestHiddenProblemIds(user);
   const items = db.prepare(`SELECT i.*,p.title,p.difficulty,p.tags,p.domain,p.owner_uid,
       (SELECT username FROM users WHERE uid=p.owner_uid) AS owner_name
@@ -665,14 +670,17 @@ export function getProblemList(user, id) {
     if (!hiddenIds.has(Number(it.problem_id))) return it;
     return { ...it, difficulty: '', tags: '', contest_hidden: true };
   });
-  return { list: l, items };
+  const canManage = !!user && (Number(user.uid) === Number(l.owner_uid) || hasPerm(user, 'problem') || isSuperUser(user)
+    || (l.source_team_id && canManageTeam(l.source_team_id, user)));
+  return { list: l, items, can_manage: canManage };
 }
 
 export function createProblemList(user, data) {
   const title = String(data.title || '').trim().slice(0, 200);
   const description = String(data.description || '');
   assertNoSensitive(user, title, description);
-  const info = db.prepare('INSERT INTO problem_lists(owner_uid,owner_name,title,description,domain,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
-    .run(user.uid, user.username, title, description, data.domain === 'private' ? 'private' : 'public', nowStr(), nowStr());
+  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
+  const info = db.prepare('INSERT INTO problem_lists(owner_uid,owner_name,title,description,domain,created_at,updated_at,source_team_id) VALUES(?,?,?,?,?,?,?,?)')
+    .run(user.uid, user.username, title, description, data.domain === 'private' ? 'private' : 'public', nowStr(), nowStr(), sourceTeamId);
   return Number(info.lastInsertRowid);
 }

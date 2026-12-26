@@ -46,7 +46,7 @@ export default function List() {
 
   const canManage = useMemo(() => {
     if (!data || !me) return false;
-    return Number(data.list.owner_uid) === Number(me.uid) || me.level !== 'user';
+    return !!data.can_manage || Number(data.list.owner_uid) === Number(me.uid) || me.level !== 'user';
   }, [data, me]);
 
   if (loadError) return <Card><LoadError error={loadError} onRetry={load} /></Card>;
@@ -113,7 +113,9 @@ export default function List() {
       </>}
     </div>}>
       <div className="meta">
-        题单主人 <UserLink uid={list.owner_uid} name={list.owner_name} /> · {items.length} 道题 · 更新于 {list.updated_at || list.created_at}
+        题单主人 <UserLink uid={list.owner_uid} name={list.owner_name} />
+        {Number(list.source_team_id) > 0 && <> · 来源 <Link to={`/team/${list.source_team_id}`}>{list.source_team_name || `团队 #${list.source_team_id}`}</Link></>}
+        {' '}· {items.length} 道题 · 更新于 {list.updated_at || list.created_at}
       </div>
     </Card>
 

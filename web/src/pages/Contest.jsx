@@ -185,6 +185,7 @@ export default function Contest() {
       <div className="contest-head-meta meta">
         <span><i className="fa-regular fa-clock" aria-hidden="true" /> {ct.start_time} ~ {ct.end_time}</span>
         <span>出题人 <UserLink uid={ct.owner_uid} name={data.owner_name || `UID ${ct.owner_uid}`} plain /></span>
+        {Number(ct.source_team_id) > 0 && <span>来源 <Link to={`/team/${ct.source_team_id}`}>{ct.source_team_name || `团队 #${ct.source_team_id}`}</Link></span>}
         <span>{problems.length} 道题</span>
       </div>
       {data.audit?.status === 'rejected' && data.audit?.note && <div className="rulebox" style={{ marginTop: 10 }}>

@@ -170,7 +170,7 @@ export default function Team() {
             <td><Link to={`/problem/${p.id}`}>{p.title}</Link></td>
             <td className="meta">{p.contest_hidden ? '赛时隐藏' : p.difficulty}</td>
             <td className="meta">{p.contest_hidden ? '—' : p.tags}</td>
-            <td>{canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队题库移除题目 #${p.id}？`, { title: '移除题目', danger: true, confirmText: '移除' })) act(`/problems/${p.id}/remove`, {}); }}>移除</button>}</td>
+            <td>{p.source_only ? <span className="tag blue">来源团队</span> : canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队题库移除题目 #${p.id}？`, { title: '移除题目', danger: true, confirmText: '移除' })) act(`/problems/${p.id}/remove`, {}); }}>移除</button>}</td>
           </tr>)}</tbody>
         </table></div> : <Empty text="暂无题目" />}
       </Card>
@@ -191,7 +191,7 @@ export default function Team() {
             <td className="meta">#{l.id}</td>
             <td>{l.title}</td>
             <td className="meta">{l.problem_count || l.count || 0} 题</td>
-            <td>{canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队题单移除题单 #${l.id}？`, { title: '移除题单', danger: true, confirmText: '移除' })) act(`/lists/${l.id}/remove`, {}); }}>移除</button>}</td>
+            <td>{l.source_only ? <span className="tag blue">来源团队</span> : canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队题单移除题单 #${l.id}？`, { title: '移除题单', danger: true, confirmText: '移除' })) act(`/lists/${l.id}/remove`, {}); }}>移除</button>}</td>
           </tr>)}</tbody>
         </table></div> : <Empty text="暂无题单" />}
       </Card>
@@ -217,7 +217,7 @@ export default function Team() {
               {canManage && !(c.domain === 'public' && (c.audit_status || '') === 'approved') && (pending[c.id]
                 ? <Link className="btn sm" to={`/ticket/${pending[c.id]}`}>已申请公开（#{pending[c.id]}）</Link>
                 : <button className="btn sm" onClick={() => act(`/contests/${c.id}/apply-public`, {}, '已提交公开申请')}>申请公开赛</button>)}
-              {canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队比赛移除比赛 #${c.id}？`, { title: '移除比赛', danger: true, confirmText: '移除' })) act(`/contests/${c.id}/remove`, {}); }}>移除</button>}
+              {c.source_only ? <span className="tag blue">来源团队</span> : canManage && <button className="btn sm danger" onClick={async () => { if (await appConfirm(`从团队比赛移除比赛 #${c.id}？`, { title: '移除比赛', danger: true, confirmText: '移除' })) act(`/contests/${c.id}/remove`, {}); }}>移除</button>}
             </div></td>
           </tr>)}</tbody>
         </table></div> : <Empty text="暂无比赛" />}

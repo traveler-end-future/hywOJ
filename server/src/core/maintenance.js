@@ -383,6 +383,8 @@ const SHIFT_REFS = {
     ['team_members', 'team_id'], ['team_problems', 'team_id'],
     ['team_lists', 'team_id'], ['team_contests', 'team_id'],
     ['team_discussions', 'team_id'],
+    ['problems', 'source_team_id'], ['contests', 'source_team_id'],
+    ['problem_lists', 'source_team_id'], ['articles', 'source_team_id'],
   ],
 };
 
@@ -678,7 +680,7 @@ function renameDataDirs(users, problems, subs) {
 // 但 meta.json 还是旧编号/旧用户，这里按数据库最新记录统一回写（updateProblem 会沿用这些字段）。
 function syncProblemMetaFiles() {
   let rows = [];
-  try { rows = db.prepare('SELECT id,owner_uid,title,difficulty,tags,domain FROM problems').all(); } catch { return; }
+  try { rows = db.prepare('SELECT id,owner_uid,title,difficulty,tags,domain,source_team_id FROM problems').all(); } catch { return; }
   for (const p of rows) {
     const file = path.join(PROBLEMS_DIR, String(p.id), 'meta.json');
     try {
@@ -692,6 +694,7 @@ function syncProblemMetaFiles() {
         difficulty: p.difficulty,
         tags: p.tags,
         domain: p.domain,
+        source_team_id: Number(p.source_team_id) || 0,
       };
       if (JSON.stringify(next) !== JSON.stringify(meta)) fs.writeFileSync(file, JSON.stringify(next, null, 2));
     } catch { /* ignore */ }

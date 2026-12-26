@@ -11,6 +11,7 @@ import {
   pinTeamDiscussion, deleteTeamDiscussion, deleteTeamReply,
 } from '../core/teamDiscussions.js';
 import { ok, fail, needLogin, parseId } from './router.js';
+import { listManageableTeams } from '../core/teamSource.js';
 
 function teamView(team, user) {
   if (!team) return null;
@@ -40,6 +41,9 @@ export function registerTeamRoutes(r) {
     const u = needLogin(ctx);
     return ok({ team: teamView(teamOfOwner(u.uid), u) });
   });
+
+  // 当前用户可设为「来源团队」的团队（团长/团队管理员，超管返回全部）。
+  r.get('/api/teams/manageable', ctx => ok({ teams: ctx.user ? listManageableTeams(ctx.user) : [] }));
 
   r.get('/api/teams/:id', ctx => {
     const team = teamById(parseId(ctx, 'id'));

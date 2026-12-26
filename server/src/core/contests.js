@@ -4,6 +4,7 @@ import { LANGS } from '../config.js';
 import { hasPerm, hasAnyPerm, isSuperUser, userRow, notify } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
 import { canViewProblem } from './problems.js';
+import { resolveSourceTeam, canManageTeam } from './teamSource.js';
 
 // ---------- Contest language restriction ----------
 // Empty list means unrestricted; only known language keys are kept, order preserved.
@@ -153,6 +154,7 @@ export function isContestManagerView(user, ct) {
   if (!user) return false;
   if (isSuperUser(user) || hasPerm(user, 'contest')) return true;
   if (ct && Number(user.uid) === Number(ct.owner_uid)) return true;
+  if (ct && ct.source_team_id && canManageTeam(ct.source_team_id, user)) return true;
   return ct ? isContestManager(ct.id, user.uid) : false;
 }
 
@@ -161,7 +163,8 @@ export function isContestManagementMember(ct, uid) {
   if (!ct) return false;
   const u = intOr(uid);
   if (u <= 0) return false;
-  return Number(ct.owner_uid) === u || isContestManager(ct.id, u);
+  if (Number(ct.owner_uid) === u || isContestManager(ct.id, u)) return true;
+  return !!(ct.source_team_id && canManageTeam(ct.source_team_id, { uid: u }));
 }
 
 // ---------- Signup / invite-only contest ----------
@@ -400,6 +403,7 @@ const CONTEST_PUBLIC_FIELDS = [
   'hack_enabled', 'hack_success_score', 'hack_fail_penalty', 'hack_open',
   'rated', 'rating_done', 'judge_paused', 'invite_only', 'require_signup', 'allowed_langs',
   'flexible', 'flexible_minutes', 'guzhi_counted', 'audit_status', 'audited_at',
+  'source_team_id', 'source_team_name',
 ];
 
 export function publicContest(ct) {
@@ -631,7 +635,10 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
 
 export function listContests(user, { page = 1, size = 20, publicOnly = false } = {}) {
   const p = Math.max(1, Math.floor(intOr(page, 1))); const s = Math.min(100, Math.max(1, intOr(size, 20)));
-  let rows = db.prepare(`SELECT c.*, u.username AS owner_name FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid ORDER BY c.start_time DESC,c.id DESC`).all();
+  let rows = db.prepare(`SELECT c.*, u.username AS owner_name, st.name AS source_team_name
+    FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid
+    LEFT JOIN teams st ON st.id=c.source_team_id
+    ORDER BY c.start_time DESC,c.id DESC`).all();
   // 首页预览等场景只返回公开比赛，即使请求者拥有比赛管理权限也不展示非公开比赛。
   if (publicOnly) rows = rows.filter(c => contestIsPublic(c));
   else if (!canPublishContest(user)) rows = rows.filter(c => contestIsPublic(c) || (user && Number(c.owner_uid) === Number(user.uid)));
@@ -639,7 +646,8 @@ export function listContests(user, { page = 1, size = 20, publicOnly = false } =
 }
 
 export function getContest(user, cid) {
-  const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(intOr(cid));
+  const ct = db.prepare(`SELECT c.*, st.name AS source_team_name FROM contests c
+    LEFT JOIN teams st ON st.id=c.source_team_id WHERE c.id=?`).get(intOr(cid));
   if (!ct) throw new ValueError('比赛不存在');
   const visible = contestIsPublic(ct) || isContestManagerView(user, ct);
   if (!visible) throw new ValueError('比赛不可见');
@@ -662,6 +670,7 @@ export function createContest(user, data) {
   }
   const inviteOnly = data.invite_only ? 1 : 0;
   const flexible = data.flexible ? 1 : 0;
+  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
   let flexibleMinutes = 0;
   if (flexible) {
     const check = validateFlexibleMinutes(start, end, data.flexible_minutes);
@@ -671,21 +680,22 @@ export function createContest(user, data) {
   // Invite-only / flexible contests always require signup (participation); invite-only gets a 4-letter code up front.
   const requireSignup = inviteOnly || flexible || (data.require_signup ? 1 : 0);
   const inviteCode = inviteOnly ? genInviteCode() : '';
-  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes,audit_status,audit_uid,audit_note,audited_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes,audit_status,audit_uid,audit_note,audited_at,source_team_id)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
     domain, normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
     rated, guzhiCounted, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
     inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes,
-    auditStatus, audited ? intOr(user.uid) : 0, '', audited ? nowStr() : '');
+    auditStatus, audited ? intOr(user.uid) : 0, '', audited ? nowStr() : '', sourceTeamId);
   return Number(info.lastInsertRowid);
 }
 
 export function updateContest(user, cid, patch) {
   const ct = getContest(user, cid);
   const canPublish = canPublishContest(user);
-  if (!(canPublish || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('只有出题人或比赛管理员可以修改');
+  const manager = canPublish || Number(user.uid) === Number(ct.owner_uid) || (ct.source_team_id && canManageTeam(ct.source_team_id, user));
+  if (!manager) throw new ValueError('只有出题人或比赛管理员可以修改');
   assertNoSensitive(user, patch.title, patch.description);
   // 时长限制对所有比赛、所有修改者生效。
   const startFinal = patch.start_time !== undefined ? normalizeTime(patch.start_time) : ct.start_time;
@@ -695,6 +705,10 @@ export function updateContest(user, cid, patch) {
   let finalDomain = normalizeContestDomain(ct.domain);
   let finalAudit = String(ct.audit_status || '');
   const sets = [], vals = [];
+  if (patch.source_team_id !== undefined) {
+    const sourceTeamId = resolveSourceTeam(user, patch.source_team_id, ct.source_team_id);
+    sets.push('source_team_id=?'); vals.push(sourceTeamId);
+  }
   if (canPublish && patch.domain !== undefined) {
     const nextDomain = normalizeContestDomain(patch.domain);
     if (nextDomain !== finalDomain) {
@@ -758,7 +772,7 @@ export function updateContest(user, cid, patch) {
 
 export function deleteContest(user, cid) {
   const ct = getContest(user, cid);
-  if (!(hasPerm(user, 'contest') || Number(user.uid) === Number(ct.owner_uid))) throw new ValueError('没有权限');
+  if (!(canPublishContest(user) || Number(user.uid) === Number(ct.owner_uid) || (ct.source_team_id && canManageTeam(ct.source_team_id, user)))) throw new ValueError('没有权限');
   db.prepare('DELETE FROM contest_guzhi_results WHERE contest_id=?').run(cid);
   db.prepare('DELETE FROM contests WHERE id=?').run(cid);
   return true;
