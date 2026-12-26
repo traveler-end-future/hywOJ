@@ -629,7 +629,7 @@ export default function Admin() {
 
         {me?.level === 'super' && <Card title="Cap 人机验证" extra={<button className="btn sm" onClick={() => loadTab('security')}>刷新状态</button>}>
           <p className="meta" style={{ marginTop: 0 }}>
-            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 1 小时通行证；登录/注册/发帖/工单/评论/题目/上传导入等写操作还要再点一次 Cap（10 分钟通行证）。已登录管理员免无感门，Cap 服务不可用时自动放行。
+            开启后所有访客访问站点前先完成 Cap 无感 PoW 验证，通过后获得 20 分钟通行证，每 20 分钟后站内跳转或刷新页面会再次进行同样的浏览器检查；登录/注册/题目/上传导入等写操作需点击 Cap（10 分钟通行证）。发布讨论/回复/工单/专栏/题单等内容每次都要单独点击一次 Cap。已登录管理员免无感门，Cap 服务不可用时自动放行。
             widget 与 wasm 由本站自托管，challenge / redeem 由后端同源转发，Cap 端口无需对公网开放。
           </p>
           {capInfo ? <>
@@ -642,7 +642,7 @@ export default function Admin() {
               <span className="meta">{capInfo.probe?.detail || ''}</span>
             </div>
             <div className="meta" style={{ marginBottom: 12 }}>
-              通行证有效期 {capInfo.pass_hours || 1} 小时 · Secret {capInfo.secret_set ? '已设置' : '未设置'}
+              通行证有效期 {capInfo.pass_minutes || 20} 分钟 · 发布验证每次点击 · Secret {capInfo.secret_set ? '已设置' : '未设置'}
             </div>
           </> : <Loading />}
           <div className="form-row" style={{ alignItems: 'flex-end' }}>

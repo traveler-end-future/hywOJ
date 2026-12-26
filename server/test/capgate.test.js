@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  issuePass, verifyPass, gatePageHtml, capExempt, normalizeEndpoint, capGateEnabled, capPublicConfig,
+  issuePass, verifyPass, passExpiresAt, GATE_PASS_SECONDS, gatePageHtml, capExempt, normalizeEndpoint, capGateEnabled, capPublicConfig,
 } from '../src/capgate.js';
 import { db, setSetting, setting } from '../src/db.js';
 
@@ -22,6 +22,17 @@ test('pass cookie rejects tampering and garbage', () => {
   assert.equal(verifyPass('garbage', 'ua', SECRET), false);
   assert.equal(verifyPass('', 'ua', SECRET), false);
   assert.equal(verifyPass(`${parts[0]}.${parts[1]}.extra`, 'ua', SECRET), false);
+});
+
+test('全站无感通行证 20 分钟过期，且可读出到期时间供跳转时判断', () => {
+  assert.equal(GATE_PASS_SECONDS, 20 * 60);
+  const before = Date.now();
+  const pass = issuePass('ua', SECRET);
+  const exp = passExpiresAt(pass, 'ua', SECRET);
+  assert.ok(exp >= before + 20 * 60 * 1000 - 1000, 'expiry should be ~20 minutes ahead');
+  assert.ok(exp <= Date.now() + 20 * 60 * 1000 + 1000);
+  assert.equal(passExpiresAt(pass, 'other-ua', SECRET), 0);
+  assert.equal(passExpiresAt('garbage', 'ua', SECRET), 0);
 });
 
 test('gate page is Cloudflare-style, self-hosts assets and relabels ray id', () => {

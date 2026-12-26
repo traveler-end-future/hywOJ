@@ -4,6 +4,8 @@ let opener = null;
 let verifiedUntil = 0;
 
 export const CAP_ACTION_CODE = 'CAP_ACTION_REQUIRED';
+// 发布内容（帖子/回复/工单/专栏/题单等）每次都要重新点击验证，后端返回一次性通行证。
+export const CAP_PUBLISH_CODE = 'CAP_PUBLISH_REQUIRED';
 
 export function setCapOpener(fn) {
   opener = typeof fn === 'function' ? fn : null;
@@ -26,9 +28,21 @@ export async function ensureCapAction() {
   if (isCapActionVerified()) return true;
   if (!opener) return false;
   try {
-    return !!(await opener());
+    const res = await opener('action');
+    return !!(res && res.ok);
   } catch {
     return false;
+  }
+}
+
+// 发布内容前的点击验证：不复用缓存，每次都弹窗；成功后返回一次性 ticket。
+export async function ensureCapPublish() {
+  if (!opener) return null;
+  try {
+    const res = await opener('publish');
+    return (res && res.ticket) || null;
+  } catch {
+    return null;
   }
 }
 

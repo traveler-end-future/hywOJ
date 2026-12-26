@@ -3,10 +3,11 @@ import { get, post } from '../api.js';
 import { loadCapWidget, markCapActionVerified } from '../capAction.js';
 
 // 点击式 Cap：不设 window.CAP_SILENT，widget 会显示「点一下确认你是真人」的勾选框。
-// 验证成功后把 token 换成短期通行证 Cookie，敏感操作即可继续。
-export default function CapClick({ onDone }) {
+// 敏感操作把 token 换成 10 分钟 Cookie 通行证；发布内容换成一次性 ticket（每次都要点）。
+export default function CapClick({ purpose = 'action', onDone }) {
   const hostRef = useRef(null);
   const doneRef = useRef(false);
+  const isPublish = purpose === 'publish';
   const [state, setState] = useState('loading');
   const [error, setError] = useState('');
 
@@ -39,10 +40,16 @@ export default function CapClick({ onDone }) {
           doneRef.current = true;
           setState('verifying');
           try {
-            const r = await post('/cap/action-verify', { token });
-            markCapActionVerified(r.expires_in);
-            setState('done');
-            onDone?.(true);
+            if (isPublish) {
+              const r = await post('/cap/publish-verify', { token });
+              setState('done');
+              onDone?.({ ok: true, ticket: r.ticket });
+            } else {
+              const r = await post('/cap/action-verify', { token });
+              markCapActionVerified(r.expires_in);
+              setState('done');
+              onDone?.({ ok: true });
+            }
           } catch (err) {
             doneRef.current = false;
             setState('error');
@@ -74,7 +81,9 @@ export default function CapClick({ onDone }) {
     {state === 'done' && <div className="meta" style={{ color: 'var(--green, #16a34a)' }}>验证通过</div>}
     {state === 'error' && <div className="err-text">{error}</div>}
     <div className="meta" style={{ marginTop: 8 }}>
-      请点击上方方框完成验证，之后 10 分钟内的敏感操作无需重复验证。
+      {isPublish
+        ? '请点击上方方框完成验证，本次发布需要验证（每次发布均需点击）。'
+        : '请点击上方方框完成验证，之后 10 分钟内的敏感操作无需重复验证。'}
     </div>
   </div>;
 }

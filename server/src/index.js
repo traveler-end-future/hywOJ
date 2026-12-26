@@ -20,7 +20,7 @@ import { registerPaintRoutes } from './routes/paint.js';
 import { registerCapRoutes } from './routes/cap.js';
 import {
   capGateEnabled, capExempt, capdAvailable, proxyCapAction, gatePageHtml, capConfig, verifyPass,
-  needsCapAction, verifyActionPass,
+  needsCapAction, verifyActionPass, needsCapPublish, verifyPublishTicket,
 } from './capgate.js';
 import { migrateLegacyAccessKeys } from './core/paint.js';
 import { registerTeamRoutes } from './routes/teams.js';
@@ -299,12 +299,18 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 敏感操作的点击 Cap：全站无感门之外再要一次「点一下确认是真人」的短期通行证。
-  // Cap 服务不可用时同样放行，避免服务抖动把登录/发帖等操作全卡死。
-  if (needsCapAction(req.method, pathname) && capGateEnabled() && await capdAvailable()) {
-    const cookies = parseCookies(req.headers.cookie);
-    if (!verifyActionPass(cookies.oj_cap_action, req.headers['user-agent'])) {
-      return sendJson(res, 403, { error: '请先完成点击人机验证', code: 'CAP_ACTION_REQUIRED' }, {}, req);
+  // 点击式 Cap：发布内容每次都要单独点击验证（一次性通行证，放请求头 X-Cap-Publish）；
+  // 登录/题目/上传等敏感操作走 10 分钟 Cookie 通行证。Cap 服务不可用时一律放行。
+  if (capGateEnabled() && (needsCapPublish(req.method, pathname) || needsCapAction(req.method, pathname)) && await capdAvailable()) {
+    if (needsCapPublish(req.method, pathname)) {
+      if (!verifyPublishTicket(req.headers['x-cap-publish'], req.headers['user-agent'])) {
+        return sendJson(res, 403, { error: '请先完成点击人机验证', code: 'CAP_PUBLISH_REQUIRED' }, {}, req);
+      }
+    } else {
+      const cookies = parseCookies(req.headers.cookie);
+      if (!verifyActionPass(cookies.oj_cap_action, req.headers['user-agent'])) {
+        return sendJson(res, 403, { error: '请先完成点击人机验证', code: 'CAP_ACTION_REQUIRED' }, {}, req);
+      }
     }
   }
 

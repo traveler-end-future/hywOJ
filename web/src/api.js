@@ -1,4 +1,4 @@
-import { CAP_ACTION_CODE, ensureCapAction } from './capAction.js';
+import { CAP_ACTION_CODE, CAP_PUBLISH_CODE, ensureCapAction, ensureCapPublish } from './capAction.js';
 
 const TOKEN_KEY = 'hywoj_token';
 let gateRedirecting = false;
@@ -26,6 +26,17 @@ export async function api(path, options = {}) {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // 发布内容每次都要先点一下 Cap：弹窗点击验证，拿到一次性通行证后自动重放原请求。
+    if (data.code === CAP_PUBLISH_CODE && !options._capPublishRetried) {
+      const ticket = await ensureCapPublish();
+      if (ticket) {
+        return api(path, {
+          ...options,
+          _capPublishRetried: true,
+          headers: { ...(options.headers || {}), 'X-Cap-Publish': ticket },
+        });
+      }
+    }
     // 敏感操作需要先点一下 Cap：弹出点击验证，成功后自动重放原请求。
     if (data.code === CAP_ACTION_CODE && !options._capActionRetried) {
       const passed = await ensureCapAction();

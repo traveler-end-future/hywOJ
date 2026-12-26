@@ -10,12 +10,13 @@ import { unreadCount, conversations, setPmOff } from '../core/messages.js';
 import { globalSearch } from '../core/search.js';
 import { resolveQuickLink } from '../core/links.js';
 import { getCheckin, doCheckin } from '../core/checkins.js';
+import { capGateEnabled, capdAvailable, passExpiresAt, GATE_PASS_SECONDS } from '../capgate.js';
 
 export function registerCoreRoutes(r) {
   // 名人名言类型：saying=金句（默认），meme=梗。
   const normalizeQuoteKind = k => (k === 'meme' ? 'meme' : 'saying');
   r.get('/api/search', ctx => ok(globalSearch(ctx.user, ctx.query.q)));
-  r.get('/api/site', ctx => {
+  r.get('/api/site', async ctx => {
     const counts = {
       users: db.prepare('SELECT COUNT(*) n FROM users').get().n,
       problems: db.prepare("SELECT COUNT(*) n FROM problems WHERE domain='public'").get().n,
@@ -35,7 +36,19 @@ export function registerCoreRoutes(r) {
     try { announcements = JSON.parse(setting('site_announcements', '[]') || '[]'); } catch { announcements = []; }
     if (!Array.isArray(announcements)) announcements = [];
     announcements = announcements.filter(a => a && a.text).slice(0, 50).map(a => ({ text: String(a.text), url: String(a.url || '') }));
-    return ok({ counts, quote, quotes_by_kind, links, announcements, registration_open: registrationOpen(), paint_enabled: setting('paint_enabled', '0') === '1', me: ctx.user ? publicUser(ctx.user) : null,
+    // 全站无感人机验证状态：供前端在站内跳转时判断 20 分钟通行证是否到期，
+    // 到期则整页刷新，让服务端返回与首次打开站点相同的「检查浏览器」页面。
+    let cap = { enabled: false, available: false, pass_expires_at: 0, pass_seconds: GATE_PASS_SECONDS };
+    if (capGateEnabled()) {
+      const available = await capdAvailable();
+      cap = {
+        enabled: true,
+        available,
+        pass_expires_at: available ? passExpiresAt(ctx.cookies.oj_cap_pass, ctx.ua) : 0,
+        pass_seconds: GATE_PASS_SECONDS,
+      };
+    }
+    return ok({ counts, quote, quotes_by_kind, links, announcements, registration_open: registrationOpen(), paint_enabled: setting('paint_enabled', '0') === '1', cap, me: ctx.user ? publicUser(ctx.user) : null,
       unread_messages: ctx.user ? unreadCount(ctx.user.uid) : 0,
       unread_notifications: ctx.user ? db.prepare(`SELECT COUNT(*) n FROM notifications WHERE uid=? AND is_read=0 AND ${NOTIF_EXCLUDE_SQL}`).get(ctx.user.uid).n : 0 });
   });

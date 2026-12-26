@@ -5,10 +5,15 @@ import { setting, setSetting } from './db.js';
 // so the browser can never call it directly. hywOJ proxies the widget API and
 // keeps a signed, UA-bound pass cookie that lasts one hour.
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:3000';
-const PASS_TTL_MS = 60 * 60 * 1000;
-// 敏感操作（登录/注册/发帖/工单/评论/题目/上传导入）点击验证后的短期通行证。
+// 全站无感浏览器检查通行证：20 分钟后导航将再次触发检查（与首次打开站点一致）。
+const GATE_PASS_TTL_MS = 20 * 60 * 1000;
+export const GATE_PASS_SECONDS = GATE_PASS_TTL_MS / 1000;
+// 敏感操作（登录/注册/题目/上传导入）点击验证后的短期通行证。
 const ACTION_TTL_MS = 10 * 60 * 1000;
 export const ACTION_PASS_SECONDS = ACTION_TTL_MS / 1000;
+// 发布内容（帖子/回复/工单/专栏/题单等）点击验证后签发的一次性通行证。
+const PUBLISH_TICKET_TTL_MS = 10 * 60 * 1000;
+export const PUBLISH_TICKET_SECONDS = PUBLISH_TICKET_TTL_MS / 1000;
 const PROBE_TIMEOUT_MS = 2500;
 const PROXY_TIMEOUT_MS = 10000;
 const HEALTH_CACHE_MS = 30000;
@@ -48,8 +53,10 @@ export function capPublicConfig() {
     site_key: c.site_key,
     secret_set: !!c.secret,
     configured: !!(c.site_key && c.secret && c.gate_secret),
-    pass_hours: 1,
+    pass_seconds: GATE_PASS_SECONDS,
+    pass_minutes: Math.round(GATE_PASS_SECONDS / 60),
     action_pass_seconds: ACTION_PASS_SECONDS,
+    publish_pass_seconds: PUBLISH_TICKET_SECONDS,
   };
 }
 
@@ -64,19 +71,29 @@ export function capConfigured() {
   return !!(c.site_key && c.secret && c.gate_secret);
 }
 
-// 需要额外点击 Cap 的操作。GET/HEAD 一律不需要；题目与上传的写操作全部覆盖。
+// 需要额外点击 Cap 的敏感操作（非内容发布）。GET/HEAD 一律不需要；题目与上传的写操作全部覆盖。
 const CAP_ACTION_PATHS = [
   { method: 'POST', re: /^\/api\/auth\/(login|register)$/ },
+  { re: /^\/api\/problems(?:\/|$)/ },
+  { re: /^\/api\/upload(?:\/|$)/ },
+  { method: 'POST', re: /^\/api\/admin\/snapshots\/import-upload$/ },
+];
+
+// 发布内容（帖子、回复、工单、专栏/题解、题单、团队讨论）每次都要重新点击验证，
+// 不走 10 分钟复用通行证；私信（/api/messages/*）等即时通信不在此列。
+const CAP_PUBLISH_PATHS = [
   { method: 'POST', re: /^\/api\/discussions$/ },
   { method: 'POST', re: /^\/api\/discussions\/\d+\/reply$/ },
-  // 团队讨论的发帖/回复与全站讨论同一档点击验证。
+  { method: 'PUT', re: /^\/api\/discussions\/\d+$/ },
   { method: 'POST', re: /^\/api\/teams\/\d+\/discussions$/ },
   { method: 'POST', re: /^\/api\/teams\/\d+\/discussions\/\d+\/reply$/ },
   { method: 'POST', re: /^\/api\/tickets$/ },
   { method: 'POST', re: /^\/api\/tickets\/\d+\/reply$/ },
-  { re: /^\/api\/problems(?:\/|$)/ },
-  { re: /^\/api\/upload(?:\/|$)/ },
-  { method: 'POST', re: /^\/api\/admin\/snapshots\/import-upload$/ },
+  { method: 'PUT', re: /^\/api\/tickets\/\d+$/ },
+  { method: 'POST', re: /^\/api\/articles$/ },
+  { method: 'PUT', re: /^\/api\/articles\/\d+$/ },
+  { method: 'POST', re: /^\/api\/problem-lists$/ },
+  { method: 'PUT', re: /^\/api\/problem-lists\/\d+$/ },
 ];
 
 export function needsCapAction(method, pathname) {
@@ -84,6 +101,13 @@ export function needsCapAction(method, pathname) {
   if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
   const p = String(pathname || '');
   return CAP_ACTION_PATHS.some(x => (!x.method || x.method === m) && x.re.test(p));
+}
+
+export function needsCapPublish(method, pathname) {
+  const m = String(method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
+  const p = String(pathname || '');
+  return CAP_PUBLISH_PATHS.some(x => x.method === m && x.re.test(p));
 }
 
 export function capExempt(pathname) {
@@ -211,29 +235,41 @@ function passSecret(c, override) {
 }
 
 export function issuePass(ua, secretOverride = '') {
-  const payload = { exp: Date.now() + PASS_TTL_MS, ua: uaHash(ua) };
+  const payload = { exp: Date.now() + GATE_PASS_TTL_MS, ua: uaHash(ua) };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
-export function verifyPass(value, ua, secretOverride = '') {
-  if (!value || typeof value !== 'string') return false;
+function verifyPassPayload(value, ua, secretOverride = '') {
+  if (!value || typeof value !== 'string') return null;
   const parts = value.split('.');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
   const expected = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(parts[0]).digest();
   let actual;
-  try { actual = Buffer.from(parts[1], 'base64url'); } catch { return false; }
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  try { actual = Buffer.from(parts[1], 'base64url'); } catch { return null; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   let payload;
-  try { payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch { return false; }
-  if (!payload || !Number.isFinite(payload.exp) || payload.exp < Date.now()) return false;
-  if (payload.ua && payload.ua !== uaHash(ua)) return false;
-  return true;
+  try { payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch { return null; }
+  if (!payload || !Number.isFinite(payload.exp) || payload.exp < Date.now()) return null;
+  if (payload.ua && payload.ua !== uaHash(ua)) return null;
+  // 点击/发布通行证带 act/pub 标记，不能当作全站无感通行证使用。
+  if (payload.act != null || payload.pub != null) return null;
+  return payload;
+}
+
+export function verifyPass(value, ua, secretOverride = '') {
+  return !!verifyPassPayload(value, ua, secretOverride);
+}
+
+// 当前全站无感通行证的到期时间戳（无效/过期返回 0），供前端在跳转时判断是否需要重新检查浏览器。
+export function passExpiresAt(value, ua, secretOverride = '') {
+  const payload = verifyPassPayload(value, ua, secretOverride);
+  return payload ? payload.exp : 0;
 }
 
 export function passCookie(value, secure = false) {
-  return `oj_cap_pass=${value}; Max-Age=${PASS_TTL_MS / 1000}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+  return `oj_cap_pass=${value}; Max-Age=${GATE_PASS_SECONDS}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 // 点击验证通行证：短期、绑定 UA，和全站无感通行证分开存放，互不覆盖。
@@ -261,6 +297,44 @@ export function verifyActionPass(value, ua, secretOverride = '') {
 
 export function actionPassCookie(value, secure = false) {
   return `oj_cap_action=${value}; Max-Age=${ACTION_PASS_SECONDS}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+}
+
+// 发布内容的一次性点击通行证：绑定 UA，使用一次即作废（内存记录已用 jti）。
+const usedPublishTickets = new Map();
+
+function pruneUsedPublishTickets(now) {
+  for (const [jti, exp] of usedPublishTickets) if (exp <= now) usedPublishTickets.delete(jti);
+}
+
+export function issuePublishTicket(ua, secretOverride = '') {
+  const payload = {
+    exp: Date.now() + PUBLISH_TICKET_TTL_MS,
+    ua: uaHash(ua),
+    pub: 1,
+    jti: crypto.randomBytes(12).toString('base64url'),
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyPublishTicket(value, ua, secretOverride = '') {
+  if (!value || typeof value !== 'string') return false;
+  const parts = value.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  const expected = crypto.createHmac('sha256', passSecret(capConfig(), secretOverride)).update(parts[0]).digest();
+  let actual;
+  try { actual = Buffer.from(parts[1], 'base64url'); } catch { return false; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch { return false; }
+  const now = Date.now();
+  if (!payload || payload.pub !== 1 || typeof payload.jti !== 'string' || !Number.isFinite(payload.exp) || payload.exp < now) return false;
+  if (payload.ua && payload.ua !== uaHash(ua)) return false;
+  pruneUsedPublishTickets(now);
+  if (usedPublishTickets.has(payload.jti)) return false;
+  usedPublishTickets.set(payload.jti, payload.exp);
+  return true;
 }
 
 export async function verifyToken(token) {

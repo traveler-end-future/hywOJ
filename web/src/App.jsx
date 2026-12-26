@@ -388,9 +388,9 @@ export default function App() {
   // previous page stays visible under the progress bar during navigation.
   const [displayLoc, setDisplayLoc] = useState(loc);
   const [progress, setProgress] = useState(0);
-  // 敏感操作遇到 403 CAP_ACTION_REQUIRED 时，由 api.js 唤起这个点击验证弹窗。
-  const [capOpen, setCapOpen] = useState(false);
-  const capResolveRef = useRef(null);
+  // 发布内容或敏感操作遇到 403 时，由 api.js 唤起这个点击验证弹窗。
+  // capReq = { purpose: 'action' | 'publish', resolve }
+  const [capReq, setCapReq] = useState(null);
 
   // Keep callback identities stable: consumers put toast/refresh in effect
   // dependencies, and a fresh function on every render would tear down and
@@ -416,11 +416,10 @@ export default function App() {
 
   useEffect(() => { refresh(); }, []);
 
-  // 让 api.js 在需要时打开点击验证弹窗；用户点完 Cap 后 resolve(true)，取消则 false。
+  // 让 api.js 在需要时打开点击验证弹窗；用户点完 Cap 后 resolve({ok,ticket})，取消则 resolve(null)。
   useEffect(() => {
-    setCapOpener(() => new Promise(resolve => {
-      capResolveRef.current = resolve;
-      setCapOpen(true);
+    setCapOpener(purpose => new Promise(resolve => {
+      setCapReq({ purpose: purpose === 'publish' ? 'publish' : 'action', resolve });
     }));
     return () => setCapOpener(null);
   }, []);
@@ -473,6 +472,26 @@ export default function App() {
     return () => { offReady(); offMessage(); };
   }, [me?.uid]);
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [displayLoc.pathname]);
+
+  // 全站无感浏览器检查每 20 分钟过期：站内跳转时若通行证已到期，强制整页刷新，
+  // 让服务端返回与首次打开站点相同的「检查浏览器」页面（不因后台刷新而误触发，只在跳转时判断）。
+  const capNavInitRef = useRef(false);
+  const capNavInfoRef = useRef({ site, me });
+  capNavInfoRef.current = { site, me };
+  useEffect(() => {
+    if (!capNavInitRef.current) { capNavInitRef.current = true; return; }
+    const cur = capNavInfoRef.current;
+    const cap = cur.site && cur.site.cap;
+    if (!cap || !cap.enabled || !cap.available) return;
+    if (cur.me && ['admin', 'senior', 'super'].includes(cur.me.level)) return;
+    if (Number(cap.pass_expires_at) > Date.now()) return;
+    try {
+      const last = Number(sessionStorage.getItem('hywoj_cap_nav_reload') || 0);
+      if (Date.now() - last < 10000) return;
+      sessionStorage.setItem('hywoj_cap_nav_reload', String(Date.now()));
+    } catch { /* storage may be unavailable */ }
+    window.location.reload();
+  }, [loc.key]);
 
   // Navigation closes the mobile drawer.
   useEffect(() => { setNavOpen(false); }, [loc.pathname]);
@@ -655,17 +674,15 @@ export default function App() {
 
       </div>
 
-      {capOpen && <Modal title="点击人机验证" width={460} onClose={() => {
-        setCapOpen(false);
-        const resolve = capResolveRef.current;
-        capResolveRef.current = null;
-        resolve?.(false);
+      {capReq && <Modal title={capReq.purpose === 'publish' ? '发布前点击人机验证' : '点击人机验证'} width={460} onClose={() => {
+        const req = capReq;
+        setCapReq(null);
+        req.resolve(null);
       }}>
-        <CapClick onDone={ok => {
-          setCapOpen(false);
-          const resolve = capResolveRef.current;
-          capResolveRef.current = null;
-          resolve?.(ok);
+        <CapClick purpose={capReq.purpose} onDone={res => {
+          const req = capReq;
+          setCapReq(null);
+          req.resolve(res);
         }} />
       </Modal>}
     </AppContext.Provider>

@@ -4,6 +4,7 @@ import {
   capPublicConfig, saveCapConfig, probeCap, checkSiteKey, enableCap, disableCap,
   verifyToken, issuePass, passCookie, normalizeEndpoint, capConfig,
   issueActionPass, actionPassCookie, ACTION_PASS_SECONDS,
+  issuePublishTicket, PUBLISH_TICKET_SECONDS,
 } from '../capgate.js';
 
 function superOnly(ctx) {
@@ -20,7 +21,7 @@ export function registerCapRoutes(r) {
   // Public status so the SPA can react when the gate is toggled at runtime.
   r.get('/api/cap/status', ctx => ok(capPublicConfig()));
 
-  // The gate page exchanges a solved Cap token for a signed 1-hour pass.
+  // The gate page exchanges a solved Cap token for a signed 20-minute pass.
   r.post('/api/cap/verify', async ctx => {
     const cfg = capPublicConfig();
     if (!cfg.enabled) fail('人机验证当前未开启', 403);
@@ -38,6 +39,19 @@ export function registerCapRoutes(r) {
     if (!(await verifyToken(token))) fail('人机验证未通过，请重试', 403);
     const pass = issueActionPass(ctx.ua);
     return ok({ verified: true, expires_in: ACTION_PASS_SECONDS }, { setCookie: actionPassCookie(pass, ctx.secure) });
+  });
+
+  // 发布内容前的点击 Cap：返回绑定 UA、仅能用一次的发布通行证（放请求头 X-Cap-Publish）。
+  r.post('/api/cap/publish-verify', async ctx => {
+    const cfg = capPublicConfig();
+    if (!cfg.configured) fail('人机验证未配置', 403);
+    const token = ctx.body && ctx.body.token;
+    if (!(await verifyToken(token))) fail('人机验证未通过，请重试', 403);
+    return ok({
+      verified: true,
+      ticket: issuePublishTicket(ctx.ua),
+      expires_in: PUBLISH_TICKET_SECONDS,
+    });
   });
 
   r.get('/api/admin/cap', async ctx => {
