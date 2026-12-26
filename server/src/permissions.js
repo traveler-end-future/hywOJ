@@ -43,7 +43,8 @@ export const LEGACY_COLUMNS = {
 
 export function isSuperUser(user) {
   if (!user) return false;
-  if (Number(user.uid) === 1 || !!user.is_admin) return true;
+  // 仅 uid 1 或 perm_mask 中的超管位有效；旧 is_admin 标志只是镜像，不能再永久授予管理身份。
+  if (Number(user.uid) === 1) return true;
   const saved = Number(user.perm_mask);
   return Number.isFinite(saved) && (saved & SUPERADMIN_BIT) !== 0;
 }

@@ -148,6 +148,10 @@ export function setPermMask(uid, input, actorUid = 1) {
   }
   sets.push('is_senior=?');
   vals.push((mask & PERM_BITS.senior) ? 1 : 0);
+  // 旧字段 is_admin 与超管位保持同步：撤销全部权限后不再保留管理员身份。
+  const isSuper = Number(target.uid) === 1 || (mask & PERM_BITS.superadmin) !== 0;
+  sets.push('is_admin=?');
+  vals.push(isSuper ? 1 : 0);
   db.prepare(`UPDATE users SET ${sets.join(',')} WHERE uid=?`).run(...vals, Number(uid));
   return [true, ''];
 }

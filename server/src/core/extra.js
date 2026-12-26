@@ -49,7 +49,7 @@ export function adminRenameUser(actorUid, uid, newUsername, loose = true) {
   const u = userRow(uid);
   if (!u) return [false, '用户不存在'];
   if (uid === 1) return [false, '超级管理员账号不可改名'];
-  if (actorUid && !isSuperUser({ uid: actorUid, is_admin: actorUid === 1 ? 1 : userRow(actorUid)?.is_admin })) {
+  if (actorUid && !isSuperUser(userRow(actorUid) || { uid: actorUid })) {
     const [ok, msg] = manageGuard(actorUid, uid, '该用户');
     if (!ok) return [false, msg];
   }

@@ -60,7 +60,7 @@ export function registerAdminRoutes(r) {
   });
 
   r.get('/api/admin/overview', ctx => {
-    needPerm(ctx, 'ticket');
+    needAdminUser(ctx);
     const count = q => db.prepare(q).get().n;
     return ok({
       users: count('SELECT COUNT(*) n FROM users'),

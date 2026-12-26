@@ -3,7 +3,7 @@ import path from 'node:path';
 import { db, now } from '../db.js';
 import { hashPassword, verifyPassword, nowStr, isLanIp, ValueError, intOr } from '../util.js';
 import { USERS_DIR } from '../config.js';
-import { userRow, hasPerm, uidBanned, notify, manageGuard, isPrivateIp, permMask, userLevel, getPermInfo, userNameClass, userTag } from '../auth.js';
+import { userRow, hasPerm, uidBanned, notify, manageGuard, isPrivateIp, permMask, userLevel, getPermInfo, userNameClass, userTag, isSuperUser } from '../auth.js';
 import { permsObject, SUPERADMIN_BIT, ALL_PERM_MASK } from '../permissions.js';
 import { setting } from '../db.js';
 import { assertNoSensitive } from './sensitive.js';
@@ -73,7 +73,7 @@ export function publicUser(u) {
   return {
     uid: u.uid, username: u.username, nickname: u.nickname || u.username,
     avatar: u.avatar || '',
-    is_admin: !!u.is_admin, is_senior: !!u.is_senior, is_banned: !!u.is_banned,
+    is_admin: isSuperUser(u), is_senior: !!u.is_senior, is_banned: !!u.is_banned,
     is_muted: !!u.is_muted, credit: u.credit ?? 100, is_cheater: !!u.is_cheater,
     pm_off: !!Number(u.pm_off || 0),
     rating: u.rating ?? 1500, rating_max: u.rating_max ?? 1500,

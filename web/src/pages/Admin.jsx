@@ -17,6 +17,42 @@ const TABS = [
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
 ];
 
+// 每个管理项需要的权限（空数组 = 任意管理成员可看；superadmin = 仅超管）。
+// 左侧选项卡按当前账号实际权限动态显示，直接打开未授权的 ?tab= 也会被重定向/拦截。
+const TAB_PERMS = {
+  overview: [],
+  problems: ['problem'],
+  lists: ['problem'],
+  contests: ['contest'],
+  tickets: ['ticket'],
+  users: ['ticket'],
+  owner: ['superadmin'],
+  ip: ['ticket'],
+  perms: ['grant'],
+  submissions: ['submit', 'rejudge'],
+  discuss: ['discuss'],
+  audits: ['solution'],
+  sandbox: ['rejudge'],
+  security: ['ticket'],
+  snapshots: ['backup'],
+  update: ['backup'],
+  paint: ['paint'],
+  links: ['ticket'],
+  docs: ['docs'],
+  site: ['problem'],
+  sensitive: [],
+  settings: ['superadmin'],
+};
+
+function canUseTab(me, key) {
+  if (!me) return false;
+  const need = TAB_PERMS[key];
+  if (!need) return false;
+  if (me.level === 'super') return true;
+  if (!need.length) return ['admin', 'senior', 'super'].includes(me.level);
+  return need.some(p => p !== 'superadmin' && !!me.perms?.[p]);
+}
+
 // Page size is fixed by the server for all paged lists.
 const PAGE_SIZE = 20;
 
@@ -110,10 +146,20 @@ export default function Admin() {
   const [annForm, setAnnForm] = useState(null);
 
   const isAdmin = me && ['admin', 'senior', 'super'].includes(me.level);
-  useEffect(() => { if (isAdmin) loadTab(tab); }, [tab, isAdmin]);
+  const visibleTabs = TABS.filter(([k]) => canUseTab(me, k));
+  // 当前 ?tab= 没有权限时自动切到第一个可用的管理项，避免打开未授权的面板。
+  useEffect(() => {
+    if (!isAdmin || !visibleTabs.length) return;
+    if (!canUseTab(me, tab)) {
+      const first = visibleTabs[0][0];
+      setTabState(first);
+      setSp(first === 'overview' ? {} : { tab: first }, { replace: true });
+    }
+  }, [isAdmin, me, tab]);
+  useEffect(() => { if (isAdmin && canUseTab(me, tab)) loadTab(tab); }, [tab, isAdmin, me]);
   // 评测/重测队列自动刷新（沙箱页与提交与重测页可见）。
   useEffect(() => {
-    if (!isAdmin || (tab !== 'sandbox' && tab !== 'submissions')) return undefined;
+    if (!isAdmin || !canUseTab(me, tab) || (tab !== 'sandbox' && tab !== 'submissions') || !(me?.level === 'super' || me?.perms?.rejudge)) return undefined;
     let stopped = false; let timer = null;
     const tick = async () => {
       try { const q = await get('/admin/judge/status'); if (!stopped) setJudgeQ(q); } catch { /* 无重测权限时忽略 */ }
@@ -121,10 +167,11 @@ export default function Admin() {
     };
     tick();
     return () => { stopped = true; if (timer) clearTimeout(timer); };
-  }, [tab, isAdmin]);
+  }, [tab, isAdmin, me]);
   useEffect(() => { if (isAdmin) get('/me/permissions').then(d => setPermDefs(d.permissions)).catch(() => {}); }, [isAdmin]);
 
   async function loadTab(t) {
+    if (!canUseTab(me, t)) return;
     setLoadErrors(prev => { if (!prev[t]) return prev; const next = { ...prev }; delete next[t]; return next; });
     try {
       if (t === 'overview') setOverview(await get('/admin/overview'));
@@ -362,16 +409,16 @@ export default function Admin() {
         ? `已勾选 ${selected.length} 个提交`
         : '可键入提交编号或范围，如 100-120, 135（单次最多 500 个）；也可直接勾选列表';
 
+  const tabAllowed = canUseTab(me, tab);
+  const canRejudge = !!(me?.level === 'super' || me?.perms?.rejudge);
+  const canSubmitDelete = !!(me?.level === 'super' || me?.perms?.submit);
   return <div className="admin-layout">
     <Card className="admin-tabs" tight>
-      {TABS.filter(([k]) => (k !== 'paint' || me?.perms?.paint || me?.level === 'super')
-        && (k !== 'owner' || me?.level === 'super')
-        && (k !== 'docs' || me?.perms?.docs || me?.level === 'super'))
-        .map(([k, label]) => <button key={k} className={`btn ${tab === k ? 'primary' : 'ghost'}`} style={{ width: '100%', marginBottom: 5, textAlign: 'left' }} onClick={() => setTab(k)}>{label}</button>)}
+      {visibleTabs.map(([k, label]) => <button key={k} className={`btn ${tab === k ? 'primary' : 'ghost'}`} style={{ width: '100%', marginBottom: 5, textAlign: 'left' }} onClick={() => setTab(k)}>{label}</button>)}
     </Card>
 
     <div className="admin-content">
-      {loadErrors[tab] ? <Card><LoadError error={loadErrors[tab]} onRetry={() => loadTab(tab)} /></Card> : <>
+      {!tabAllowed ? <Card><div className="empty">没有权限访问该管理项。</div></Card> : loadErrors[tab] ? <Card><LoadError error={loadErrors[tab]} onRetry={() => loadTab(tab)} /></Card> : <>
       {tab === 'overview' && <Card title="站点概览">
         {overview ? <div className="grid cols-4">
           {[['用户', overview.users], ['题目', overview.problems], ['提交', overview.submissions], ['比赛', overview.contests],
@@ -835,7 +882,7 @@ export default function Admin() {
       </>}
 
       {tab === 'submissions' && <>
-        <Card title="批量重测" extra={<button className="btn sm" onClick={() => loadTab('submissions')}>刷新</button>}>
+        {canRejudge && <Card title="批量重测" extra={<button className="btn sm" onClick={() => loadTab('submissions')}>刷新</button>}>
           <div className="row wrap">
             <select className="select" value={rejudgeForm.kind} onChange={e => setRejudgeForm({ ...rejudgeForm, kind: e.target.value })}>
               <option value="all">全站</option><option value="problem">按题目</option>
@@ -851,15 +898,15 @@ export default function Admin() {
             }}>开始重测</button>
           </div>
           {job && <div className="rulebox" style={{ marginTop: 10 }}>{job.text}（{job.pct}%）</div>}
-        </Card>
-        <Card title="当前评测队列" extra={<button className="btn sm" onClick={async () => {
+        </Card>}
+        {canRejudge && <Card title="当前评测队列" extra={<button className="btn sm" onClick={async () => {
           try { setJudgeQ(await get('/admin/judge/status')); } catch (e) { toast(e.message, 'error'); }
         }}>刷新</button>}>
           {renderJudgeQueue()}
-        </Card>
+        </Card>}
         <Card title="提交记录" extra={<div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
           <span className="meta">已选 {effectiveSubIds.length}</span>
-          <button className="btn sm" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
+          {canRejudge && <button className="btn sm" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
             if (!effectiveSubIds.length || subBatchBusy) return;
             const ids = [...effectiveSubIds];
             const okConfirm = await appConfirm(`将 ${ids.length} 条提交加入重测队列？`, { title: '批量重测', confirmText: '开始重测' });
@@ -876,8 +923,8 @@ export default function Admin() {
               setSelected([]);
             } catch (e) { toast(e.message, 'error'); }
             finally { setSubBatchBusy(false); }
-          }}>{subBatchBusy ? '处理中…' : '重测选中'}</button>
-          <button className="btn sm danger" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
+          }}>{subBatchBusy ? '处理中…' : '重测选中'}</button>}
+          {canSubmitDelete && <button className="btn sm danger" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
             if (!effectiveSubIds.length || subBatchBusy) return;
             const ids = [...effectiveSubIds];
             const okConfirm = await appConfirm(`删除 ${ids.length} 条提交记录？该操作不可撤销。`, { title: '批量删除提交', danger: true, confirmText: '删除' });
@@ -895,7 +942,7 @@ export default function Admin() {
               loadTab('submissions');
             } catch (e) { toast(e.message, 'error'); }
             finally { setSubBatchBusy(false); }
-          }}>删除选中</button>
+          }}>删除选中</button>}
         </div>}>
           <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
             <label className="field" style={{ margin: 0, width: 240 }}>

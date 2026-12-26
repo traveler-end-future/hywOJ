@@ -430,7 +430,7 @@ export function initDb() {
   }
   // Regular sync: perm_mask is authoritative; legacy perm_* columns stay as compatibility mirrors.
   const users = db.prepare('SELECT * FROM users').all();
-  const syncMirror = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=? WHERE uid=?`);
+  const syncMirror = db.prepare(`UPDATE users SET ${Object.values(LEGACY_COLUMNS).map(c => `${c}=?`).join(',')},is_senior=?,is_admin=? WHERE uid=?`);
   const fixMask = db.prepare('UPDATE users SET perm_mask=? WHERE uid=?');
   for (const u of users) {
     const saved = Number(u.perm_mask) || 0;
@@ -438,9 +438,11 @@ export function initDb() {
     if (u.perm_mask !== mask) fixMask.run(mask, u.uid);
     const vals = Object.entries(LEGACY_COLUMNS).map(([key]) => (mask & PERM_BITS[key]) ? 1 : 0);
     const senior = (mask & PERM_BITS.senior) ? 1 : 0;
+    // 旧 is_admin 字段跟随超管位（uid 1 始终为超管），避免撤销权限后遗留管理员身份。
+    const admin = (Number(u.uid) === 1 || (mask & SUPERADMIN_BIT) !== 0) ? 1 : 0;
     const oldVals = Object.values(LEGACY_COLUMNS).map(c => u[c] ? 1 : 0);
-    if (u.is_senior !== senior || vals.some((v, i) => v !== oldVals[i])) {
-      syncMirror.run(...vals, senior, u.uid);
+    if (u.is_senior !== senior || Number(u.is_admin) !== admin || vals.some((v, i) => v !== oldVals[i])) {
+      syncMirror.run(...vals, senior, admin, u.uid);
     }
   }
   db.prepare("UPDATE users SET credit=100 WHERE credit IS NULL").run();
