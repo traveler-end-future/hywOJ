@@ -18,7 +18,7 @@ const KINDS = [
     transfer: (row, to) => { db.prepare('UPDATE contests SET owner_uid=? WHERE id=?').run(to.uid, row.id); },
   },
   {
-    key: 'ticket', label: '工单', table: 'tickets', ownerCol: 'uid',
+    key: 'ticket', label: '工单', table: 'tickets', ownerCol: 'uid', hasDomain: true, defaultDomain: 'private',
     titleSql: 't.title', searchSql: 't.title LIKE ? OR t.content LIKE ? OR CAST(t.id AS TEXT) = ?',
     searchParams: q => [`%${q}%`, `%${q}%`, q],
     nameFallback: 't.username',
@@ -110,9 +110,10 @@ export function listOwnedContent(actor, kind = 'problem', { q = '', page = 1, si
   const conds = []; const params = [];
   if (kw) { conds.push(`(${k.searchSql})`); params.push(...k.searchParams(kw)); }
   const wantDomain = String(domain || '');
-  // 仅对带有可见性域的内容类型启用域筛选。
+  // 仅对带有可见性域的内容类型启用域筛选（工单默认私有，其余内容默认公开）。
   if (k.hasDomain && ['public', 'link', 'private'].includes(wantDomain)) {
-    conds.push(`COALESCE(t.domain,'public')=?`); params.push(wantDomain);
+    const fallbackDomain = k.defaultDomain || 'public';
+    conds.push(`COALESCE(t.domain,?) = ?`); params.push(fallbackDomain, wantDomain);
   }
   const whereSql = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) n FROM ${k.table} t ${whereSql}`).get(...params).n;

@@ -7,6 +7,7 @@ import { contestHiddenProblemIds } from './contestHide.js';
 import { normalizeUserTag } from './users.js';
 import { PERM_BITS } from '../permissions.js';
 import { resolveSourceTeam, canManageTeam } from './teamSource.js';
+import { TICKET_DOMAINS, ticketDomainForKind } from '../ticketDomain.js';
 
 const MENTION_RE = /@([A-Za-z0-9_\-\u4e00-\u9fa5]{2,24})/g;
 
@@ -353,13 +354,14 @@ export function canManageTicketKind(user, kind) {
   return kind === 'contest' ? hasPerm(user, 'contest') : hasPerm(user, 'ticket');
 }
 
-export function listTickets(user, { status = '', page = 1, size = 20, mine = false } = {}) {
+export function listTickets(user, { status = '', page = 1, size = 20, mine = false, domain = '', kind = '' } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   const where = ['1=1']; const args = [];
   if (status) { where.push('status=?'); args.push(status); }
   const superUser = isSuperUser(user);
   const canTicket = superUser || hasPerm(user, 'ticket');
   const canContest = superUser || hasPerm(user, 'contest');
+  const isManager = !mine && (canTicket || canContest);
   if (mine) {
     where.push('uid=?'); args.push(user.uid);
   } else if (!canTicket || !canContest) {
@@ -368,6 +370,13 @@ export function listTickets(user, { status = '', page = 1, size = 20, mine = fal
     if (canContest) vis.push("kind='contest'");
     where.push(`(${vis.join(' OR ')})`);
   }
+  // 查看域/类型筛选：管理者可在自己可见的工单范围内筛选；普通用户始终只看到自己的工单。
+  const wantDomain = String(domain || '');
+  if (isManager && TICKET_DOMAINS.includes(wantDomain)) {
+    where.push("COALESCE(domain,'private')=?"); args.push(wantDomain);
+  }
+  const wantKind = String(kind || '').trim();
+  if (isManager && wantKind) { where.push('kind=?'); args.push(wantKind); }
   const total = db.prepare(`SELECT COUNT(*) n FROM tickets WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = db.prepare(`SELECT * FROM tickets WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
   return { total, page: p, size: s, tickets: rows };
@@ -466,10 +475,11 @@ export function createTicket(user, data) {
     const exist = db.prepare("SELECT id FROM tickets WHERE kind='article' AND article_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(articleId);
     if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
   }
-  const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  const domain = ticketDomainForKind(kind, data.domain);
+  const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id,domain) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(user.uid, user.username, kind, problemId,
       kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
-      permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id));
+      permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id), domain);
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);
   notifyMentions(content, 'ticket', `工单提及：${title}`, `/ticket/${info.lastInsertRowid}`, user);
   return Number(info.lastInsertRowid);

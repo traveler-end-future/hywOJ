@@ -4,7 +4,7 @@ import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, UserLink, MdEditor, Pager, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
-import { ticketKindLabel, ticketStatusInfo, TICKET_STATUS, permissionLabel } from '../tickets.js';
+import { ticketKindLabel, ticketStatusInfo, TICKET_STATUS, permissionLabel, ticketDomainLabel, ticketDomainClass } from '../tickets.js';
 import { appConfirm, appPrompt } from '../alert.js';
 
 export default function Ticket() {
@@ -133,7 +133,7 @@ export default function Ticket() {
           placeholder="处理备注（可选，状态改为完成/驳回/已关闭时会作为管理员回复写入）"
           value={note} onChange={e => setNote(e.target.value)} />
       </div>}
-      <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {t.created_at} · 类型 {ticketKindLabel(t.kind)}
+      <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {t.created_at} · 类型 {ticketKindLabel(t.kind)} · 可见性 <span className={`tag ${ticketDomainClass(t.domain)}`}>{ticketDomainLabel(t.domain)}</span>
         {t.author_edited_at && <> · 发布者修改于 {t.author_edited_at}</>}
         {data.can_author_edit === false && Number(me?.uid) === Number(t.uid) && <> · 本工单今天已修改过，明天可再次修改</>}
       </div>

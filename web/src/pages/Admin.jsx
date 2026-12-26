@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, get, post, put, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Modal, Pager, Empty, Loading, LoadError, StatusTag, UserLink, UserTag, DifficultyTag } from '../components/Common.jsx';
-import { ticketKindLabel, ticketStatusInfo } from '../tickets.js';
+import { ticketKindLabel, ticketStatusInfo, ticketDomainLabel, ticketDomainClass } from '../tickets.js';
 import PaintAdminTools from './PaintAdmin.jsx';
 import { ShardAdminPanel, ShardComposer } from '../components/Shard.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
@@ -20,7 +20,7 @@ const TABS = [
 
 // 管理列表的「查看域」筛选选项：全部 / 公开 / 仅链接 / 隐藏。
 const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏']];
-const OWNER_DOMAIN_KINDS = ['problem', 'contest', 'article', 'problem_list'];
+const OWNER_DOMAIN_KINDS = ['problem', 'contest', 'article', 'problem_list', 'ticket'];
 
 // 每个管理项需要的权限（空数组 = 任意管理成员可看；superadmin = 仅超管）。
 // 左侧选项卡按当前账号实际权限动态显示，直接打开未授权的 ?tab= 也会被重定向/拦截。
@@ -103,6 +103,7 @@ export default function Admin() {
   const [auditDomain, setAuditDomain] = useState('');
   const [tkList, setTkList] = useState({ tickets: [], total: 0 });
   const [tkStatus, setTkStatus] = useState('');
+  const [tkDomain, setTkDomain] = useState('');
   const [tkPage, setTkPage] = useState(1);
   const [permQ, setPermQ] = useState('');
   const [permUsers, setPermUsers] = useState({ users: [], total: 0 });
@@ -219,7 +220,7 @@ export default function Admin() {
       if (t === 'problems') await loadProblems();
       if (t === 'lists') setAllLists((await get(`/admin/problem-lists${listDomain ? `?domain=${encodeURIComponent(listDomain)}` : ''}`)).lists || []);
       if (t === 'contests') setCtList(await get(`/contests?page=1&size=100${contestDomain ? `&domain=${encodeURIComponent(contestDomain)}` : ''}`));
-      if (t === 'tickets') { setTkSel([]); setTkList(await get(`/tickets?status=${encodeURIComponent(tkStatus)}&page=${tkPage}&size=30`)); }
+      if (t === 'tickets') await loadTickets();
       if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
       if (t === 'judgement') setShardTick(x => x + 1);
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
@@ -252,6 +253,18 @@ export default function Admin() {
       setLoadErrors(prev => ({ ...prev, [t]: e }));
       toast(e.message, 'error');
     }
+  }
+
+  // 工单管理列表：状态 / 查看域 / 页码均显式传入，避免 setTimeout 里读到旧状态。
+  async function loadTickets(patch = {}) {
+    const next = { status: tkStatus, domain: tkDomain, page: tkPage, ...patch };
+    setTkStatus(next.status); setTkDomain(next.domain); setTkPage(next.page);
+    const p = new URLSearchParams({ status: next.status || '', page: String(next.page), size: '30' });
+    if (next.domain) p.set('domain', next.domain);
+    try {
+      setTkSel([]);
+      setTkList(await get(`/tickets?${p}`));
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   async function loadOwner(patch = {}) {
@@ -574,10 +587,15 @@ export default function Admin() {
       {tab === 'tickets' && <Card title="工单管理" extra={<div className="row wrap">
         {canBulkTicket && tkSel.length > 0 && <button className="btn sm danger" onClick={() => bulkDelete('ticket', tkSel, () => { setTkSel([]); loadTab('tickets'); })}>删除选中（{tkSel.length}）</button>}
         <select className="select" style={{ width: 130 }} value={tkStatus}
-          onChange={e => { setTkStatus(e.target.value); setTkPage(1); setTimeout(() => loadTab('tickets'), 0); }}>
+          onChange={e => loadTickets({ status: e.target.value, page: 1 })}>
           <option value="">全部状态</option>
           <option value="open">待处理</option><option value="processing">处理中</option>
           <option value="done">已完成</option><option value="rejected">已驳回</option><option value="closed">已关闭</option>
+        </select>
+        <select className="select" style={{ width: 120 }} value={tkDomain}
+          title="查看域：审核类、权限变更等敏感工单为私有，其余普通工单默认公开"
+          onChange={e => loadTickets({ domain: e.target.value, page: 1 })}>
+          {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <button className="btn sm" onClick={() => loadTab('tickets')}>刷新</button>
       </div>}>
@@ -586,6 +604,7 @@ export default function Admin() {
             checked={tkList.tickets?.length > 0 && tkList.tickets.every(t => tkSel.includes(t.id))}
             onChange={e => setTkSel(e.target.checked ? (tkList.tickets || []).map(t => t.id) : [])} /></th>}
             <th style={{ width: 64 }}>编号</th><th>标题</th><th style={{ width: 120 }}>类型</th>
+            <th style={{ width: 84 }}>可见性</th>
             <th style={{ width: 90 }}>状态</th><th style={{ width: 130 }}>提交者</th><th style={{ width: 160 }}>时间</th><th style={{ width: 80 }}>操作</th></tr></thead>
           <tbody>{tkList.tickets?.map(t => <tr key={t.id}>
             {canBulkTicket && <td><input type="checkbox" checked={tkSel.includes(t.id)}
@@ -593,6 +612,7 @@ export default function Admin() {
             <td className="num meta">#{t.id}</td>
             <td><Link to={`/ticket/${t.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{t.title}</Link></td>
             <td className="meta">{ticketKindLabel(t.kind)}</td>
+            <td><span className={`tag ${ticketDomainClass(t.domain)}`}>{ticketDomainLabel(t.domain)}</span></td>
             <td><span className={`tag ${ticketStatusInfo(t.status).cls}`}>{ticketStatusInfo(t.status).label}</span></td>
             <td className="meta"><UserLink uid={t.uid} name={t.username} /></td>
             <td className="meta">{t.created_at}</td>
@@ -600,7 +620,7 @@ export default function Admin() {
           </tr>)}</tbody>
         </table></div>
         {!tkList.tickets?.length && <div className="empty">没有工单</div>}
-        <Pager page={tkPage} size={30} total={tkList.total} onChange={page => { setTkPage(page); setTimeout(() => loadTab('tickets'), 0); }} />
+        <Pager page={tkPage} size={30} total={tkList.total} onChange={page => loadTickets({ page })} />
       </Card>}
 
       {tab === 'owner' && <Card title="内容归属" extra={<button className="btn sm" onClick={() => loadOwner()}>刷新</button>}>

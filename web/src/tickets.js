@@ -49,3 +49,14 @@ export function ticketStatusInfo(status) {
 export function isTicketClosed(status) {
   return ticketStatusInfo(status).closed;
 }
+
+// 工单可见性域（与题目/比赛/题单/文章一致）：审核类、权限变更等敏感工单为私有域。
+export function ticketDomainLabel(domain) {
+  const d = String(domain || '').trim();
+  return d === 'public' ? '公开' : d === 'link' ? '仅链接' : '私有';
+}
+
+export function ticketDomainClass(domain) {
+  const d = String(domain || '').trim();
+  return d === 'public' ? 'green' : d === 'link' ? 'orange' : 'grey';
+}

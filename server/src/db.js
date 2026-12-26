@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DB_PATH, DATA, SANDBOX_LOG } from './config.js';
 import { maskFromLegacy, maskFromLegacyColumns, LEGACY_BITS, LEGACY_ALL_MASK, LEGACY_COLUMNS, PERM_BITS, SUPERADMIN_BIT, ALL_PERM_MASK, isSuperUser } from './permissions.js';
+import { ticketDomainForKind } from './ticketDomain.js';
 
 export const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
@@ -272,6 +273,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   uid INTEGER NOT NULL, username TEXT NOT NULL, kind TEXT NOT NULL,
   problem_id INTEGER DEFAULT 0, contest_id INTEGER DEFAULT 0,
   title TEXT NOT NULL, content TEXT NOT NULL, status TEXT DEFAULT 'open',
+  domain TEXT DEFAULT 'private',
   created_at TEXT DEFAULT (datetime('now','localtime')),
   updated_at TEXT DEFAULT (datetime('now','localtime')),
   perm_target TEXT DEFAULT '', perm_action TEXT DEFAULT '', perm_items TEXT DEFAULT '',
@@ -414,7 +416,7 @@ const MIGRATIONS = {
   submissions: [['hacked', 'INTEGER DEFAULT 0'], ['locked', 'INTEGER DEFAULT 0'], ['vp', 'INTEGER DEFAULT 0']],
   users: [['perm_mask', 'INTEGER DEFAULT 0'], ['is_banned', 'INTEGER DEFAULT 0'], ['banned_at', "TEXT DEFAULT ''"], ['self_banned', 'INTEGER DEFAULT 0'], ['home_text', "TEXT DEFAULT ''"], ['avatar', "TEXT DEFAULT ''"], ['perm_problem', 'INTEGER DEFAULT 0'], ['perm_contest', 'INTEGER DEFAULT 0'], ['perm_discuss', 'INTEGER DEFAULT 0'], ['perm_user', 'INTEGER DEFAULT 0'], ['perm_submit', 'INTEGER DEFAULT 0'], ['perm_ticket', 'INTEGER DEFAULT 0'], ['perm_solution', 'INTEGER DEFAULT 0'], ['perm_rejudge', 'INTEGER DEFAULT 0'], ['perm_backup', 'INTEGER DEFAULT 0'], ['perm_grant', 'INTEGER DEFAULT 0'], ['is_muted', 'INTEGER DEFAULT 0'], ['muted_at', "TEXT DEFAULT ''"], ['mute_until', "TEXT DEFAULT ''"], ['mute_reason', "TEXT DEFAULT ''"], ['rating', 'INTEGER DEFAULT 1500'], ['rating_max', 'INTEGER DEFAULT 1500'], ['guzhi', 'INTEGER DEFAULT 0'], ['guzhi_detail', "TEXT DEFAULT ''"], ['guzhi_updated', "TEXT DEFAULT ''"], ['credit', 'INTEGER DEFAULT 100'], ['is_cheater', 'INTEGER DEFAULT 0'], ['cheat_reason', "TEXT DEFAULT ''"], ['cheated_at', "TEXT DEFAULT ''"], ['cheat_count', 'INTEGER DEFAULT 0'], ['last_ip', "TEXT DEFAULT ''"], ['last_ip_lan', 'INTEGER DEFAULT 0'], ['last_login_at', "TEXT DEFAULT ''"], ['last_ua', "TEXT DEFAULT ''"], ['is_senior', 'INTEGER DEFAULT 0'], ['username_changed_at', "TEXT DEFAULT ''"], ['pm_off', 'INTEGER DEFAULT 0'], ['hide_purple', 'INTEGER DEFAULT 0'], ['tag', "TEXT DEFAULT ''"]],
   articles: [['views', 'INTEGER DEFAULT 0'], ['audit_status', "TEXT DEFAULT ''"], ['audit_uid', 'INTEGER DEFAULT 0'], ['audit_note', "TEXT DEFAULT ''"], ['audited_at', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"]],
-  tickets: [['perm_target', "TEXT DEFAULT ''"], ['perm_action', "TEXT DEFAULT ''"], ['perm_items', "TEXT DEFAULT ''"], ['improve_item', "TEXT DEFAULT ''"], ['tag_item', "TEXT DEFAULT ''"], ['article_id', 'INTEGER DEFAULT 0'], ['mute_days', 'INTEGER DEFAULT 0'], ['parent_id', 'INTEGER DEFAULT 0'], ['author_edited_at', "TEXT DEFAULT ''"]],
+  tickets: [['perm_target', "TEXT DEFAULT ''"], ['perm_action', "TEXT DEFAULT ''"], ['perm_items', "TEXT DEFAULT ''"], ['improve_item', "TEXT DEFAULT ''"], ['tag_item', "TEXT DEFAULT ''"], ['article_id', 'INTEGER DEFAULT 0'], ['mute_days', 'INTEGER DEFAULT 0'], ['parent_id', 'INTEGER DEFAULT 0'], ['author_edited_at', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'private'"]],
   discussions: [['pinned', 'INTEGER DEFAULT 0'], ['pinned_at', "TEXT DEFAULT ''"], ['kind', "TEXT DEFAULT 'text'"], ['poll_id', 'INTEGER DEFAULT 0']],
   sessions: [['expires_at', "TEXT DEFAULT ''"]],
   quotes: [['kind', "TEXT DEFAULT 'saying'"]],
@@ -485,6 +487,15 @@ export function initDb() {
     COALESCE(domain,'public')<>'public' OR COALESCE(audit_status,'')<>'approved')`).run();
   db.prepare(`UPDATE contests SET guzhi_counted=0 WHERE guzhi_counted=1 AND (
     COALESCE(domain,'public')<>'public' OR COALESCE(audit_status,'')<>'approved')`).run();
+  // 工单可见性域初始化：审核类、权限变更等敏感工单归为私有，其余普通工单归为公开。
+  const ticketDomainMarker = path.join(DATA, '.ticket_domain_migrated');
+  if (!fs.existsSync(ticketDomainMarker)) {
+    const upd = db.prepare('UPDATE tickets SET domain=? WHERE id=?');
+    db.transaction(() => {
+      for (const t of db.prepare('SELECT id,kind FROM tickets').all()) upd.run(ticketDomainForKind(t.kind), t.id);
+    })();
+    fs.writeFileSync(ticketDomainMarker, '1');
+  }
   db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('registration','1')").run();
   // Seed the former hard-coded links once, so existing sites keep their sidebar links.
   const linksMarker = path.join(DATA, '.links_seeded');

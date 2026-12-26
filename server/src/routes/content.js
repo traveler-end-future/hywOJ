@@ -63,7 +63,7 @@ export function registerContentRoutes(r) {
   });
 
   // Tickets
-  r.get('/api/tickets', ctx => { const u = needLogin(ctx); return ok(listTickets(u, { status: ctx.query.status, page: ctx.query.page, size: 20, mine: ctx.query.mine === '1' })); });
+  r.get('/api/tickets', ctx => { const u = needLogin(ctx); return ok(listTickets(u, { status: ctx.query.status, page: ctx.query.page, size: 20, mine: ctx.query.mine === '1', domain: ctx.query.domain || '', kind: ctx.query.kind || '' })); });
   r.get('/api/tickets/:id', ctx => {
     const u = needLogin(ctx); const d = getTicket(u, parseId(ctx, 'id'), { page: ctx.query.page, size: 50 });
     d.can_author_edit = Number(u.uid) === Number(d.ticket.uid) && ticketAuthorEditAvailable(d.ticket);
