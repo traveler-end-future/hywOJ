@@ -5,8 +5,9 @@ import { DATA, SNAPSHOT_DIR, BASE } from '../config.js';
 import { nowStr, fileStamp, intOr, ValueError, hashPassword } from '../util.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo, isSuperUser, userLevel } from '../auth.js';
-import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK } from '../permissions.js';
-import { listUsers, publicUser, banUser, muteUser, punish, revokePunish } from '../core/users.js';
+import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK, PERM_BITS } from '../permissions.js';
+import { listUsers, publicUser } from '../core/users.js';
+import { issueShard, changeUserPerms, recordShard } from '../core/shards.js';
 import { autoSettleRatings } from '../core/contests.js';
 import { ipStats, recalcAllGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
@@ -196,9 +197,11 @@ export function registerAdminRoutes(r) {
     if (!target) fail('用户不存在', 404);
     const patch = { ...(ctx.body || {}) };
     if (patch.is_senior !== undefined) { patch.senior = patch.is_senior; delete patch.is_senior; }
-    const mask = maskFromInput(patch.mask !== undefined ? patch.mask : patch, permMask(target));
-    const [good, msg] = setPermMask(uid, mask, ctx.user.uid);
-    if (!good) fail(msg, 403);
+    const before = permMask(target);
+    const mask = patch.mask !== undefined ? maskFromInput(patch.mask, before) : maskFromInput(patch, before);
+    if (mask === before) return ok(getPermInfo(userRow(uid)));
+    try { changeUserPerms(ctx.user.uid, uid, mask, patch.reason); }
+    catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
     return ok(getPermInfo(userRow(uid)));
   });
 
@@ -211,14 +214,49 @@ export function registerAdminRoutes(r) {
     needLogin(ctx);
     if (!isSuperUser(ctx.user)) fail('只有超级管理员可以指定高级管理', 403);
     const uid = parseId(ctx, 'uid');
-    if (isSuperUser(userRow(uid))) fail('该账号不能设置为高级管理', 400);
-    db.prepare('UPDATE users SET is_senior=? WHERE uid=?').run(ctx.body.on ? 1 : 0, uid);
+    const target = userRow(uid);
+    if (!target) fail('用户不存在', 404);
+    if (isSuperUser(target)) fail('该账号不能设置为高级管理', 400);
+    const before = permMask(target);
+    const on = !!(ctx.body && ctx.body.on);
+    const after = on ? (before | PERM_BITS.senior) : (before & ~PERM_BITS.senior);
+    if (after !== before) {
+      try { changeUserPerms(ctx.user.uid, uid, after, ctx.body?.reason, { title: '高级管理任免' }); }
+      catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+    }
     return ok({ ok: true });
   });
 
-  r.post('/api/admin/users/:uid/ban', ctx => { needPerm(ctx, 'ticket'); banUser(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.banned !== false, ctx.body.reason); return ok({ ok: true }); });
-  r.post('/api/admin/users/:uid/mute', ctx => { needPerm(ctx, 'ticket'); muteUser(ctx.user.uid, parseId(ctx, 'uid'), intOr(ctx.body.days), ctx.body.reason); return ok({ ok: true }); });
-  r.post('/api/admin/users/:uid/punish', ctx => { needPerm(ctx, 'ticket'); punish(ctx.user.uid, parseId(ctx, 'uid'), ctx.body.reason); return ok({ ok: true }); });
+  r.post('/api/admin/users/:uid/ban', ctx => {
+    needPerm(ctx, 'ticket');
+    try {
+      const shard = issueShard(ctx.user.uid, {
+        type: 'ban', action: ctx.body?.banned !== false ? 'add' : 'remove',
+        uids: [parseId(ctx, 'uid')], reason: ctx.body?.reason,
+      });
+      return ok({ ok: true, shard });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+  });
+  r.post('/api/admin/users/:uid/mute', ctx => {
+    needPerm(ctx, 'ticket');
+    const remove = ctx.body?.action === 'remove' || !!ctx.body?.remove || !!ctx.body?.unmute;
+    try {
+      const shard = issueShard(ctx.user.uid, {
+        type: 'mute', action: remove ? 'remove' : 'add', uids: [parseId(ctx, 'uid')],
+        days: remove ? 0 : intOr(ctx.body?.days, 7), reason: ctx.body?.reason,
+      });
+      return ok({ ok: true, shard });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+  });
+  r.post('/api/admin/users/:uid/punish', ctx => {
+    needPerm(ctx, 'ticket');
+    try {
+      const shard = issueShard(ctx.user.uid, {
+        type: 'brown', action: 'add', uids: [parseId(ctx, 'uid')], reason: ctx.body?.reason,
+      });
+      return ok({ ok: true, shard });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+  });
   // 强制重新结算全站咕值：每位管理成员（含超管）每天限一次。
   const guzhiRecalcKey = uid => `guzhi_recalc_uid_${uid}`;
   const guzhiRecalcInfo = uid => {
@@ -247,7 +285,15 @@ export function registerAdminRoutes(r) {
         ORDER BY p.id DESC LIMIT ?`).all(limit),
     });
   });
-  r.post('/api/admin/users/:uid/revoke', ctx => { needPerm(ctx, 'ticket'); revokePunish(ctx.user.uid, parseId(ctx, 'uid')); return ok({ ok: true }); });
+  r.post('/api/admin/users/:uid/revoke', ctx => {
+    needPerm(ctx, 'ticket');
+    try {
+      const shard = issueShard(ctx.user.uid, {
+        type: 'brown', action: 'remove', uids: [parseId(ctx, 'uid')], reason: ctx.body?.reason,
+      });
+      return ok({ ok: true, shard });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+  });
 
   r.post('/api/admin/users/:uid/reset-password', ctx => {
     needPerm(ctx, 'ticket');
@@ -299,8 +345,23 @@ export function registerAdminRoutes(r) {
     needPerm(ctx, 'ticket');
     const a = intOr(ctx.body.start_uid), b = intOr(ctx.body.end_uid || ctx.body.start_uid);
     if (a <= 0 || b < a) fail('UID 区间不合法', 400);
-    db.prepare('INSERT INTO uid_bans(start_uid,end_uid,reason,by_uid,created_at) VALUES(?,?,?,?,?)').run(a, b, String(ctx.body.reason || '').slice(0, 500), ctx.user.uid, nowStr());
-    db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid BETWEEN ? AND ?').run(nowStr(), a, b);
+    const reason = String(ctx.body.reason || '').trim().slice(0, 500);
+    if (!reason) fail('必须填写封禁原因，原因会公示在陶片上', 400);
+    const targets = db.prepare('SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND uid<>1 ORDER BY uid').all(a, b);
+    for (const u of targets) {
+      const [ok, msg] = manageGuard(ctx.user.uid, u.uid, '该用户');
+      if (!ok) fail(msg, 403);
+    }
+    db.transaction(() => {
+      db.prepare('INSERT INTO uid_bans(start_uid,end_uid,reason,by_uid,created_at) VALUES(?,?,?,?,?)').run(a, b, reason, ctx.user.uid, nowStr());
+      db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid BETWEEN ? AND ? AND uid<>1').run(nowStr(), a, b);
+      if (targets.length) {
+        recordShard({
+          type: 'ban', action: 'add', title: `封禁 UID ${a}~${b}`, reason,
+          byUid: ctx.user.uid, items: targets.map(u => ({ uid: u.uid, label: `UID ${a}~${b} 区间封禁` })),
+        });
+      }
+    })();
     return ok({ ok: true });
   });
   r.del('/api/admin/uid-bans/:id', ctx => { needPerm(ctx, 'ticket'); db.prepare('DELETE FROM uid_bans WHERE id=?').run(parseId(ctx, 'id')); return ok({ ok: true }); });

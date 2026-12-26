@@ -5,13 +5,14 @@ import { useApp } from '../context.jsx';
 import { Card, Modal, Pager, Empty, Loading, LoadError, StatusTag, UserLink, UserTag, DifficultyTag } from '../components/Common.jsx';
 import { ticketKindLabel, ticketStatusInfo } from '../tickets.js';
 import PaintAdminTools from './PaintAdmin.jsx';
+import { ShardAdminPanel, ShardComposer } from '../components/Shard.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
 import { ARTICLE_CAT_LABEL, AUDIT_LABELS } from '../articleMeta.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
-  ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
+  ['tickets', '工单管理'], ['users', '用户管理'], ['judgement', '陶片放逐'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
   ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['security', '安全'],
   ['snapshots', '数据快照'], ['update', '更新服务'], ['paint', '冬日绘版'], ['links', '友情链接'],
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
@@ -30,6 +31,7 @@ const TAB_PERMS = {
   contests: ['contest'],
   tickets: ['ticket'],
   users: ['ticket'],
+  judgement: ['ticket', 'grant'],
   owner: ['superadmin'],
   ip: ['ticket'],
   perms: ['grant'],
@@ -132,6 +134,10 @@ export default function Admin() {
   const [permDefs, setPermDefs] = useState([]);
   const [permUser, setPermUser] = useState(null);
   const [permInfo, setPermInfo] = useState(null);
+  const [permOrigMask, setPermOrigMask] = useState(0);
+  const [permReason, setPermReason] = useState('');
+  const [shardComposer, setShardComposer] = useState(null);
+  const [shardTick, setShardTick] = useState(0);
   const [job, setJob] = useState(null);
   const [rejudgeForm, setRejudgeForm] = useState({ kind: 'all', target: '', status_filter: '' });
   const [bulk, setBulk] = useState({ action: 'ban', spec: '', reason: '', confirm: '' });
@@ -215,6 +221,7 @@ export default function Admin() {
       if (t === 'contests') setCtList(await get(`/contests?page=1&size=100${contestDomain ? `&domain=${encodeURIComponent(contestDomain)}` : ''}`));
       if (t === 'tickets') { setTkSel([]); setTkList(await get(`/tickets?status=${encodeURIComponent(tkStatus)}&page=${tkPage}&size=30`)); }
       if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
+      if (t === 'judgement') setShardTick(x => x + 1);
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
       if (t === 'security') {
         setIpBans((await get('/admin/ip-bans')).bans || []);
@@ -651,8 +658,11 @@ export default function Admin() {
             <td className="meta">{({ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' })[u.level] || u.level}</td>
             <td className="num">{u.rating}</td>
             <td><button className="btn sm" onClick={async () => {
-              setPermUser(u);
-              try { setPermInfo(await get(`/admin/users/${u.uid}/perms`)); } catch (e) { toast(e.message, 'error'); }
+              setPermUser(u); setPermReason(''); setPermOrigMask(0);
+              try {
+                const info = await get(`/admin/users/${u.uid}/perms`);
+                setPermInfo(info); setPermOrigMask(info.stored_mask ?? info.mask);
+              } catch (e) { toast(e.message, 'error'); }
             }}>权限</button></td>
           </tr>)}</tbody>
         </table></div>
@@ -686,11 +696,14 @@ export default function Admin() {
               onChange={e => setUidBanForm(f => ({ ...f, start_uid: e.target.value }))} />
             <input className="input" style={{ width: 120 }} placeholder="结束 UID（留空=单个）" value={uidBanForm.end_uid}
               onChange={e => setUidBanForm(f => ({ ...f, end_uid: e.target.value }))} />
-            <input className="input" style={{ width: 240 }} placeholder="原因（可选）" value={uidBanForm.reason}
+            <input className="input" style={{ width: 260 }} placeholder="原因（必填，会公示在陶片上）" value={uidBanForm.reason}
               onChange={e => setUidBanForm(f => ({ ...f, reason: e.target.value }))} />
-            <button className="btn primary sm" disabled={!uidBanForm.start_uid.trim()} onClick={() => call(async () => {
-              await post('/admin/uid-bans', uidBanForm); setUidBanForm({ start_uid: '', end_uid: '', reason: '' });
-            }, '已封禁该 UID 段')}>封禁 UID</button>
+            <button className="btn primary sm" disabled={!uidBanForm.start_uid.trim() || !uidBanForm.reason.trim()} onClick={() => {
+              if (!uidBanForm.reason.trim()) return toast('必须填写封禁原因，原因会公示在陶片上', 'error');
+              call(async () => {
+                await post('/admin/uid-bans', uidBanForm); setUidBanForm({ start_uid: '', end_uid: '', reason: '' });
+              }, '已封禁该 UID 段');
+            }}>封禁 UID</button>
           </div>
           <div className="table-wrap"><table className="tbl">
             <thead><tr><th style={{ width: 160 }}>范围</th><th>原因</th><th style={{ width: 160 }}>时间</th><th style={{ width: 90 }}>操作</th></tr></thead>
@@ -800,20 +813,32 @@ export default function Admin() {
               <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}{u.is_cheater && <span className="tag red" style={{ marginLeft: 5 }}>作弊</span>}</td>
               <td><div className="row wrap">
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
-                  setPermUser(u);
-                  try { setPermInfo(await get(`/admin/users/${u.uid}/perms`)); } catch (e) { toast(e.message, 'error'); }
+                  setPermUser(u); setPermReason(''); setPermOrigMask(0);
+                  try {
+                    const info = await get(`/admin/users/${u.uid}/perms`);
+                    setPermInfo(info); setPermOrigMask(info.stored_mask ?? info.mask);
+                  } catch (e) { toast(e.message, 'error'); }
                 }}>权限</button>}
+                {u.uid !== 1 && u.level === 'user' && <button className="btn sm primary" onClick={() => setShardComposer({
+                  type: 'perm_add', action: 'add', uids: [u.uid], lockType: true, lockAction: true,
+                  title: `将 ${u.username} 设为管理`,
+                })}>设管理</button>}
+                {u.uid !== 1 && u.level !== 'user' && u.level !== 'super' && <button className="btn sm" onClick={() => setShardComposer({
+                  type: 'admin_rotate', action: 'add', uids: [u.uid], lockType: true,
+                  title: `管理轮换 · ${u.username}`,
+                })}>管理轮换</button>}
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   const name = await appPrompt('修改用户名', { text: `将 ${u.username} 的新用户名`, value: u.username, confirmText: '改名' });
                   if (!name) return;
                   call(() => post(`/admin/users/${u.uid}/rename`, { username: name }), '已改名');
                 }}>改名</button>}
-                {u.uid !== 1 && <button className="btn sm" onClick={() => call(() => post(`/admin/users/${u.uid}/ban`, { banned: !u.is_banned }), u.is_banned ? '已解封' : '已封禁')}>{u.is_banned ? '解封' : '封禁'}</button>}
-                {u.uid !== 1 && <button className="btn sm" onClick={async () => {
-                  const days = await appPrompt('禁言', { text: '禁言天数（0=永久）', value: '7', confirmText: '禁言' });
-                  if (days === null) return;
-                  call(() => post(`/admin/users/${u.uid}/mute`, { days: days || 0, reason: '' }), '已禁言');
-                }}>禁言</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
+                  type: 'ban', action: u.is_banned ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
+                })}>{u.is_banned ? '解封' : '封禁'}</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
+                  type: 'mute', action: u.is_muted ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
+                  days: 7,
+                })}>{u.is_muted ? '解除禁言' : '禁言'}</button>}
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   const pw = await appPrompt('重置密码', {
                     text: `为 ${u.username} 设置新密码（6~64 位）；重置后其所有登录会话会失效`,
@@ -824,19 +849,12 @@ export default function Admin() {
                   call(() => post(`/admin/users/${u.uid}/reset-password`, { password: pw }), '密码已重置');
                 }}>重置密码</button>}
                 {u.uid !== 1 && (u.is_cheater
-                  ? <button className="btn sm success" onClick={async () => {
-                    const yes = await appConfirm(`撤销对 ${u.username} 的处罚？棕名会移除，信用分恢复满分（历史处罚记录保留）。`, { title: '撤销处罚', confirmText: '撤销处罚' });
-                    if (!yes) return;
-                    call(() => post(`/admin/users/${u.uid}/revoke`, {}), '已撤销处罚');
-                  }}>撤销处罚</button>
-                  : <button className="btn sm danger" onClick={async () => {
-                    const reason = await appPrompt('处罚用户', {
-                      text: `将 ${u.username} 标记为作弊者（棕名）并扣除 20 信用分，可填写处罚原因（可选）`,
-                      placeholder: '处罚原因（可选）', confirmText: '处罚',
-                    });
-                    if (reason === null) return;
-                    call(() => post(`/admin/users/${u.uid}/punish`, { reason }), '已处罚');
-                  }}>处罚</button>)}
+                  ? <button className="btn sm success" onClick={() => setShardComposer({
+                    type: 'brown', action: 'remove', uids: [u.uid], lockType: true, lockAction: true,
+                  })}>撤销处罚</button>
+                  : <button className="btn sm danger" onClick={() => setShardComposer({
+                    type: 'brown', action: 'add', uids: [u.uid], lockType: true, lockAction: true,
+                  })}>处罚</button>)}
               </div></td>
             </tr>)}</tbody>
           </table></div>}
@@ -861,12 +879,17 @@ export default function Admin() {
               <option value="ban">封禁</option><option value="unban">解封</option><option value="delete">彻底删除</option>
             </select>
             <input className="input" placeholder="UID，如 12 或 20-40" value={bulk.spec} onChange={e => setBulk({ ...bulk, spec: e.target.value })} />
-            <input className="input" placeholder="原因" value={bulk.reason} onChange={e => setBulk({ ...bulk, reason: e.target.value })} />
+            <input className="input" placeholder={bulk.action === 'delete' ? '原因（可选）' : '原因（必填，会公示在陶片上）'} value={bulk.reason} onChange={e => setBulk({ ...bulk, reason: e.target.value })} />
             {bulk.action === 'delete' && <input className="input" placeholder="口令：删除" value={bulk.confirm} onChange={e => setBulk({ ...bulk, confirm: e.target.value })} />}
-            <button className="btn primary" onClick={() => call(() => post('/admin/users/uid-bulk', bulk), '批量操作完成')}>执行</button>
+            <button className="btn primary" disabled={bulk.action !== 'delete' && !bulk.reason.trim()} onClick={() => {
+              if (bulk.action !== 'delete' && !bulk.reason.trim()) return toast('必须填写原因，原因会公示在陶片上', 'error');
+              call(() => post('/admin/users/uid-bulk', bulk), '批量操作完成');
+            }}>执行</button>
           </div>
         </Card>
       </>}
+
+      {tab === 'judgement' && <ShardAdminPanel tick={shardTick} onCreate={() => setShardComposer({ type: 'ban', action: 'add' })} />}
 
       {tab === 'ip' && <>
         <Card title="登录 IP 统计" extra={<button className="btn sm" onClick={() => loadTab('ip')}>刷新</button>}>
@@ -1513,8 +1536,8 @@ export default function Admin() {
       </>}
     </div>
 
-    {permUser && permInfo && <Modal title={<span>权限分配 · <span className={`uc-${permUser.name_class || 'gray'}`}>{permUser.username}<UserTag value={permUser.tag} tone={permUser.name_class} /></span></span>} onClose={() => { setPermUser(null); setPermInfo(null); }} width={640}>
-      <div className="meta" style={{ marginBottom: 10 }}>勾选即授予对应管理权限；带锁的项目只有超管能改。超级管理员拥有全部权限。</div>
+    {permUser && permInfo && <Modal title={<span>权限分配 · <span className={`uc-${permUser.name_class || 'gray'}`}>{permUser.username}<UserTag value={permUser.tag} tone={permUser.name_class} /></span></span>} onClose={() => { setPermUser(null); setPermInfo(null); setPermReason(''); }} width={640}>
+      <div className="meta" style={{ marginBottom: 10 }}>勾选即授予对应管理权限；带锁的项目只有超管能改。超级管理员拥有全部权限。权限变更会生成陶片并公示原因。</div>
       <div className="grid cols-2">
         {permDefs.sort((a, b) => a.bit - b.bit).map(p => <label key={p.key} className="row" title={p.desc} style={{ opacity: p.super_only && !permInfo.superuser && me?.level !== 'super' ? .55 : 1 }}>
           <input type="checkbox" disabled={(p.super_only && me?.level !== 'super') || (p.key === 'superadmin' && permUser.uid === 1)}
@@ -1527,13 +1550,23 @@ export default function Admin() {
           <span>{p.name}</span><span className="meta">{p.desc}</span>
         </label>)}
       </div>
+      {((permInfo.stored_mask ?? permInfo.mask) !== permOrigMask) && <label className="field" style={{ display: 'block', marginTop: 12 }}>
+        <span className="shard-label">变更原因 <i className="req">*</i><span className="shard-label-hint">必填，将公示在陶片页</span></span>
+        <textarea className="input" rows={3} maxLength={500} value={permReason} onChange={e => setPermReason(e.target.value)}
+          placeholder="例如：通过管理组讨论，任命为比赛管理；或：长期未参与管理，撤销权限。" />
+      </label>}
       <div className="divider" />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="meta">当前身份：{permInfo.superuser ? '超级管理员（全部权限）' : '按勾选项授权'}</span>
-        <button className="btn primary" onClick={() => call(async () => {
-          await post(`/admin/users/${permUser.uid}/perms`, { mask: permInfo.stored_mask ?? permInfo.mask });
-          setPermUser(null); setPermInfo(null);
-        }, '权限已更新')}>保存权限</button>
+        <button className="btn primary" disabled={((permInfo.stored_mask ?? permInfo.mask) !== permOrigMask) && !permReason.trim()} onClick={() => {
+          const nextMask = permInfo.stored_mask ?? permInfo.mask;
+          if (nextMask === permOrigMask) { setPermUser(null); setPermInfo(null); return; }
+          if (!permReason.trim()) return toast('必须填写权限变更原因，原因会公示在陶片上', 'error');
+          call(async () => {
+            await post(`/admin/users/${permUser.uid}/perms`, { mask: nextMask, reason: permReason.trim() });
+            setPermUser(null); setPermInfo(null); setPermReason('');
+          }, '权限已更新');
+        }}>保存权限</button>
       </div>
     </Modal>}
 
@@ -1581,6 +1614,13 @@ export default function Admin() {
         }, '公告已保存')}>保存</button>
       </div>
     </Modal>}
+
+    {shardComposer && <ShardComposer
+      key={`${shardComposer.type}-${shardComposer.action}-${(shardComposer.uids || []).join(',')}`}
+      initial={shardComposer}
+      onClose={() => setShardComposer(null)}
+      onSaved={() => { setShardComposer(null); setShardTick(x => x + 1); loadTab(tab); }}
+    />}
   </div>;
 }
 

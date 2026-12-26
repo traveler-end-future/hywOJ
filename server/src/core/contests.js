@@ -350,26 +350,38 @@ export function clearContestCheat(cid, uid) {
 }
 
 // Returns [ok, message]. only -1 is supported; repeated marking is idempotent.
-export async function setContestCheat(cid, uid, actor) {
+export async function setContestCheat(cid, uid, actor, reasonInput = '') {
   cid = intOr(cid); uid = intOr(uid);
   if (cid <= 0 || uid <= 0) return [false, '参数不合法'];
   const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
   if (!ct) return [false, '比赛不存在'];
+  if (intOr(ct.source_team_id) > 0) return [false, '团队比赛不能标记作弊'];
   if (uid === Number(ct.owner_uid)) return [false, '不能给举办者自己记作弊'];
   const u = userRow(uid);
   if (!u) return [false, '用户不存在'];
   if (isSuperUser(u) || hasAnyPerm(u) || Number(u.is_admin)) return [false, '管理员账号不可被标记作弊'];
   if (db.prepare('SELECT 1 FROM contest_cheats WHERE contest_id=? AND uid=?').get(cid, uid)) return [false, `${u.username} 在本场已经是 -1 了`];
-  const reason = '比赛作弊';
-  let byUid = intOr(actor && actor.uid);
+  const reason = String(reasonInput ?? '').trim().slice(0, 500);
+  if (!reason) return [false, '必须填写作弊判定原因，原因会公示在陶片上'];
+  const actorUid = intOr(actor && actor.uid);
+  let byUid = actorUid;
   // A per-contest manager may have no global admin perms; normal punish would be
   // blocked by the management chain, so record the punishment as a system action.
   if (byUid && !(isSuperUser(actor) || hasAnyPerm(actor))) byUid = 0;
   const { punishAsSystem } = await import('./users.js');
-  const ok = punishAsSystem(uid, reason, byUid);
+  const { recordShard } = await import('./shards.js');
+  let ok = false;
+  db.transaction(() => {
+    ok = punishAsSystem(uid, reason, byUid);
+    if (!ok) return;
+    db.prepare('INSERT OR IGNORE INTO contest_cheats(contest_id,uid,score,reason,by_uid,created_at) VALUES(?,?,?,?,?,?)')
+      .run(cid, uid, -1, reason, byUid, nowStr());
+    recordShard({
+      type: 'brown', action: 'add', title: `比赛 #${cid} 作弊判定`, reason,
+      byUid: actorUid, items: [{ uid, label: `比赛 #${cid} 作弊，总分记为 -1` }],
+    });
+  })();
   if (!ok) return [false, '标记作弊失败：用户不可处罚'];
-  db.prepare('INSERT OR IGNORE INTO contest_cheats(contest_id,uid,score,reason,by_uid,created_at) VALUES(?,?,?,?,?,?)')
-    .run(cid, uid, -1, reason, byUid, nowStr());
   try { db.prepare("UPDATE contests SET guzhi_settled_at='' WHERE id=?").run(cid); } catch { /* ignore */ }
   notify(uid, 'contest', `你在比赛 #${cid} 被判定作弊，成绩记为 -1`,
     `原因：${reason}。账号已按站规标记为作弊者（棕名）。`, `/contest/${cid}`);
@@ -670,12 +682,15 @@ export function createContest(user, data) {
   const auditStatus = audited ? 'approved' : '';
   const rated = data.rated ? 1 : 0;
   const guzhiCounted = data.guzhi_counted ? 1 : 0;
+  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
+  if (sourceTeamId > 0 && (rated || guzhiCounted)) {
+    throw new ValueError('团队比赛不能计入 Rating 或咕值');
+  }
   if ((rated || guzhiCounted) && !contestIsPublic({ domain, audit_status: auditStatus })) {
     throw new ValueError('只有公开比赛可以计入 Rating 或咕值，请等待比赛通过公开审核后再开启');
   }
   const inviteOnly = data.invite_only ? 1 : 0;
   const flexible = data.flexible ? 1 : 0;
-  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
   let flexibleMinutes = 0;
   if (flexible) {
     const check = validateFlexibleMinutes(start, end, data.flexible_minutes);
@@ -710,9 +725,10 @@ export function updateContest(user, cid, patch) {
   let finalDomain = normalizeContestDomain(ct.domain);
   let finalAudit = String(ct.audit_status || '');
   const sets = [], vals = [];
+  let finalSourceTeamId = intOr(ct.source_team_id);
   if (patch.source_team_id !== undefined) {
-    const sourceTeamId = resolveSourceTeam(user, patch.source_team_id, ct.source_team_id);
-    sets.push('source_team_id=?'); vals.push(sourceTeamId);
+    finalSourceTeamId = resolveSourceTeam(user, patch.source_team_id, ct.source_team_id);
+    sets.push('source_team_id=?'); vals.push(finalSourceTeamId);
   }
   if (canPublish && patch.domain !== undefined) {
     const nextDomain = normalizeContestDomain(patch.domain);
@@ -740,6 +756,10 @@ export function updateContest(user, cid, patch) {
   }
   const finalRated = patch.rated !== undefined ? (patch.rated ? 1 : 0) : intOr(ct.rated);
   const finalGuzhi = patch.guzhi_counted !== undefined ? (patch.guzhi_counted ? 1 : 0) : intOr(ct.guzhi_counted);
+  // 团队比赛（source_team_id > 0）永久不能计入 Rating / 咕值，即使之后通过公开审核也不例外。
+  if (finalSourceTeamId > 0 && (finalRated || finalGuzhi)) {
+    throw new ValueError('团队比赛不能计入 Rating 或咕值');
+  }
   if ((finalRated || finalGuzhi) && !contestIsPublic({ domain: finalDomain, audit_status: finalAudit })) {
     throw new ValueError('只有公开比赛可以计入 Rating 或咕值，请先取消勾选或申请公开审核');
   }

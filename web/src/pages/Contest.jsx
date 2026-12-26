@@ -4,6 +4,7 @@ import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, Loading, UserLink, LoadError, DifficultyTag, TagPill, StatusTag } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
+import { appPrompt } from '../alert.js';
 
 const RULE_LABELS = {
   ioi: 'IOI', oi: 'OI', icpc: 'ICPC', leduo: '乐多', atcoder: 'AtCoder',
@@ -132,6 +133,7 @@ export default function Contest() {
   const ct = data.contest;
   const phase = data.phase;
   const canManage = !!data.signup?.can_manage;
+  const isTeamContest = Number(ct.source_team_id) > 0;
   const problems = data.problems || [];
   const hideMeta = !!data.hide_problem_meta;
   const pids = data.settings?.pids || [];
@@ -379,7 +381,7 @@ export default function Contest() {
     </Card>}
 
     {tab === 'manage' && canManage && <Card title="比赛管理">
-      <div className="meta" style={{ marginBottom: 10 }}>管理组成员<b>不能报名参赛</b>，但可查看选手提交与完整排行榜、按赛题重测，并把作弊选手本场总分改为 <b>-1</b>（自动棕名、排到最底）。</div>
+      <div className="meta" style={{ marginBottom: 10 }}>管理组成员<b>不能报名参赛</b>，但可查看选手提交与完整排行榜、按赛题重测{isTeamContest ? '。团队比赛不能标记作弊。' : '，并把作弊选手本场总分改为 -1（自动棕名、排到最底）。'}</div>
       {data.editable && <div className="row wrap" style={{ marginBottom: 12 }}>
         <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>
       </div>}
@@ -409,11 +411,25 @@ export default function Contest() {
         </select>
         <button className="btn" onClick={async () => { if (!rejudgePid) return toast('请选择赛题', 'error'); try { await post(`/contests/${cid}/rejudge-problem`, { problem_id: rejudgePid }); toast('已提交重测任务', 'success'); } catch (e) { toast(e.message, 'error'); } }}>重测这道题</button>
       </div>
-      <h3 style={{ marginTop: 14 }}>记作弊（总分改为 -1）</h3>
-      <div className="row wrap">
-        <input className="input" value={cheatUser} onChange={e => setCheatUser(e.target.value)} placeholder="用户名或 UID" style={{ maxWidth: 220 }} />
-        <button className="btn danger" onClick={async () => { if (!cheatUser) return toast('请填写选手', 'error'); try { const r = await post(`/contests/${cid}/cheat`, { user: cheatUser }); toast(r.message, 'success'); setCheatUser(''); } catch (e) { toast(e.message, 'error'); } }}>改为 -1 并棕名</button>
-      </div>
+      {isTeamContest
+        ? <div className="rulebox" style={{ marginTop: 14 }}>团队比赛不支持记作弊 / -1 处理；如需处理队内违规，请通过团队管理或工单处理。</div>
+        : <>
+          <h3 style={{ marginTop: 14 }}>记作弊（总分改为 -1）</h3>
+          <div className="row wrap">
+            <input className="input" value={cheatUser} onChange={e => setCheatUser(e.target.value)} placeholder="用户名或 UID" style={{ maxWidth: 220 }} />
+            <button className="btn danger" onClick={async () => {
+              if (!cheatUser) return toast('请填写选手', 'error');
+              const reason = await appPrompt('记作弊并棕名', {
+                text: '填写作弊判定原因（必填，会公示在陶片上）',
+                placeholder: '例如：比赛期间交流代码 / 多账号提交', confirmText: '改为 -1',
+              });
+              if (reason === null) return;
+              if (!reason.trim()) return toast('必须填写作弊判定原因', 'error');
+              try { const r = await post(`/contests/${cid}/cheat`, { user: cheatUser, reason: reason.trim() }); toast(r.message, 'success'); setCheatUser(''); }
+              catch (e) { toast(e.message, 'error'); }
+            }}>改为 -1 并棕名</button>
+          </div>
+        </>}
     </Card>}
   </div>;
 }

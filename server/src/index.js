@@ -18,6 +18,7 @@ import { registerUploadRoutes } from './routes/upload.js';
 import { registerExtraRoutes } from './routes/extra.js';
 import { registerPaintRoutes } from './routes/paint.js';
 import { registerCapRoutes } from './routes/cap.js';
+import { registerShardRoutes } from './routes/shards.js';
 import {
   capGateEnabled, capExempt, capdAvailable, proxyCapAction, gatePageHtml, capConfig, verifyPass,
   needsCapAction, verifyActionPass, needsCapPublish, verifyPublishTicket,
@@ -67,6 +68,7 @@ registerPaintRoutes(router);
 registerCapRoutes(router);
 registerTeamRoutes(router);
 registerPollRoutes(router);
+registerShardRoutes(router);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',

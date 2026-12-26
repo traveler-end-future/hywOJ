@@ -11,6 +11,7 @@ import { createTicket } from './content.js';
 import { assertNoSensitive } from './sensitive.js';
 import { settleEndedGuzhiContests } from './contests.js';
 import { resolveSourceTeam, canManageTeam } from './teamSource.js';
+import { recordShard, recordPermChange } from './shards.js';
 
 const USERNAME_COOLDOWN_DAYS = 30;
 
@@ -145,22 +146,42 @@ export function uidBulk(action, spec, actorUid, reason = '', confirm = '') {
   if (!rng) return [false, 'UID 格式不对，示例：12 或 20-40'];
   let [a, b] = rng;
   if (a <= 1 && b >= 1) { if (a === b) return [false, '超级管理员 UID 1 不能被操作']; a = 2; }
-  const guard = manageGuard(actorUid, 0, '该用户');
-  if (!guard[0]) return guard;
+  const actor = userRow(actorUid);
+  if (!actor) return [false, '操作者账号不存在'];
+  const text = String(reason || '').trim().slice(0, 500);
   if (action === 'ban') {
-    db.prepare('INSERT INTO uid_bans(start_uid,end_uid,reason,by_uid,created_at) VALUES(?,?,?,?,?)').run(a, b, String(reason).slice(0, 500), actorUid, nowStr());
-    db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid BETWEEN ? AND ? AND uid<>1').run(nowStr(), a, b);
+    if (!text) return [false, '必须填写封禁原因，原因会公示在陶片上'];
+    const targets = db.prepare('SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND uid<>1 ORDER BY uid').all(a, b);
+    for (const u of targets) {
+      const [ok, msg] = manageGuard(actorUid, u.uid, '该用户');
+      if (!ok) return [false, msg];
+    }
+    db.transaction(() => {
+      db.prepare('INSERT INTO uid_bans(start_uid,end_uid,reason,by_uid,created_at) VALUES(?,?,?,?,?)').run(a, b, text, actorUid, nowStr());
+      db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid BETWEEN ? AND ? AND uid<>1').run(nowStr(), a, b);
+      if (targets.length) recordShard({
+        type: 'ban', action: 'add', title: `封禁 UID ${a}~${b}`, reason: text,
+        byUid: actorUid, items: targets.map(u => ({ uid: u.uid, label: `UID ${a}~${b} 区间封禁` })),
+      });
+    })();
     return [true, `已封禁 UID ${a}~${b}`];
   }
   if (action === 'unban') {
-    const rows = db.prepare('SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND is_banned=1').all(a, b);
+    if (!text) return [false, '必须填写解封原因，原因会公示在陶片上'];
+    const rows = db.prepare('SELECT uid FROM users WHERE uid BETWEEN ? AND ? AND is_banned=1 AND uid<>1').all(a, b);
+    for (const r of rows) {
+      const [ok, msg] = manageGuard(actorUid, r.uid, '该用户');
+      if (!ok) return [false, msg];
+    }
     let n = 0;
     for (const r of rows) {
-      if (r.uid === 1) continue;
-      const [ok] = banUser(actorUid, r.uid, false);
-      if (ok) n++;
+      try { const [ok] = banUser(actorUid, r.uid, false); if (ok) n++; } catch { /* skip */ }
     }
     db.prepare('DELETE FROM uid_bans WHERE start_uid<=? AND end_uid>=?').run(b, a);
+    if (rows.length) recordShard({
+      type: 'ban', action: 'remove', title: `解封 UID ${a}~${b}`, reason: text,
+      byUid: actorUid, items: rows.map(u => ({ uid: u.uid, label: '已解除封禁' })),
+    });
     return [true, `已解封 ${n} 个账号`];
   }
   if (String(confirm).trim() !== '删除') return [false, '彻底删除需要输入确认口令「删除」'];
@@ -360,7 +381,7 @@ export function resetVp(ct, user) {
 }
 
 // ---------- Ticket approval ----------
-export function approvePermTicket(tid, actor) {
+export function approvePermTicket(tid, actor, reasonInput = '') {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(tid));
   if (!t || t.kind !== 'permission') return [false, '工单不存在或不是权限变更工单'];
   if (Number(actor.uid) === Number(t.uid)) return [false, '不能审批自己提交的权限变更工单'];
@@ -370,6 +391,10 @@ export function approvePermTicket(tid, actor) {
   let items = [];
   try { items = JSON.parse(t.perm_items || '[]'); } catch { /* ignore */ }
   if (!items.length) return [false, '工单未指定有效的权限项'];
+  const reason = String(reasonInput ?? '').trim().slice(0, 500);
+  if (!reason) return [false, '必须填写审批原因，原因会公示在陶片上'];
+  const beforeMask = permMask(target);
+  let muteChange = null;
   const done = [], fails = [];
   const chain = isSuperUser(actor) || canManage(actor, t.uid);
   for (const it of items) {
@@ -378,10 +403,13 @@ export function approvePermTicket(tid, actor) {
     if (!chain) { fails.push('管理链限制'); break; }
     if (key === 'mute') {
       if (action === 'revoke' || action === 'unmute') {
-        muteUser(actor.uid, t.uid, 0, '');
+        muteUser(actor.uid, t.uid, 0, reason, false);
+        muteChange = { action: 'remove', days: 0 };
         done.push('已解除禁言');
       } else {
-        muteUser(actor.uid, t.uid, Math.max(0, Math.min(30, intOr(t.mute_days, 7))), `本人申请禁言（工单 #${tid}）`);
+        const days = Math.max(0, Math.min(30, intOr(t.mute_days, 7)));
+        muteUser(actor.uid, t.uid, days, reason, days === 0);
+        muteChange = { action: 'add', days };
         done.push('已按本人申请禁言');
       }
       continue;
@@ -401,6 +429,20 @@ export function approvePermTicket(tid, actor) {
     notify(t.uid, 'system', `权限变更：${key} 已${action === 'grant' ? '授予' : '解除'}`, `处理人：${actor.username}`, `/ticket/${tid}`, actor.uid, actor.username);
   }
   if (!done.length) return [false, fails.join('；') || '没有可执行的申请项'];
+  if (muteChange) {
+    recordShard({
+      type: 'mute', action: muteChange.action, days: muteChange.days, reason,
+      byUid: actor.uid, title: `工单 #${tid} 禁言处理`,
+      items: [{ uid: t.uid, label: muteChange.action === 'remove' ? '已解除禁言' : (muteChange.days > 0 ? `禁言 ${muteChange.days} 天` : '永久禁言') }],
+    });
+  }
+  const afterMask = permMask(userRow(t.uid));
+  if (afterMask !== beforeMask) {
+    recordPermChange({
+      actorUid: actor.uid, targetUid: t.uid, beforeMask, afterMask, reason,
+      title: `工单 #${tid} 权限变更`,
+    });
+  }
   const msg = done.join('；') + '。' + (fails.length ? ' 未执行：' + fails.join('；') : '');
   db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)').run(tid, actor.uid, actor.username, msg, nowStr());
   db.prepare("UPDATE tickets SET status=?,updated_at=? WHERE id=?").run(fails.length ? 'processing' : 'done', nowStr(), tid);

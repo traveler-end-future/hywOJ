@@ -71,7 +71,13 @@ export default function Ticket() {
         <button className="btn sm primary" disabled={!statusSel || statusSel === t.status} onClick={() => setStatus(statusSel)}>保存状态</button>
       </>}
       {['permission', 'perm'].includes(t.kind) && me?.perms?.ticket && <button className="btn sm primary" onClick={async () => {
-        try { const r = await post(`/tickets/${id}/approve-perm`, {}); toast(r.message, 'success'); load(); }
+        const reason = await appPrompt('执行权限变更', {
+          text: '填写审批原因（必填，会公示在陶片上）',
+          placeholder: '例如：符合权限申请条件，经管理组讨论通过', confirmText: '执行',
+        });
+        if (reason === null) return;
+        if (!reason.trim()) return toast('必须填写审批原因', 'error');
+        try { const r = await post(`/tickets/${id}/approve-perm`, { reason: reason.trim() }); toast(r.message, 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
       }}>执行权限变更</button>}
       {t.kind === 'tag' && canManageTicket && <button className="btn sm primary" onClick={async () => {
@@ -83,7 +89,13 @@ export default function Ticket() {
         catch (e) { toast(e.message, 'error'); }
       }}>通过公开申请</button>}
       {t.kind === 'mute' && canManageTicket && ['open', 'processing'].includes(t.status) && <button className="btn sm primary" onClick={async () => {
-        try { const r = await post(`/tickets/${id}/approve-mute`, {}); toast(r.message || '已批准', 'success'); load(); }
+        const reason = await appPrompt('批准自请禁言', {
+          text: '填写审批原因（必填，会公示在陶片上）',
+          placeholder: '例如：申请人本人申请禁言，已确认意愿', confirmText: '批准',
+        });
+        if (reason === null) return;
+        if (!reason.trim()) return toast('必须填写审批原因', 'error');
+        try { const r = await post(`/tickets/${id}/approve-mute`, { reason: reason.trim() }); toast(r.message || '已批准', 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
       }}>批准自请禁言</button>}
       {(Number(me?.uid) === Number(t.uid) || canManageTicket) && <button className="btn sm danger" onClick={async () => {

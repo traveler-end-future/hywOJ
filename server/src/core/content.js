@@ -345,11 +345,29 @@ export function listSolutions(pid, viewer = null) {
 }
 
 // ---------- Tickets ----------
+// 比赛公开审核工单（kind='contest'）只对拥有「比赛管理」权限的管理员或超管可见/可处理；
+// 其他工单仍由「工单 & 用户管理」权限处理。
+export function canManageTicketKind(user, kind) {
+  if (!user) return false;
+  if (isSuperUser(user)) return true;
+  return kind === 'contest' ? hasPerm(user, 'contest') : hasPerm(user, 'ticket');
+}
+
 export function listTickets(user, { status = '', page = 1, size = 20, mine = false } = {}) {
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   const where = ['1=1']; const args = [];
   if (status) { where.push('status=?'); args.push(status); }
-  if (mine || !hasPerm(user, 'ticket')) { where.push('uid=?'); args.push(user.uid); }
+  const superUser = isSuperUser(user);
+  const canTicket = superUser || hasPerm(user, 'ticket');
+  const canContest = superUser || hasPerm(user, 'contest');
+  if (mine) {
+    where.push('uid=?'); args.push(user.uid);
+  } else if (!canTicket || !canContest) {
+    const vis = ['uid=?']; args.push(user.uid);
+    if (canTicket) vis.push("kind<>'contest'");
+    if (canContest) vis.push("kind='contest'");
+    where.push(`(${vis.join(' OR ')})`);
+  }
   const total = db.prepare(`SELECT COUNT(*) n FROM tickets WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = db.prepare(`SELECT * FROM tickets WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
   return { total, page: p, size: s, tickets: rows };
@@ -358,7 +376,7 @@ export function listTickets(user, { status = '', page = 1, size = 20, mine = fal
 export function getTicket(user, id, { page = 1, size = 50 } = {}) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
   if (!t) throw new ValueError('工单不存在');
-  if (Number(user.uid) !== Number(t.uid) && !hasPerm(user, 'ticket')) throw new ValueError('没有权限查看该工单');
+  if (Number(user.uid) !== Number(t.uid) && !canManageTicketKind(user, t.kind)) throw new ValueError('没有权限查看该工单');
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 50)));
   const total = db.prepare('SELECT COUNT(*) n FROM ticket_replies WHERE ticket_id=?').get(t.id).n;
   const replies = db.prepare('SELECT * FROM ticket_replies WHERE ticket_id=? ORDER BY id LIMIT ? OFFSET ?').all(t.id, s, (p - 1) * s);
@@ -460,7 +478,7 @@ export function createTicket(user, data) {
 export function replyTicket(user, id, content) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
   if (!t) throw new ValueError('工单不存在');
-  const admin = hasPerm(user, 'ticket');
+  const admin = canManageTicketKind(user, t.kind);
   if (!admin && Number(user.uid) !== Number(t.uid)) throw new ValueError('没有权限');
   const text = String(content || '').trim().slice(0, 100000);
   if (!text) throw new ValueError('回复内容不能为空');
@@ -558,11 +576,12 @@ export function unlinkChildTicket(user, parentId, childId) {
 }
 
 export function setTicketStatus(user, id, status, note = '') {
-  if (!hasPerm(user, 'ticket')) throw new ValueError('只有工单管理员可以操作');
   if (!['open', 'processing', 'done', 'rejected', 'closed'].includes(status)) throw new ValueError('无效状态');
   // Status flows downward only: changing a child never changes its mother.
   const ids = ticketSubtreeIds(db, id);
   if (!ids.length) throw new ValueError('工单不存在');
+  const rows = db.prepare(`SELECT id,kind FROM tickets WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  if (!rows.every(r => canManageTicketKind(user, r.kind))) throw new ValueError('只有工单管理员可以操作');
   const ph = ids.map(() => '?').join(',');
   const text = String(note || '').trim().slice(0, 100000);
   db.transaction(() => {
@@ -581,9 +600,10 @@ export function setTicketStatus(user, id, status, note = '') {
 }
 
 export function closeTicketTree(user, id, note = '') {
-  if (!hasPerm(user, 'ticket')) throw new ValueError('只有工单管理员可以操作');
   const ids = ticketSubtreeIds(db, id);
   if (!ids.length) throw new ValueError('工单不存在');
+  const rows = db.prepare(`SELECT id,kind FROM tickets WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  if (!rows.every(r => canManageTicketKind(user, r.kind))) throw new ValueError('只有工单管理员可以操作');
   const ph = ids.map(() => '?').join(',');
   db.prepare(`UPDATE tickets SET status='closed',updated_at=? WHERE id IN (${ph})`).run(nowStr(), ...ids);
   // The closing note is written to every ticket in the tree (once each) so the
@@ -600,7 +620,7 @@ export function closeTicketTree(user, id, note = '') {
 export function deleteTicket(user, id) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
   if (!t) throw new ValueError('工单不存在');
-  if (Number(user.uid) !== Number(t.uid) && !hasPerm(user, 'ticket')) throw new ValueError('没有权限');
+  if (Number(user.uid) !== Number(t.uid) && !canManageTicketKind(user, t.kind)) throw new ValueError('没有权限');
   db.transaction(() => {
     db.prepare('DELETE FROM ticket_replies WHERE ticket_id=?').run(t.id);
     // Children of a deleted ticket become top-level instead of keeping a dangling parent_id.

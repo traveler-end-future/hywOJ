@@ -41,28 +41,6 @@ export function StaffPage() {
   </Card>;
 }
 
-const PUNISH_LABEL = { punish: '处罚', ban: '封禁', mute: '禁言', revoke: '撤销' };
-// 撤销用绿色，其余处罚类型用红色。
-const PUNISH_CLS = { revoke: 'green' };
-
-export function PunishmentsPage() {
-  const [rows, setRows] = useState(null);
-  useEffect(() => { get('/punishments/public').then(d => setRows(d.rows || [])).catch(() => setRows([])); }, []);
-  return <Card title="陶片 · 处罚公示">
-    <p className="meta" style={{ marginTop: 0 }}>公示的是已经生效的账号处罚记录（封禁、禁言、扣除信用等），按时间倒序。</p>
-    {!rows ? <Loading /> : rows.length ? <div className="table-wrap"><table className="tbl">
-      <thead><tr><th style={{ width: 76 }}>编号</th><th style={{ width: 200 }}>账号</th><th style={{ width: 110 }}>类型</th><th>备注</th><th style={{ width: 160 }}>时间</th></tr></thead>
-      <tbody>{rows.map(r => <tr key={r.id}>
-        <td className="num meta">#{r.id}</td>
-        <td><UserLink uid={r.uid} name={r.username} avatar={r.avatar} /></td>
-        <td><span className={`tag ${PUNISH_CLS[r.action] || 'red'}`}>{PUNISH_LABEL[r.action] || r.action}</span></td>
-        <td className="meta">{r.reason || '—'}</td>
-        <td className="meta">{r.created_at}</td>
-      </tr>)}</tbody>
-    </table></div> : <Empty text="暂无处罚记录" />}
-  </Card>;
-}
-
 export function AboutPage() {
   return <Card title="关于 hywOJ">
     <Markdown text={[
@@ -82,7 +60,6 @@ export function AboutPage() {
 export default function DocsApp() {
   const { pathname } = useLocation();
   if (pathname === '/staff') return <StaffPage />;
-  if (pathname === '/taopian') return <PunishmentsPage />;
   if (pathname === '/about') return <AboutPage />;
   if (pathname === '/terms') return <DocPage kind="terms" />;
   if (pathname === '/privacy') return <DocPage kind="privacy" />;

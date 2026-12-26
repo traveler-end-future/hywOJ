@@ -54,6 +54,7 @@ const ROUTE_LOADERS = {
   '/notifications': () => import('./pages/Notifications.jsx'),
   '/user': () => import('./pages/User.jsx'),
   '/admin': () => import('./pages/Admin.jsx'),
+  '/judgement': () => import('./pages/Judgement.jsx'),
   '/paintboard': () => import('./pages/Paintboard.jsx'),
   '/teams': () => import('./pages/Teams.jsx'),
   '/team': () => import('./pages/Team.jsx'),
@@ -94,13 +95,14 @@ const Messages = lazy(ROUTE_LOADERS['/messages']);
 const Notifications = lazy(ROUTE_LOADERS['/notifications']);
 const UserPage = lazy(ROUTE_LOADERS['/user']);
 const Admin = lazy(ROUTE_LOADERS['/admin']);
+const Judgement = lazy(ROUTE_LOADERS['/judgement']);
 const Paintboard = lazy(ROUTE_LOADERS['/paintboard']);
 const Teams = lazy(ROUTE_LOADERS['/teams']);
 const Team = lazy(ROUTE_LOADERS['/team']);
 const TeamDiscussNew = lazy(ROUTE_LOADERS['/team-discuss-new']);
 const TeamDiscussion = lazy(ROUTE_LOADERS['/team-discussion']);
 const Search = lazy(ROUTE_LOADERS['/search']);
-// 底栏静态页（帮助中心 / 协议 / 管理名单 / 陶片 / 关于）共用一个按需 chunk。
+// 底栏静态页（帮助中心 / 协议 / 管理名单 / 关于）共用一个按需 chunk。
 const DocsLazy = lazy(() => import('./pages/Docs.jsx'));
 
 // Warm a chunk only while the pointer rests on a link, keeping route-level
@@ -153,6 +155,7 @@ const MORE_NAV = [
   ['/articles', '专栏', 'fa-regular fa-newspaper'],
   ['/paintboard', '冬日绘版', 'fa-regular fa-snowflake'],
   ['/ranking', '排名', 'fa-solid fa-signal'],
+  ['/judgement', '陶片放逐', 'fa-solid fa-stamp'],
   ['/help', '帮助', 'fa-regular fa-circle-question'],
 ];
 
@@ -167,6 +170,7 @@ const NAV_ALIASES = {
   '/articles': ['/article'],
   '/tickets': ['/ticket'],
   '/teams': ['/team'],
+  '/judgement': ['/taopian'],
 };
 
 function navIsActive(to, pathname) {
@@ -637,7 +641,8 @@ export default function App() {
                     <Route path="/terms" element={<DocsLazy />} />
                     <Route path="/privacy" element={<DocsLazy />} />
                     <Route path="/staff" element={<DocsLazy />} />
-                    <Route path="/taopian" element={<DocsLazy />} />
+                    <Route path="/judgement" element={<Judgement />} />
+                    <Route path="/taopian" element={<Judgement />} />
                     <Route path="/about" element={<DocsLazy />} />
                     <Route path="*" element={<NotFound />} />
                   </Routes>
@@ -655,7 +660,7 @@ export default function App() {
                 <h4>社区</h4>
                 <Link to="/discuss">讨论区</Link>
                 <Link to="/ranking">排行榜</Link>
-                <Link to="/taopian">陶片</Link>
+                <Link to="/judgement">陶片放逐</Link>
               </div>
               <div className="footer-col">
                 <h4>帮助</h4>

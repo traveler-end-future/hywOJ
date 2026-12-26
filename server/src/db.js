@@ -65,6 +65,27 @@ CREATE TABLE IF NOT EXISTS punishments (
   action TEXT DEFAULT 'punish',
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS shards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,
+  action TEXT NOT NULL DEFAULT 'add',
+  title TEXT DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  days INTEGER DEFAULT 0,
+  by_uid INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS shard_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shard_id INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  label TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(shard_id, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_shards_type ON shards(type, id);
+CREATE INDEX IF NOT EXISTS idx_shard_items_shard ON shard_items(shard_id);
+CREATE INDEX IF NOT EXISTS idx_shard_items_uid ON shard_items(uid);
 CREATE TABLE IF NOT EXISTS uid_reserved (uid INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS judge_nodes (

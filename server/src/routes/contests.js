@@ -169,7 +169,7 @@ export function registerContestRoutes(r) {
     const u = requireContestManager(ctx, ct);
     const uid = parseInt(ctx.body.user || ctx.body.uid, 10);
     if (!uid) fail('请填写要处理的用户', 400);
-    const [okay, msg] = await setContestCheat(ct.id, uid, u);
+    const [okay, msg] = await setContestCheat(ct.id, uid, u, ctx.body.reason);
     if (!okay) fail(msg, 400);
     return ok({ ok: true, message: msg });
   });

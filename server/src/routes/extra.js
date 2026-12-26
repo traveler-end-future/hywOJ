@@ -9,7 +9,7 @@ import { hasPerm, isSuperUser, userRow, userNameClass, userTag, userLevel, getPe
 // 权限 key → 中文名，管理名单展示用。
 const PERM_NAME = Object.fromEntries(PERMISSIONS.map(p => [p.key, p.name]));
 import { publicUser } from '../core/users.js';
-import { muteUser } from '../core/users.js';
+import { issueShard } from '../core/shards.js';
 import {
   renameSelf, adminRenameUser, deactivate, punishments, usersWithIp, uidBulk,
   calcGuzhi, ensureGuzhi, guzhiRank, ratingHistory, userPracticeStats, contestSolutionBlock,
@@ -123,19 +123,21 @@ export function registerExtraRoutes(r) {
   });
   r.post('/api/admin/users/bulk-ban', ctx => {
     needPerm(ctx, 'ticket');
-    const ids = Array.isArray(ctx.body.uids) ? ctx.body.uids : [];
-    let n = 0;
-    for (const uid of ids) {
-      if (Number(uid) === 1) continue;
-      try { db.prepare('UPDATE users SET is_banned=1,banned_at=? WHERE uid=?').run(nowStr(), intOr(uid)); n++; } catch { /* ignore */ }
+    const reason = String(ctx.body?.reason || '').trim().slice(0, 500);
+    if (!reason) fail('必须填写封禁原因，原因会公示在陶片上', 400);
+    const ids = [...new Set((Array.isArray(ctx.body?.uids) ? ctx.body.uids : []).map(x => intOr(x)).filter(uid => uid > 1))];
+    const targets = ids.filter(uid => db.prepare('SELECT 1 FROM users WHERE uid=?').get(uid));
+    if (targets.length) {
+      try { issueShard(ctx.user.uid, { type: 'ban', action: 'add', uids: targets, reason, title: '批量封禁' }); }
+      catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
     }
-    return ok({ count: n });
+    return ok({ count: targets.length });
   });
 
   // ---------- Ticket approval ----------
   r.post('/api/tickets/:id/approve-perm', ctx => {
     needPerm(ctx, 'ticket');
-    const [okay, msg] = approvePermTicket(parseId(ctx, 'id'), ctx.user);
+    const [okay, msg] = approvePermTicket(parseId(ctx, 'id'), ctx.user, ctx.body?.reason);
     if (!okay) fail(msg, 400);
     return ok({ message: msg });
   });
@@ -153,7 +155,14 @@ export function registerExtraRoutes(r) {
     if (Number(ctx.user.uid) === Number(t.uid)) fail('不能审批自己的自请禁言工单', 400);
     if (!['open', 'processing'].includes(t.status)) fail('该工单已经处理完毕', 400);
     const days = Math.max(0, Math.min(30, intOr(t.mute_days, 7)));
-    muteUser(ctx.user.uid, t.uid, days, `本人申请禁言（工单 #${t.id}）`);
+    const reason = String(ctx.body?.reason ?? '').trim().slice(0, 500);
+    if (!reason) fail('必须填写审批原因，原因会公示在陶片上', 400);
+    try {
+      issueShard(ctx.user.uid, {
+        type: 'mute', action: 'add', uids: [t.uid], days, reason,
+        title: `工单 #${t.id} 自请禁言`,
+      });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
     const msg = days ? `已批准自请禁言 ${days} 天。` : '已批准自请永禁。';
     db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)')
       .run(t.id, ctx.user.uid, ctx.user.username, msg, nowStr());

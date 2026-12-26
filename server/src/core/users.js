@@ -168,27 +168,48 @@ export function banUser(actorUid, uid, on, reason = '') {
   return true;
 }
 
-export function muteUser(actorUid, uid, days, reason = '') {
+// permanent=true 时 is_muted=1 且 mute_until 为空即永久禁言；
+// 否则 days>0 为限时禁言，days<=0 为解除禁言。
+export function muteUser(actorUid, uid, days, reason = '', permanent = false) {
   const [ok, msg] = manageGuard(actorUid, uid, '该用户');
   if (!ok) throw new ValueError(msg);
-  const until = days > 0 ? new Date(Date.now() + days * 86400000).toISOString().slice(0, 19).replace('T', ' ') : '';
+  const n = Math.max(0, intOr(days, 0));
+  const isPermanent = permanent === true;
+  const muted = isPermanent || n > 0;
+  const until = !isPermanent && n > 0
+    ? new Date(Date.now() + n * 86400000).toISOString().slice(0, 19).replace('T', ' ')
+    : '';
   db.prepare('UPDATE users SET is_muted=?,muted_at=?,mute_until=?,mute_reason=? WHERE uid=?')
-    .run(days ? 1 : 0, days ? nowStr() : '', until, String(reason || '').slice(0, 500), intOr(uid));
+    .run(muted ? 1 : 0, muted ? nowStr() : '', until, muted ? String(reason || '').slice(0, 500) : '', intOr(uid));
   return true;
 }
 
-export function punish(actorUid, uid, reason = '') {
+// 棕名 / 撤销棕名：写入 users.is_cheater 与 punishments 历史，由 core/shards.js 统一记录陶片。
+export function setBrown(actorUid, uid, on, reason = '') {
   const [ok, msg] = manageGuard(actorUid, uid, '该用户');
   if (!ok) throw new ValueError(msg);
   const u = userRow(uid);
   if (!u) throw new ValueError('用户不存在');
+  const text = String(reason || '').slice(0, 500);
   const before = Number(u.credit || 100);
-  const after = Math.max(0, before - 20);
-  db.prepare('UPDATE users SET credit=?,is_cheater=1,cheat_reason=?,cheated_at=?,cheat_count=cheat_count+1 WHERE uid=?')
-    .run(after, String(reason || '').slice(0, 500), nowStr(), uid);
-  db.prepare('INSERT INTO punishments(uid,by_uid,reason,credit_before,credit_after,credit_delta,action,created_at) VALUES(?,?,?,?,?,?,?,?)')
-    .run(uid, actorUid, String(reason || '').slice(0, 500), before, after, after - before, 'punish', nowStr());
+  if (on) {
+    const after = Math.max(0, before - 20);
+    db.prepare('UPDATE users SET credit=?,is_cheater=1,cheat_reason=?,cheated_at=?,cheat_count=cheat_count+1 WHERE uid=?')
+      .run(after, text, nowStr(), uid);
+    db.prepare('INSERT INTO punishments(uid,by_uid,reason,credit_before,credit_after,credit_delta,action,created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(uid, actorUid, text, before, after, after - before, 'punish', nowStr());
+  } else {
+    const after = Math.min(100, before + 20);
+    db.prepare('UPDATE users SET credit=?,is_cheater=0,cheat_reason=?,cheated_at=? WHERE uid=?')
+      .run(after, '', '', uid);
+    db.prepare('INSERT INTO punishments(uid,by_uid,reason,credit_before,credit_after,credit_delta,action,created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(uid, actorUid, text || '撤销处罚', before, after, after - before, 'revoke', nowStr());
+  }
   return true;
+}
+
+export function punish(actorUid, uid, reason = '') {
+  return setBrown(actorUid, uid, true, reason);
 }
 
 // System-originated punishment (e.g. contest cheat by a per-contest manager who has
@@ -205,17 +226,8 @@ export function punishAsSystem(uid, reason = '', byUid = 0) {
   return true;
 }
 
-export function revokePunish(actorUid, uid) {
-  const [ok, msg] = manageGuard(actorUid, uid, '该用户');
-  if (!ok) throw new ValueError(msg);
-  const u = userRow(uid);
-  if (!u) throw new ValueError('用户不存在');
-  const before = Number(u.credit || 100);
-  const after = Math.min(100, before + 20);
-  db.prepare('UPDATE users SET credit=?,is_cheater=0,cheat_reason=?,cheated_at=? WHERE uid=?').run(after, '', '', uid);
-  db.prepare('INSERT INTO punishments(uid,by_uid,reason,credit_before,credit_after,credit_delta,action,created_at) VALUES(?,?,?,?,?,?,?,?)')
-    .run(uid, actorUid, '撤销处罚', before, after, after - before, 'revoke', nowStr());
-  return true;
+export function revokePunish(actorUid, uid, reason = '撤销处罚') {
+  return setBrown(actorUid, uid, false, reason);
 }
 
 export function isMuted(u) {
