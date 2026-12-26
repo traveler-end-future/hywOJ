@@ -5,6 +5,8 @@ import { initDb, db } from '../src/db.js';
 import { Router } from '../src/routes/router.js';
 import { registerProblemRoutes } from '../src/routes/problems.js';
 import { PERM_BITS } from '../src/permissions.js';
+import { createTicket } from '../src/core/content.js';
+import { approvePublishTicket } from '../src/core/extra.js';
 import {
   createProblem, deleteProblem, addCase, addCases, getCaseView, loadCaseCfg, problemDir,
 } from '../src/core/problems.js';
@@ -147,16 +149,43 @@ test('题目级时空限制修改会同步到所有测试点与 config.json', ()
   assert.equal(conf.memory_limit, 512 * 1048576);
 });
 
-test('普通用户不能新建题目，空限单位换算错误（超大值/负数/0/低于 1MB）仍会被拒绝', () => {
+test('普通用户可新建题目但不能直接加入主题库，需通过公开申请工单；空限非法值仍被拒绝', () => {
   const owner = makeUser('memguard');
   const adminInfo = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
     VALUES(?,?,?,?,?,?)`).run(`${tag}_memadmin`, 'memadmin', 'salt', 'hash', PERM_BITS.problem, 0);
   const admin = db.prepare('SELECT * FROM users WHERE uid=?').get(Number(adminInfo.lastInsertRowid));
   const bad = [268435456 * 1048576, 281474976710656, 295147905179352830000, -1048576, 0, 1048575, 65 * 1024 * 1048576, 'abc'];
+  // 普通用户可以新建题目，默认隐藏
+  const createdRes = call('/api/problems', owner, 'POST', { title: 'BATCHTEST user create', description: 'x', memory_limit: 128 * 1048576 });
+  assert.equal(createdRes.status, 201);
+  const userPid = createdRes.json.id;
+  created.push(userPid);
+  assert.equal(db.prepare('SELECT domain FROM problems WHERE id=?').get(userPid).domain, 'private');
+  // 允许选择仅链接可见
+  const linkRes = call('/api/problems', owner, 'POST', { title: 'BATCHTEST user link', description: 'x', domain: 'link' });
+  assert.equal(linkRes.status, 201);
+  created.push(linkRes.json.id);
+  assert.equal(db.prepare('SELECT domain FROM problems WHERE id=?').get(linkRes.json.id).domain, 'link');
+  // 普通用户不能直接创建公开题
   assert.throws(
-    () => call('/api/problems', owner, 'POST', { title: 'BATCHTEST denied', description: 'x', memory_limit: 128 * 1048576 }),
-    e => e.status === 403 && /权限/.test(e.message),
+    () => call('/api/problems', owner, 'POST', { title: 'BATCHTEST denied public', description: 'x', domain: 'public' }),
+    /主题库/,
   );
+  // 修改也不能直接把非公开题改为公开
+  assert.throws(() => call(`/api/problems/${userPid}`, owner, 'PUT', { domain: 'public' }), /主题库/);
+  // 提交「申请进入主题库」工单并由管理员审核通过后才公开
+  const tid = createTicket(owner, {
+    kind: 'publish', problem_id: userPid,
+    title: '申请将 BATCHTEST 加入主题库', content: '申请审核',
+  });
+  assert.throws(
+    () => createTicket(owner, { kind: 'publish', problem_id: userPid, title: 'again', content: 'dup' }),
+    /已经在工单/,
+  );
+  const [approved, msg] = approvePublishTicket(tid, admin);
+  assert.equal(approved, true, msg);
+  assert.equal(db.prepare('SELECT domain FROM problems WHERE id=?').get(userPid).domain, 'public');
+  db.prepare('DELETE FROM tickets WHERE id=?').run(tid);
   for (const memory_limit of bad) {
     assert.throws(
       () => call('/api/problems', admin, 'POST', { title: `BATCHTEST bad ${memory_limit}`, description: 'x', memory_limit }),

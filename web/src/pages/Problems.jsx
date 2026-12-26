@@ -67,7 +67,7 @@ export default function Problems() {
     <div className="tabs" style={{ marginBottom: 14 }}>
       {tabs.map(([k, label]) => <button key={k || 'all'} type="button"
         className={`tab ${scope === k ? 'sel' : ''}`} onClick={() => go({ scope: k })}>{label}</button>)}
-      {me && (me.level === 'super' || me.perms?.problem) && <Link className="tab" to="/create_problem">+ 创建题目</Link>}
+      {me && <Link className="tab" to="/create_problem">+ 创建题目</Link>}
       {isAdmin && <Link className="tab" to="/tags">标签管理</Link>}
     </div>
 

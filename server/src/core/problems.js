@@ -155,7 +155,11 @@ export function createProblem(user, data) {
   if (!description && !data.allowEmpty) throw new ValueError('题目描述不能为空');
   assertNoSensitive(user, title, description, data.background || '', data.input_desc || '', data.output_desc || '', data.data_range || '', data.hint || '', data.tags || '');
   const isAdmin = hasPerm(user, 'problem');
-  const domain = isAdmin && data.domain ? String(data.domain) : 'private';
+  const requestedDomain = data.domain ? String(data.domain) : '';
+  if (!isAdmin && requestedDomain === 'public') {
+    throw new ValueError('普通用户创建的题目不能直接加入主题库，保存后请提交「申请进入主题库」工单');
+  }
+  const domain = isAdmin ? (requestedDomain || 'private') : (requestedDomain === 'link' ? 'link' : 'private');
   const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
   const dataMode = normalizeDataMode(data.data_mode);
   const bin = resolveBinarySettings({}, { binary_judge: data.binary_judge, binary_threshold: data.binary_threshold });
@@ -271,6 +275,15 @@ export function updateProblem(user, pid, patch) {
   assertNoSensitive(user, ['title', 'background', 'description', 'input_desc', 'output_desc', 'data_range', 'hint', 'tags']
     .map(k => patch[k]).filter(v => v !== undefined));
   const allowed = ['title', 'difficulty', 'tags', 'time_limit', 'memory_limit', 'scoring', 'domain', 'allow_solution', 'judge_paused', 'data_mode'];
+  if (patch.domain !== undefined) {
+    const nextDomain = String(patch.domain);
+    if (!['public', 'link', 'private'].includes(nextDomain)) throw new ValueError('无效的可见性设置');
+    // 普通用户不能直接把题目设为公开进入主题库，需走「申请进入主题库」工单审核。
+    if (nextDomain === 'public' && !hasPerm(user, 'problem') && row.domain !== 'public') {
+      throw new ValueError('普通用户不能直接将题目加入主题库，请提交「申请进入主题库」工单');
+    }
+    patch = { ...patch, domain: nextDomain };
+  }
   const sets = []; const vals = [];
   if (patch.difficulty !== undefined) patch = { ...patch, difficulty: normalizeDifficulty(patch.difficulty) };
   let binaryFinal = binaryConfigFromRow(row);

@@ -34,8 +34,10 @@ export default function ProblemEdit() {
   const [attFile, setAttFile] = useState(null);
   const [attNote, setAttNote] = useState('');
   const [attBusy, setAttBusy] = useState(false);
-  const canCreate = !!(me && (me.level === 'super' || me.perms?.problem));
-  const canTransfer = !!(me && (me.level === 'super' || me.perms?.problem));
+  const isProblemAdmin = !!(me && (me.level === 'super' || me.perms?.problem));
+  // 普通用户也可以创建题目，只是不能直接加入主题库（需提交「申请进入主题库」工单）。
+  const canCreate = !!me;
+  const canTransfer = isProblemAdmin;
 
   useEffect(() => {
     get('/teams/manageable').then(r => setSourceTeams(r.teams || [])).catch(() => {});
@@ -84,7 +86,7 @@ export default function ProblemEdit() {
 
   if (loadError) return <Card><LoadError error={loadError} onRetry={() => setLoadTick(t => t + 1)} /></Card>;
   if (isNew && !canCreate) return <Card>
-    <div className="empty">没有权限创建题目，仅拥有「题目管理」权限的管理员可以新建题目。<div style={{ marginTop: 12 }}><Link to="/problems">返回题库</Link></div></div>
+    <div className="empty">请先登录后再创建题目。<div style={{ marginTop: 12 }}><Link to="/problems">返回题库</Link></div></div>
   </Card>;
   if (!form) return <Card>加载中…</Card>;
 
@@ -189,7 +191,9 @@ export default function ProblemEdit() {
               </select></label>
             <label className="field"><span>可见性</span>
               <select className="select" value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))}>
-                {DOMAINS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                {DOMAINS
+                  .filter(([k]) => isProblemAdmin || k !== 'public' || form.domain === 'public')
+                  .map(([k, l]) => <option key={k} value={k} disabled={!isProblemAdmin && k === 'public'}>{l}</option>)}
               </select></label>
             <label className="field"><span>时间限制（ms，单点）</span>
               <input className="input" type="number" value={form.time_limit} onChange={e => setForm(f => ({ ...f, time_limit: e.target.value }))} /></label>
@@ -217,6 +221,7 @@ export default function ProblemEdit() {
             传统式数据：上传静态 .in/.out 测试点文件；生成式数据：由生成器 gen 在沙箱中按测试点与随机 seed 实时生成。
             保存后可再修改，切换数据模式会自动删除旧配置（样例保留）。
             来源团队仅用于标注来源，来源团队的团长/管理员也会获得该题的管理权限。
+            {!isProblemAdmin && <> 普通用户创建的题目不能直接加入主题库：可先设为「隐藏」或「仅链接可见」，之后在题目页提交「申请进入主题库」工单，审核通过后公开。</>}
           </p>
           <div className="rulebox" style={{ marginBottom: 14 }}>
             <label className="row" style={{ gap: 8 }}>

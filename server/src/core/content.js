@@ -423,6 +423,15 @@ export function createTicket(user, data) {
     const pending = db.prepare("SELECT 1 FROM tickets WHERE uid=? AND kind='tag' AND status IN ('open','processing') LIMIT 1").get(user.uid);
     if (pending) throw new ValueError('你已有待处理的标签申请工单，请处理完成后再提交');
   }
+  let problemId = kind === 'contest' ? 0 : intOr(data.problem_id);
+  if (kind === 'publish') {
+    const prob = problemId > 0 ? db.prepare('SELECT id,owner_uid,domain FROM problems WHERE id=?').get(problemId) : null;
+    if (!prob) throw new ValueError('题目不存在');
+    if (Number(prob.owner_uid) !== Number(user.uid) && !hasPerm(user, 'problem')) throw new ValueError('只能为自己的题目申请进入主题库');
+    if ((prob.domain || 'public') === 'public') throw new ValueError('这道题已经在主题库中');
+    const exist = db.prepare("SELECT id FROM tickets WHERE kind='publish' AND problem_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(problemId);
+    if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
+  }
   let muteDays = intOr(data.mute_days);
   if (kind === 'mute') {
     if (data.mute_days === undefined || data.mute_days === null || data.mute_days === '') muteDays = 7;
@@ -440,7 +449,7 @@ export function createTicket(user, data) {
     if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
   }
   const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(user.uid, user.username, kind, kind === 'contest' ? 0 : intOr(data.problem_id),
+    .run(user.uid, user.username, kind, problemId,
       kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
       permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id));
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);

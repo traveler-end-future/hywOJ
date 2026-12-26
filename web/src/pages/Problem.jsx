@@ -351,6 +351,17 @@ export default function Problem() {
         <div className="row wrap" style={{ gap: 6 }}>
           <a className="btn sm" href={`/problem/${pid}/edit`} target="_blank" rel="noreferrer">编辑题目</a>
           <a className="btn sm" href={`/problem/${pid}/cases`} target="_blank" rel="noreferrer">测试数据</a>
+          {p.domain !== 'public' && <button className="btn sm primary" onClick={async () => {
+            try {
+              const r = await post('/tickets', {
+                kind: 'publish', problem_id: Number(pid),
+                title: `申请将题目 #${pid}《${p.title}》加入主题库`,
+                content: `申请将题目 #${pid} 加入主题库，请管理员审核。`,
+              });
+              toast(`已提交申请工单 #${r.id}`, 'success');
+              nav(`/ticket/${r.id}`);
+            } catch (e) { toast(e.message, 'error'); }
+          }}>申请进入主题库</button>}
           <button className="btn sm danger" onClick={() => confirm('确定删除这道题？', async () => { await del(`/problems/${pid}`); toast('已删除', 'success'); nav('/problems'); })}>删除</button>
         </div>
         {p.edit_msg && !p.editable && <p className="meta">{p.edit_msg}</p>}

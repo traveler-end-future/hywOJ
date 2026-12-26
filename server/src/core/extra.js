@@ -19,7 +19,7 @@ export function quotaCheck(uid, kind) {
   const u = userRow(uid);
   if (!u) return [false, '用户不存在'];
   if (isSuperUser(u) || hasPerm(u, kind)) return [true, '管理权限无限制'];
-  if (kind === 'problem') return [false, '普通用户不能创建题目'];
+  if (kind === 'problem') return [true, '创建题目数量不限制（加入主题库需审核）'];
   if (kind === 'contest') return [true, '创建比赛数量不限制'];
   return [false, '未知类型'];
 }

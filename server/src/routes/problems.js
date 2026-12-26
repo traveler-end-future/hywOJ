@@ -58,7 +58,8 @@ export function registerProblemRoutes(r) {
   })));
 
   r.post('/api/problems', ctx => {
-    const u = needPerm(ctx, 'problem');
+    // 普通用户也可以创建题目（默认非公开）；加入主题库需通过「申请进入主题库」工单审核。
+    const u = needLogin(ctx);
     guardMemoryLimit(ctx.body.memory_limit);
     return ok({ id: createProblem(u, ctx.body) }, { status: 201 });
   });

@@ -23,10 +23,10 @@ function makeUser(name, perm = 0) {
 }
 
 function makeProblem(owner, domain = 'private') {
+  // 普通用户创建时不能直接指定 public，这里先建私有题后再按测试需要设置可见性。
   const pid = createProblem(owner, {
     title: `${tag} problem`,
     description: 'secret',
-    domain,
     time_limit: 1000,
     memory_limit: 256 * 1024 * 1024,
   });
