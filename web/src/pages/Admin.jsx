@@ -17,6 +17,10 @@ const TABS = [
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
 ];
 
+// 管理列表的「查看域」筛选选项：全部 / 公开 / 仅链接 / 隐藏。
+const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏']];
+const OWNER_DOMAIN_KINDS = ['problem', 'contest', 'article', 'problem_list'];
+
 // 每个管理项需要的权限（空数组 = 任意管理成员可看；superadmin = 仅超管）。
 // 左侧选项卡按当前账号实际权限动态显示，直接打开未授权的 ?tab= 也会被重定向/拦截。
 const TAB_PERMS = {
@@ -91,7 +95,10 @@ export default function Admin() {
   const [probs, setProbs] = useState({ problems: [], total: 0 });
   const [quotes, setQuotes] = useState([]);
   const [allLists, setAllLists] = useState([]);
+  const [listDomain, setListDomain] = useState('');
   const [ctList, setCtList] = useState({ contests: [], total: 0 });
+  const [contestDomain, setContestDomain] = useState('');
+  const [auditDomain, setAuditDomain] = useState('');
   const [tkList, setTkList] = useState({ tickets: [], total: 0 });
   const [tkStatus, setTkStatus] = useState('');
   const [tkPage, setTkPage] = useState(1);
@@ -104,7 +111,7 @@ export default function Admin() {
   const [uidBanForm, setUidBanForm] = useState({ start_uid: '', end_uid: '', reason: '' });
   const [quoteForm, setQuoteForm] = useState({ text: '', author: '', kind: 'saying' });
   const [ownerData, setOwnerData] = useState({ kinds: [], items: [], total: 0, page: 1, size: 20, label: '' });
-  const [ownerQuery, setOwnerQuery] = useState({ kind: 'problem', q: '', page: 1 });
+  const [ownerQuery, setOwnerQuery] = useState({ kind: 'problem', q: '', page: 1, domain: '' });
   const [ownerTarget, setOwnerTarget] = useState('');
   const [pq, setPq] = useState({ q: '', page: 1, size: 20, domain: '', difficulty: '' });
   const [sandbox, setSandbox] = useState(null);
@@ -180,11 +187,11 @@ export default function Admin() {
         try { setPunishRows((await get('/admin/punishments?limit=30')).rows || []); } catch { /* 记录读取失败不阻塞用户列表 */ }
         try { setGuzhiRecalc(await get('/admin/guzhi-recalc')); } catch { /* ignore */ }
       }
-      if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20`));
+      if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20${ownerQuery.domain ? `&domain=${encodeURIComponent(ownerQuery.domain)}` : ''}`));
       if (t === 'submissions') { setSubs(await get(`/submissions?page=${sq.page}&vp=all`)); setJob(null); }
       if (t === 'discuss') { setDiscSel([]); setDiscuss(await get(`/discussions?page=${dq.page}`)); }
       if (t === 'audits') {
-        const r = await get('/admin/audits');
+        const r = await get(`/admin/audits${auditDomain ? `?domain=${encodeURIComponent(auditDomain)}` : ''}`);
         setAudits(r.articles || []);
         setAuditsAll(r.all || []);
         setArtSel([]);
@@ -204,8 +211,8 @@ export default function Admin() {
         setPaintStatus(await get('/admin/paint/status'));
       }
       if (t === 'problems') await loadProblems();
-      if (t === 'lists') setAllLists((await get('/admin/problem-lists')).lists || []);
-      if (t === 'contests') setCtList(await get('/contests?page=1&size=100'));
+      if (t === 'lists') setAllLists((await get(`/admin/problem-lists${listDomain ? `?domain=${encodeURIComponent(listDomain)}` : ''}`)).lists || []);
+      if (t === 'contests') setCtList(await get(`/contests?page=1&size=100${contestDomain ? `&domain=${encodeURIComponent(contestDomain)}` : ''}`));
       if (t === 'tickets') { setTkSel([]); setTkList(await get(`/tickets?status=${encodeURIComponent(tkStatus)}&page=${tkPage}&size=30`)); }
       if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
@@ -246,6 +253,7 @@ export default function Admin() {
     setLoadErrors(prev => { if (!prev.owner) return prev; const n = { ...prev }; delete n.owner; return n; });
     try {
       const p = new URLSearchParams({ kind: next.kind, q: next.q, page: String(next.page), size: '20' });
+      if (next.domain) p.set('domain', next.domain);
       setOwnerData(await get(`/admin/ownership?${p}`));
       setLoaded(prev => ({ ...prev, owner: true }));
     } catch (e) {
@@ -476,7 +484,14 @@ export default function Admin() {
           onChange={page => loadProblems({ page })} />
       </Card>}
 
-      {tab === 'lists' && <Card title="题单管理" extra={<div className="row">
+      {tab === 'lists' && <Card title="题单管理" extra={<div className="row wrap" style={{ gap: 6 }}>
+        <select className="select" style={{ width: 120 }} value={listDomain} onChange={async e => {
+          const v = e.target.value; setListDomain(v);
+          try { setAllLists((await get(`/admin/problem-lists${v ? `?domain=${encodeURIComponent(v)}` : ''}`)).lists || []); }
+          catch (err) { toast(err.message, 'error'); }
+        }}>
+          {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
         <Link className="btn sm" to="/lists" target="_blank" rel="noreferrer">题单广场</Link>
         <button className="btn sm primary" onClick={() => window.open('/lists', '_blank')}>新建题单</button>
         <button className="btn sm" onClick={() => loadTab('lists')}>刷新</button>
@@ -503,7 +518,14 @@ export default function Admin() {
         {!allLists.length && <div className="empty">还没有题单</div>}
       </Card>}
 
-      {tab === 'contests' && <Card title="比赛管理" extra={<div className="row">
+      {tab === 'contests' && <Card title="比赛管理" extra={<div className="row wrap" style={{ gap: 6 }}>
+        <select className="select" style={{ width: 120 }} value={contestDomain} onChange={async e => {
+          const v = e.target.value; setContestDomain(v);
+          try { setCtList(await get(`/contests?page=1&size=100${v ? `&domain=${encodeURIComponent(v)}` : ''}`)); }
+          catch (err) { toast(err.message, 'error'); }
+        }}>
+          {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
         <Link className="btn sm" to="/contests" target="_blank" rel="noreferrer">新建 / 编辑比赛</Link>
         <button className="btn sm" onClick={async () => {
           try { const r = await post('/admin/settle-ratings', {}); toast(`已结算 ${r.settled || 0} 场`, 'success'); loadTab('contests'); }
@@ -513,13 +535,15 @@ export default function Admin() {
       </div>}>
         <div className="table-wrap"><table className="tbl">
           <thead><tr><th style={{ width: 64 }}>编号</th><th>比赛</th><th style={{ width: 90 }}>赛制</th>
-            <th style={{ width: 90 }}>状态</th><th style={{ width: 150 }}>开始</th><th style={{ width: 150 }}>结束</th><th>操作</th></tr></thead>
+            <th style={{ width: 90 }}>状态</th><th style={{ width: 84 }}>可见性</th><th style={{ width: 150 }}>开始</th><th style={{ width: 150 }}>结束</th><th>操作</th></tr></thead>
           <tbody>{ctList.contests?.map(c => <tr key={c.id}>
             <td className="num meta">C{c.id}</td>
             <td><Link to={`/contest/${c.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{c.title}</Link></td>
             <td className="meta">{c.rule}</td>
             <td><span className={`tag ${c.phase === 'running' ? 'green' : c.phase === 'before' ? 'orange' : 'grey'}`}>
               {c.phase === 'running' ? '进行中' : c.phase === 'before' ? '未开始' : '已结束'}</span></td>
+            <td><span className={`tag ${c.domain === 'public' ? 'green' : c.domain === 'link' ? 'orange' : 'grey'}`}>
+              {c.domain === 'public' ? '公开' : c.domain === 'link' ? '仅链接' : '隐藏'}</span></td>
             <td className="meta">{c.start_time}</td>
             <td className="meta">{c.end_time}</td>
             <td><div className="row wrap">
@@ -583,6 +607,11 @@ export default function Admin() {
             <input className="input" value={ownerQuery.q} placeholder="留空列出全部"
               onChange={e => setOwnerQuery(o => ({ ...o, q: e.target.value }))}
               onKeyDown={e => { if (e.key === 'Enter') loadOwner({ page: 1 }); }} /></label>
+          {OWNER_DOMAIN_KINDS.includes(ownerQuery.kind) && <label className="field" style={{ flex: '0 0 130px', margin: 0 }}><span>查看域</span>
+            <select className="input" value={ownerQuery.domain || ''}
+              onChange={e => loadOwner({ domain: e.target.value, page: 1 })}>
+              {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select></label>}
           <button className="btn sm" onClick={() => loadOwner({ page: 1 })}>搜索</button>
           <label className="field" style={{ flex: '0 0 210px', margin: 0 }}><span>目标用户（UID / 用户名）</span>
             <input className="input" value={ownerTarget} placeholder="例如 5 或 rusin"
@@ -1022,7 +1051,15 @@ export default function Admin() {
       </Card>}
 
       {tab === 'audits' && <>
-        <Card title="待审专栏 / 题解">
+        <Card title="待审专栏 / 题解" extra={<select className="select" style={{ width: 120 }} value={auditDomain} onChange={async e => {
+          const v = e.target.value; setAuditDomain(v);
+          try {
+            const r = await get(`/admin/audits${v ? `?domain=${encodeURIComponent(v)}` : ''}`);
+            setAudits(r.articles || []); setAuditsAll(r.all || []); setArtSel([]);
+          } catch (err) { toast(err.message, 'error'); }
+        }}>
+          {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>}>
           {!loaded.audits ? <Loading /> : audits.length ? audits.map(a => <div key={a.id} className="row wrap" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
             <div className="col"><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer">{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {ARTICLE_CAT_LABEL[a.category] || a.category} · {a.created_at}</div></div>
             <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>

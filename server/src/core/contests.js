@@ -633,7 +633,7 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
   return { rule: s.rule, pids: s.pids, letters: Object.fromEntries(s.pids.map((p, i) => [p, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)])), scores: s.scores, rows: out, mode, hidden, note, frozen: mode === 'frozen', phase: contestPhase(ct, now), settings: s, hack_enabled: s.hack_enabled };
 }
 
-export function listContests(user, { page = 1, size = 20, publicOnly = false } = {}) {
+export function listContests(user, { page = 1, size = 20, publicOnly = false, domain = '' } = {}) {
   const p = Math.max(1, Math.floor(intOr(page, 1))); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   let rows = db.prepare(`SELECT c.*, u.username AS owner_name, st.name AS source_team_name
     FROM contests c LEFT JOIN users u ON u.uid=c.owner_uid
@@ -642,6 +642,11 @@ export function listContests(user, { page = 1, size = 20, publicOnly = false } =
   // 首页预览等场景只返回公开比赛，即使请求者拥有比赛管理权限也不展示非公开比赛。
   if (publicOnly) rows = rows.filter(c => contestIsPublic(c));
   else if (!canPublishContest(user)) rows = rows.filter(c => contestIsPublic(c) || (user && Number(c.owner_uid) === Number(user.uid)));
+  // 管理列表可按可见性域筛选（全部 / 公开 / 仅链接 / 隐藏），仅比赛管理员生效。
+  const wantDomain = String(domain || '');
+  if (!publicOnly && canPublishContest(user) && ['public', 'link', 'private'].includes(wantDomain)) {
+    rows = rows.filter(c => (c.domain || 'public') === wantDomain);
+  }
   return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c) })) };
 }
 

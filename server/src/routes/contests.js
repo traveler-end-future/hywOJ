@@ -18,7 +18,7 @@ export function registerContestRoutes(r) {
   r.get('/api/contests', ctx => {
     const preview = ctx.query.preview === '1';
     return ok(listContests(ctx.user, {
-      page: ctx.query.page, size: preview ? 6 : 20, publicOnly: preview,
+      page: ctx.query.page, size: preview ? 6 : 20, publicOnly: preview, domain: ctx.query.domain,
     }));
   });
   r.get('/api/contests/rules', ctx => ok({ rules: CONTEST_RULES.map(([key, label, desc]) => ({ key, label, desc })) }));

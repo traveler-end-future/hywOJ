@@ -47,9 +47,12 @@ export function registerAdminRoutes(r) {
   // Admin list management must see all lists, including other users' private ones.
   r.get('/api/admin/problem-lists', ctx => {
     needPerm(ctx, 'problem');
+    const domain = String(ctx.query.domain || '');
+    const where = ['public', 'link', 'private'].includes(domain) ? 'WHERE l.domain=?' : '';
+    const args = where ? [domain] : [];
     const lists = db.prepare(`SELECT l.*,
         (SELECT COUNT(*) FROM problem_list_items i WHERE i.list_id=l.id) AS count
-      FROM problem_lists l ORDER BY l.id DESC`).all();
+      FROM problem_lists l ${where} ORDER BY l.id DESC`).all(...args);
     return ok({ lists });
   });
   // Manually settle Ratings (recalculate after a contest ends).
@@ -304,9 +307,14 @@ export function registerAdminRoutes(r) {
 
   r.get('/api/admin/audits', ctx => {
     needPerm(ctx, 'solution');
+    const domain = String(ctx.query.domain || '');
+    const onlyDomain = ['public', 'link', 'private'].includes(domain);
+    const where = onlyDomain ? 'WHERE domain=?' : '';
+    const args = onlyDomain ? [domain] : [];
+    const pendingWhere = onlyDomain ? "WHERE audit_status='pending' AND domain=?" : "WHERE audit_status='pending'";
     return ok({
-      articles: db.prepare("SELECT id,uid,username,title,category,problem_id,created_at FROM articles WHERE audit_status='pending' ORDER BY id DESC").all(),
-      all: db.prepare("SELECT id,uid,username,title,category,problem_id,domain,audit_status,created_at FROM articles ORDER BY id DESC LIMIT 100").all(),
+      articles: db.prepare(`SELECT id,uid,username,title,category,problem_id,domain,created_at FROM articles ${pendingWhere} ORDER BY id DESC`).all(...args),
+      all: db.prepare(`SELECT id,uid,username,title,category,problem_id,domain,audit_status,created_at FROM articles ${where} ORDER BY id DESC LIMIT 100`).all(...args),
     });
   });
   // 批量删除讨论 / 工单 / 专栏文章 / 提交（按对应管理权限校验）。
@@ -376,7 +384,7 @@ export function registerAdminRoutes(r) {
     const u = needLogin(ctx);
     if (!isSuperUser(u)) fail('只有超级管理员可以查看内容归属', 403);
     return ok(listOwnedContent(u, ctx.query.kind || 'problem', {
-      q: ctx.query.q || '', page: ctx.query.page, size: ctx.query.size || 20,
+      q: ctx.query.q || '', page: ctx.query.page, size: ctx.query.size || 20, domain: ctx.query.domain || '',
     }));
   });
   r.post('/api/admin/ownership/transfer', ctx => {
