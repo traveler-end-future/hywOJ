@@ -32,10 +32,16 @@ import {
   verifyAccessKey, issueToken, handlePaintboardUpgrade,
 } from './core/paintboard.js';
 import { resumeStalePending, pump, judgeQueueStatus } from './core/judge.js';
+import { repairPrivateConversations } from './core/messages.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings, settleEndedGuzhiContests } from './core/contests.js';
 
 initDb();
+// 修复旧数据迁移/前移遗留的孤儿会话与负数参与者引用，恢复前端不可见的私信。
+try {
+  const pm = repairPrivateConversations();
+  if (pm.repaired || pm.conversations) console.log(`[message] 已恢复 ${pm.repaired} 条私信（新建/整理 ${pm.conversations} 个会话）`);
+} catch (e) { console.warn('[message] 会话修复失败:', e.message); }
 // Retire legacy base64url paint keys and reissue them as UUIDs.
 try {
   const n = migrateLegacyAccessKeys();

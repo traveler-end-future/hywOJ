@@ -174,3 +174,60 @@ export function markConversationRead(uid, peerUid) {
   if (c) db.prepare('UPDATE private_messages SET is_read=1 WHERE conversation_id=? AND receiver_uid=?').run(c.id, uid);
   return true;
 }
+
+// 旧数据前移/迁移可能把会话行的参与者写成负数或丢失会话行，消息仍留在 private_messages 里，
+// 前端按会话 JOIN 时就会看不到这些私信。这里按消息的收发双方重建/合并会话并重新挂回消息。
+function syncConversationMeta(convId) {
+  const stats = db.prepare('SELECT COUNT(*) n, MIN(created_at) mn FROM private_messages WHERE conversation_id=?').get(convId);
+  if (!stats || !stats.n) return;
+  const last = db.prepare('SELECT sender_uid, content, created_at FROM private_messages WHERE conversation_id=? ORDER BY created_at DESC, id DESC LIMIT 1').get(convId);
+  const existing = db.prepare('SELECT created_at FROM private_conversations WHERE id=?').get(convId);
+  const created = existing?.created_at && stats.mn && existing.created_at < stats.mn ? existing.created_at : (stats.mn || existing?.created_at || nowStr());
+  db.prepare('UPDATE private_conversations SET created_at=?, updated_at=?, last_message=?, last_sender_uid=? WHERE id=?')
+    .run(created, last?.created_at || nowStr(), String(last?.content || '').slice(0, 200), Number(last?.sender_uid) || 0, convId);
+}
+
+export function repairPrivateConversations() {
+  const badConvIds = db.prepare(`SELECT c.id FROM private_conversations c
+    LEFT JOIN users ua ON ua.uid=c.user_a LEFT JOIN users ub ON ub.uid=c.user_b
+    WHERE c.user_a<=0 OR c.user_b<=0 OR c.user_a=c.user_b OR c.user_a>c.user_b OR ua.uid IS NULL OR ub.uid IS NULL`).all().map(r => r.id);
+  const orphanIds = db.prepare(`SELECT DISTINCT m.conversation_id cid FROM private_messages m
+    LEFT JOIN private_conversations c ON c.id=m.conversation_id WHERE c.id IS NULL`).all().map(r => r.cid);
+  const ids = [...new Set([...badConvIds, ...orphanIds])];
+  if (!ids.length) return { repaired: 0, conversations: 0 };
+  let repaired = 0;
+  let touched = 0;
+  db.transaction(() => {
+    for (const cid of ids) {
+      const rows = db.prepare('SELECT id, sender_uid, receiver_uid FROM private_messages WHERE conversation_id=? ORDER BY id').all(cid);
+      const groups = new Map();
+      for (const r of rows) {
+        const a = Number(r.sender_uid), b = Number(r.receiver_uid);
+        if (!(a > 0) || !(b > 0) || a === b) continue;
+        const [x, y] = normPair(a, b);
+        if (!db.prepare('SELECT 1 FROM users WHERE uid=?').get(x) || !db.prepare('SELECT 1 FROM users WHERE uid=?').get(y)) continue;
+        const key = `${x}:${y}`;
+        if (!groups.has(key)) groups.set(key, { x, y, ids: [] });
+        groups.get(key).ids.push(r.id);
+      }
+      for (const g of groups.values()) {
+        let conv = db.prepare('SELECT id FROM private_conversations WHERE user_a=? AND user_b=?').get(g.x, g.y);
+        if (!conv) {
+          const info = db.prepare('INSERT INTO private_conversations(user_a,user_b,created_at,updated_at) VALUES(?,?,?,?)')
+            .run(g.x, g.y, nowStr(), nowStr());
+          conv = { id: Number(info.lastInsertRowid) };
+          touched++;
+        }
+        const marks = g.ids.map(() => '?').join(',');
+        repaired += db.prepare(`UPDATE private_messages SET conversation_id=? WHERE id IN (${marks})`).run(conv.id, ...g.ids).changes;
+        syncConversationMeta(conv.id);
+      }
+      // 负数/无效参与者的会话行若已无消息，直接清掉；消息已迁移到有效会话。
+      if (badConvIds.includes(cid)) {
+        const left = db.prepare('SELECT COUNT(*) n FROM private_messages WHERE conversation_id=?').get(cid).n;
+        if (!left) db.prepare('DELETE FROM private_conversations WHERE id=?').run(cid);
+      }
+    }
+  })();
+  return { repaired, conversations: touched };
+}

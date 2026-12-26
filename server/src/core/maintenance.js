@@ -10,6 +10,7 @@ import { BASE, DATA, PROBLEMS_DIR, USERS_DIR, SNAPSHOT_DIR } from '../config.js'
 import { nowStr, fileStamp, intOr, randomToken, ValueError } from '../util.js';
 import { rejudge, judgeQueueStatus, failStalePending } from './judge.js';
 import { clearQuickLinkCache } from './links.js';
+import { repairPrivateConversations } from './messages.js';
 import { sandboxInfo, selftest, anomalies } from '../sandbox.js';
 
 // ---------- Background job status ----------
@@ -592,6 +593,8 @@ export function renumberSelected(kinds) {
   clearQuickLinkCache();
   renameDataDirs(maps.users || new Map(), maps.problems || new Map(), maps.submissions || new Map());
   syncProblemMetaFiles();
+  // 前移后兜底修复因历史负数占位/会话冲突而无法匹配的私信会话。
+  try { repairPrivateConversations(); } catch { /* ignore */ }
   return shifted;
 }
 
