@@ -35,6 +35,7 @@ export default function Problem() {
   const [myLists, setMyLists] = useState([]);
   const [listPick, setListPick] = useState('');
   const [lang, setLang] = useState('cpp14');
+  const [o2, setO2] = useState(false);
   const [code, setCode] = useState(TEMPLATES.cpp14);
   const [busy, setBusy] = useState(false);
   const [submitState, setSubmitState] = useState(null);
@@ -58,6 +59,7 @@ export default function Problem() {
       const next = allowedLangs[0];
       setLang(next);
       setCode(TEMPLATES[next] || '');
+      setO2(false);
     }
   }, [contestId, allowedLangKey]);
 
@@ -86,7 +88,8 @@ export default function Problem() {
   // 自动缩进统一 4 个空格（CodeMirror 默认 indentUnit 是 2 格）。
   const extensions = useMemo(() => [lang === 'python3' ? python() : cpp(), indentUnit.of('    ')], [lang]);
 
-  const changeLang = v => { setLang(v); setCode(TEMPLATES[v] || ''); };
+  const changeLang = v => { setLang(v); setCode(TEMPLATES[v] || ''); setO2(false); };
+  const cppLike = lang === 'cpp14' || lang === 'plusc';
 
   // 提交后留在本题页面，轮询评测状态并在提交区直接展示结果。
   useEffect(() => {
@@ -129,6 +132,7 @@ export default function Problem() {
     try {
       const r = await post('/submit', {
         problem_id: Number(pid), language: lang, code,
+        ...(cppLike && o2 ? { o2: true } : {}),
         ...(contestId ? { contest_id: contestId } : {}),
       });
       setSubmitState({ id: r.id, status: 'PENDING', score: 0, runtime: 0, message: '', phase: 'done' });
@@ -235,6 +239,13 @@ export default function Problem() {
               <input type="file" className="input" accept=".cpp,.cc,.cxx,.c,.h,.hpp,.py,.cqq,.txt,text/plain"
                 onChange={importCodeFile} disabled={busy} />
             </label>
+            {cppLike && <label className="field submit-o2" title="勾选后使用 O2 优化编译，默认不启用；代码中不允许使用 #pragma、内联汇编等手动优化手段">
+              <span>编译优化</span>
+              <span className="check-inline">
+                <input type="checkbox" checked={o2} onChange={e => setO2(e.target.checked)} disabled={busy} />
+                <span>启用 O2（默认关闭）</span>
+              </span>
+            </label>}
           </div>
           <CodeMirror value={code} height="360px" extensions={extensions}
             editable={!busy}
@@ -248,6 +259,7 @@ export default function Problem() {
               {contestId > 0 && contestInfo
                 ? `计入比赛 #${contestId}${allowedLangs.length ? ` · 限定语言：${allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}` : ''}`
                 : '提交后将在此刷新评测状态与结果'}
+              {cppLike ? ' · 代码中禁止 #pragma、内联汇编等手动优化语法' : ''}
             </span>
           </div>
           {submitState && <div className={`submit-feedback${submitState.phase === 'error' ? ' error' : ''}`} role="status" aria-live="polite">

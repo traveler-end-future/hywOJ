@@ -164,11 +164,14 @@ export function submit(user, data, ip = '') {
       if (now > ct.end_time && !(Number(user.uid) === Number(ct.owner_uid) || hasPerm(user, 'contest'))) throw new ValueError('比赛已结束');
     }
   }
-  const info = db.prepare('INSERT INTO submissions(uid,username,problem_id,contest_id,language,status,score,created_at,vp) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run(uid, user.username, pid, contestId, lang, 'PENDING', 0, nowStr(), vpId || 0);
+  const wantO2 = data.o2 === true || data.o2 === 1 || data.o2 === '1' || data.o2 === 'true';
+  // O2 仅对 C++14 / ++C 生效；其他语言忽略该选项，默认不启用。
+  const o2 = (lang === 'cpp14' || lang === 'plusc') && wantO2 ? 1 : 0;
+  const info = db.prepare('INSERT INTO submissions(uid,username,problem_id,contest_id,language,o2,status,score,created_at,vp) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(uid, user.username, pid, contestId, lang, o2, 'PENDING', 0, nowStr(), vpId || 0);
   const sid = Number(info.lastInsertRowid);
   saveSubmissionCode({ uid, username: user.username, id: sid, language: lang }, code);
-  enqueueJob({ sid, code, language: lang, pid, contestId, scoring: p.scoring || 'average', uid, username: user.username });
+  enqueueJob({ sid, code, language: lang, pid, contestId, scoring: p.scoring || 'average', uid, username: user.username, o2: o2 === 1 });
   return sid;
 }
 
@@ -240,7 +243,7 @@ async function runJob(job) {
       const release = await acquireLocalSlot();
       try {
         result = await judgeCode(job.code, language, cases, job.scoring || 'average',
-          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks });
+          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks, o2: !!job.o2 });
       } finally { release(); }
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
@@ -287,7 +290,7 @@ export function rejudge(sid, { full = false } = {}) {
   const code = readSubmissionCode(row);
   if (!code) return false;
   db.prepare("UPDATE submissions SET status='PENDING',score=0,detail='' WHERE id=?").run(row.id);
-  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full });
+  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full, o2: !!row.o2 });
   return true;
 }
 
@@ -330,6 +333,7 @@ export function normalizeJob(raw = {}) {
     username: String(raw.username || inner.username || ''),
     rejudge: !!raw.rejudge,
     no_binary: !!raw.no_binary,
+    o2: !!raw.o2,
     enqueued_at: intOr(raw.enqueued_at) || Date.now(),
     ...(Array.isArray(raw.subtasks) ? { subtasks: raw.subtasks } : {}),
     ...(raw.cases ? { cases: raw.cases } : {}),
@@ -342,6 +346,7 @@ function jobSummary(job = {}) {
     sid: intOr(job.sid), pid: intOr(job.pid), uid: intOr(job.uid),
     username: String(job.username || ''), language: String(job.language || ''),
     rejudge: !!job.rejudge, full: !!job.no_binary,
+    o2: !!job.o2,
     scoring: job.scoring || 'average',
     enqueued_at: intOr(job.enqueued_at),
   };
@@ -403,6 +408,7 @@ export function resumeStalePending({ enqueue = enqueueJob } = {}) {
     enqueue({
       sid: row.id, pid: row.problem_id, code, language: row.language,
       scoring: p?.scoring || 'average', uid: row.uid, username: row.username,
+      o2: !!row.o2,
     });
     n++;
   }

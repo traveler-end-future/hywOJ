@@ -157,6 +157,7 @@ async function runOne(job) {
       sid,
       lang: job.language,
       rejudge: !!job.rejudge,
+      o2: !!job.o2,
       binary: job.binary || null,
       subtasks: Array.isArray(job.subtasks) ? job.subtasks : [],
       case_workers: Math.max(1, Math.floor(CPUS / JOBS)),
@@ -218,6 +219,7 @@ const server = http.createServer(async (req, res) => {
         cases,
         scoring: body.scoring === 'sum' ? 'sum' : 'average',
         rejudge: !!body.rejudge,
+        o2: !!body.o2,
         binary,
         subtasks,
       });

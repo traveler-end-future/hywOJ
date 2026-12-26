@@ -36,7 +36,7 @@ export function registerJudgeRoutes(r) {
       : sortKey === 'runtime' ? 'runtime ASC, id DESC'
       : sortKey === 'time_asc' ? 'id ASC'
       : 'id DESC';
-    const rows = db.prepare(`SELECT id,uid,username,problem_id,contest_id,language,status,score,runtime,created_at,hacked,locked,vp FROM submissions ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, size, (page - 1) * size);
+    const rows = db.prepare(`SELECT id,uid,username,problem_id,contest_id,language,o2,status,score,runtime,created_at,hacked,locked,vp FROM submissions ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, size, (page - 1) * size);
     return ok({ total, page, size, submissions: rows.map(x => submissionView(x)) });
   });
 
@@ -148,6 +148,8 @@ async function awaitRun(ctx) {
   const code = String(ctx.body.code || '');
   if (!['cpp14', 'python3', 'plusc'].includes(lang)) fail('不支持的语言', 400);
   if (code.length < 5 || code.length > 65536) fail('代码长度不合法', 400);
-  const result = await runOnInput(code, lang, ctx.body.input || '', { tl: Math.min(5000, parseInt(ctx.body.time_limit || '1000', 10)) });
+  const wantO2 = ctx.body.o2 === true || ctx.body.o2 === 1 || ctx.body.o2 === '1' || ctx.body.o2 === 'true';
+  const o2 = (lang === 'cpp14' || lang === 'plusc') && wantO2;
+  const result = await runOnInput(code, lang, ctx.body.input || '', { tl: Math.min(5000, parseInt(ctx.body.time_limit || '1000', 10)), o2, enforce: true });
   return result;
 }

@@ -885,6 +885,9 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .submit-toolbar .field { margin: 0; flex: 1 1 200px; min-width: 0; }
 .submit-toolbar .submit-lang { flex: 0 1 220px; }
 .submit-toolbar .submit-file { flex: 1 1 260px; }
+.submit-toolbar .submit-o2 { flex: 0 1 210px; }
+.check-inline { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.check-inline input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .submit-form .input[type='file'] { padding: 6px 10px; cursor: pointer; }
 .submit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .submit-login-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1171,7 +1174,8 @@ pre { tab-size: 4; -moz-tab-size: 4; }
   .tab { padding: 7px 12px; font-size: 12.5px; }
   .form-grid-2 { grid-template-columns: 1fr; }
   .submit-toolbar .submit-lang,
-  .submit-toolbar .submit-file { flex-basis: 100%; }
+  .submit-toolbar .submit-file,
+  .submit-toolbar .submit-o2 { flex-basis: 100%; }
   .submit-feedback .btn { margin-left: 0; }
 }
 

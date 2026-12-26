@@ -18,28 +18,124 @@ export function normalize(text) {
     .split('\n').map(l => l.replace(/\s+$/, '')).join('\n').trim();
 }
 
+// 去掉 C/C++ 源码里的注释与字符串/字符字面量，再进行安全关键词检查，避免误伤正常字面量。
+// 处理前先拼接反斜杠续行（C++ 翻译阶段先于注释/字面量识别），防止用续行拆分关键词绕过。
+function stripCppForSafety(source) {
+  const s = String(source || '').replace(/\\\r?\n/g, '');
+  const n = s.length;
+  let out = ''; let i = 0;
+  const isIdent = c => /[A-Za-z0-9_]/.test(c || '');
+  while (i < n) {
+    const ch = s[i]; const nx = s[i + 1];
+    if (ch === '/' && nx === '/') {
+      i += 2;
+      while (i < n && s[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && nx === '*') {
+      i += 2;
+      while (i + 1 < n && !(s[i] === '*' && s[i + 1] === '/')) i++;
+      i = Math.min(n, i + 2);
+      out += ' ';
+      continue;
+    }
+    // C++ 原始字符串 R"delim(...)delim"，跳过其中内容（含 u8R/uR/UR/LR 前缀形式）。
+    if (ch === 'R' && nx === '"') {
+      let j = i + 2; let delim = '';
+      while (j < n && s[j] !== '(' && s[j] !== '\n' && delim.length <= 16) { delim += s[j]; j++; }
+      if (j < n && s[j] === '(') {
+        const endTag = `)${delim}"`;
+        const k = s.indexOf(endTag, j + 1);
+        if (k !== -1) { i = k + endTag.length; out += '""'; continue; }
+      }
+    }
+    // C++14 数字分隔符 1'000：前一个字符是标识符/数字时不当字符字面量。
+    if (ch === '\'' && isIdent(s[i - 1])) { out += ch; i++; continue; }
+    if (ch === '"' || ch === '\'') {
+      const quote = ch; i++;
+      while (i < n) {
+        if (s[i] === '\\') { i += 2; continue; }
+        if (s[i] === quote) { i++; break; }
+        if (s[i] === '\n') break;
+        i++;
+      }
+      out += quote === '"' ? '""' : "''";
+      continue;
+    }
+    out += ch; i++;
+  }
+  return out;
+}
+
+// C++ / ++C 提交禁止手动使用 #pragma、内联汇编、优化属性等绕过评测的手段。
+function cppSafetyReason(code) {
+  const clean = stripCppForSafety(code).replace(/%:/g, '#');
+  if (/^\s*#\s*pragma\b/m.test(clean)) return '出于评测公平，代码中不允许使用 #pragma 预处理指令。';
+  if (/\b_Pragma\b/.test(clean)) return '出于评测公平，代码中不允许使用 _Pragma 操作符。';
+  // 去掉预处理 include 行后再查汇编关键字，避免 #include <asm/...> 之类的路径误伤。
+  const body = clean.replace(/^\s*#\s*include\b[^\n]*/gm, '');
+  if (/\b(?:__asm__|__asm|_asm|asm)\b/.test(body)) return '出于评测公平，代码中不允许使用内联汇编（asm / __asm__）。';
+  if (/\b__attribute__\s*\(\(\s*(?:_+)?(?:optimize|target|naked)(?:_+)?\b/.test(body)) {
+    return '出于评测公平，代码中不允许使用 __attribute__((optimize/target/naked)) 等手动优化属性。';
+  }
+  return '';
+}
+
 export function checkCodeSafety(code, lang) {
   const c = String(code || '');
   if (lang === 'python3' && /(?:^|\n)\s*(?:import\s+os|from\s+os\s+import|__import__\s*\(\s*['"]os)/.test(c)) return [false, '出于安全考虑，提交代码不允许 import os。'];
+  if (lang === 'cpp14' || lang === 'plusc') {
+    const why = cppSafetyReason(c);
+    if (why) return [false, why];
+  }
   return [true, ''];
 }
 
+// C++14 / ++C 的编译参数：
+// - 默认不启用 O2（g++ 默认 -O0；++g 默认 O0），只有提交/自测显式勾选 o2 时才加 -O2。
+// - 评测环境（onlineJudge）下给 ++g 传 -DONLINE_JUDGE=hywoi，禁止 #pragma 与手动定义 ONLINE_JUDGE；
+//   生成器/内部编译不传 onlineJudge，保持原有能力。
+export function compileArgs(lang, file, outFile, job = {}) {
+  const wantO2 = !!job.o2;
+  if (lang === 'cpp14') {
+    const args = ['-std=c++14'];
+    if (wantO2) args.push('-O2');
+    args.push('-pipe', file, '-o', outFile);
+    return args;
+  }
+  if (lang === 'plusc') {
+    const args = [];
+    if (wantO2) args.push('-O2');
+    if (job.onlineJudge) args.push('-DONLINE_JUDGE=hywoi');
+    args.push(file, '-o', outFile);
+    return args;
+  }
+  return null;
+}
+
 export async function compile(lang, code, workdir, job = {}) {
+  // 评测/自测编译用户代码时再次校验，避免绕过上层入口直接调用 compile 漏检。
+  if (job.onlineJudge && (lang === 'cpp14' || lang === 'plusc')) {
+    const [safe, reason] = checkCodeSafety(code, lang);
+    if (!safe) return [false, reason, null];
+  }
   const ext = LANGS[lang]?.ext || 'txt';
   const file = path.join(workdir, `main.${ext}`);
   fs.writeFileSync(file, String(code), 'utf8');
   const cpp = process.env.HYWOJ_GPP || (fs.existsSync(path.join('toolchain', 'mingw64', 'bin', 'g++.exe')) ? path.join(BASE, 'toolchain', 'mingw64', 'bin', 'g++.exe') : (process.platform === 'win32' ? 'g++.exe' : 'g++'));
   const py = process.env.HYWOJ_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const cqq = process.env.HYWOJ_CQQ || path.join(BASE, 'toolchain', process.platform === 'win32' ? '++g.exe' : '++g');
+  const outFile = path.join(workdir, 'main');
   if (lang === 'cpp14') {
-    const r = await awaitRun([cpp, '-std=c++14', '-O2', '-pipe', file, '-o', path.join(workdir, 'main')], workdir, 20, job, true);
+    const r = await awaitRun([cpp, ...compileArgs(lang, file, outFile, job)], workdir, 20, job, true);
     if (!r.ok) return [false, decode(r.stderr).slice(0, 4000) || '编译失败', null];
-    return [true, '', [path.join(workdir, 'main')]];
+    return [true, '', [outFile]];
   }
   if (lang === 'plusc') {
-    const r = await awaitRun([cqq, file, '-o', path.join(workdir, 'main')], workdir, 20, job, true);
+    const r = await awaitRun([cqq, ...compileArgs(lang, file, outFile, job)], workdir, 20, job, true);
     if (!r.ok) return [false, decode(r.stderr).slice(0, 4000) || '++C 编译失败', null];
-    return [true, '', [path.join(workdir, 'main')]];
+    return [true, '', [outFile]];
   }
   return [true, '', [py, file]];
 }
@@ -69,7 +165,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
   const workdir = path.join(RUN_DIR, `judge_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(workdir, { recursive: true });
   try {
-    const [ok, msg, runCmd] = await compile(lang, code, workdir, job);
+    const [ok, msg, runCmd] = await compile(lang, code, workdir, { ...job, onlineJudge: true });
     if (!ok) return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'CE', score: 0, runtime: 0, detail: String(msg).split(workdir).join('') };
     if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
     // 单个提交内部并行跑测试点的数量；远程节点可通过 job.case_workers 避免与作业并发叠加过载。
@@ -205,11 +301,16 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
   }
 }
 
-export async function runOnInput(code, lang, input, { tl = 1000, mem = 256 * MB } = {}) {
+export async function runOnInput(code, lang, input, { tl = 1000, mem = 256 * MB, o2 = false, enforce = false } = {}) {
+  // 自测（/api/run）与评测提交使用同样的安全限制；hack/内部调用不传 enforce 保持兼容。
+  if (enforce) {
+    const [safe, reason] = checkCodeSafety(code, lang);
+    if (!safe) return { status: 'CE', output: reason, runtime: 0 };
+  }
   const workdir = path.join(RUN_DIR, `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(workdir, { recursive: true });
   try {
-    const [ok, msg, runCmd] = await compile(lang, code, workdir, {});
+    const [ok, msg, runCmd] = await compile(lang, code, workdir, { o2: !!o2, onlineJudge: !!enforce });
     if (!ok) return { status: 'CE', output: String(msg).split(workdir).join(''), runtime: 0 };
     const r = await sandboxRun(runCmd, { workdir, stdinData: String(input || ''), timeout: Math.max(0.5, tl / 1000 * 1.5 + 0.5), memBytes: mem, guard: true });
     if (r.memory_exceeded) return { status: 'MLE', output: mleText(r.memory_peak, mem), runtime: r.elapsed };

@@ -112,7 +112,8 @@ async function compileGenerator(pid, job = {}) {
   const workdir = path.join(RUN_DIR, `gen_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(workdir, { recursive: true });
   try {
-    const [ok, msg, runCmd] = await compile(cfg.language, cfg.source, workdir, job);
+    // 生成器源码由出题人/管理员提供，不受提交者的 O2 选项与 ONLINE_JUDGE 限制影响。
+    const [ok, msg, runCmd] = await compile(cfg.language, cfg.source, workdir, { sid: job.sid });
     if (!ok) throw new ValueError('生成器编译失败：' + String(msg || '').slice(0, 1000));
     return { workdir, runCmd, language: cfg.language };
   } catch (e) {

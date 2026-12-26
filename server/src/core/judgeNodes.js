@@ -235,6 +235,7 @@ async function dispatchRemote(row, job, cases, workers, controller) {
     language,
     scoring: job.scoring || 'average',
     rejudge: !!job.rejudge,
+    o2: !!job.o2,
     binary: job.binary && job.binary.enabled
       ? { enabled: true, threshold: Number(job.binary.threshold) || 3 }
       : { enabled: false },

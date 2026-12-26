@@ -224,7 +224,7 @@ export default function Submission() {
         <div><div className="meta">题目</div><Link to={`/problem/${s.problem_id}`}>#{s.problem_id}</Link></div>
         <div><div className="meta">得分</div><b style={{ fontSize: 18 }}>{s.score}</b></div>
         <div><div className="meta">最长用时</div><b>{s.runtime}ms</b></div>
-        <div><div className="meta">语言</div>{s.language}</div>
+        <div><div className="meta">语言</div>{LANG_LABELS[s.language] || s.language}{Number(s.o2) ? ' · O2 优化' : ''}</div>
         <div><div className="meta">提交时间</div>{s.created_at}</div>
         {s.contest_id > 0 && <div><div className="meta">比赛</div><Link to={`/contest/${s.contest_id}`}>#{s.contest_id}</Link></div>}
       </div>
@@ -282,6 +282,7 @@ export default function Submission() {
 
     {s.code !== undefined && <Card title="提交代码" extra={<div className="row wrap" style={{ gap: 6 }}>
       <span className="tag grey">{LANG_LABELS[s.language] || s.language || '代码'}</span>
+      {Number(s.o2) ? <span className="tag orange" title="本次提交启用 -O2 优化编译">O2 优化</span> : null}
       <button className="btn sm" onClick={async () => {
         try {
           await navigator.clipboard.writeText(s.code);

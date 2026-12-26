@@ -352,7 +352,7 @@ export default function Admin() {
       <td><Link to={`/problem/${j.pid}`} target="_blank" rel="noreferrer">P{j.pid}</Link></td>
       <td><UserLink uid={j.uid} name={j.username || `UID ${j.uid}`} /></td>
       <td className="meta">{languageName[j.language] || j.language || '—'}</td>
-      <td>{j.rejudge ? <span className="tag orange">{j.full ? '完整重测' : '重测'}</span> : <span className="tag grey">提交</span>}</td>
+      <td>{j.rejudge ? <span className="tag orange">{j.full ? '完整重测' : '重测'}</span> : <span className="tag grey">提交</span>}{j.o2 ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td>
       <td className="meta">{active
         ? (j.started_at ? `${Math.max(0, Math.round((Date.now() - j.started_at) / 1000))} 秒` : '—')
         : (j.enqueued_at ? `${Math.max(0, Math.round((Date.now() - j.enqueued_at) / 1000))} 秒` : '—')}</td>

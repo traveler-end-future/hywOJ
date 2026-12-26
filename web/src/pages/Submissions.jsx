@@ -47,7 +47,7 @@ export default function Submissions() {
           <td><StatusTag value={s.status} /></td>
           <td className="num hide-sm">{s.score}</td>
           <td className="num meta hide-sm">{s.runtime}ms</td>
-          <td className="meta hide-sm">{s.language}</td>
+          <td className="meta hide-sm">{s.language}{Number(s.o2) ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td>
           <td className="meta hide-sm">{s.created_at}</td>
         </tr>)}</tbody>
       </table></div>
