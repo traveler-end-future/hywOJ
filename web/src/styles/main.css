@@ -2107,3 +2107,49 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
   .lg-row-actions { flex-wrap: wrap; }
   .lg-sub-table td.lg-problem-cell { display: flex; }
 }
+
+/* ---------- 题目题解页 ---------- */
+.sol-page { max-width: 960px; }
+.sol-summary { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
+.sol-list { display: flex; flex-direction: column; gap: 10px; }
+.sol-item { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.sol-item.open { border-color: color-mix(in srgb, var(--primary) 38%, var(--border)); }
+.sol-head { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; cursor: pointer; user-select: none; }
+.sol-head:hover { background: var(--surface-2); }
+.sol-head:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.sol-head-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.sol-arrow { color: var(--text-3); font-size: 12px; width: 12px; flex: none; }
+.sol-item.open .sol-arrow { color: var(--primary); }
+.sol-title { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.sol-title:hover { color: var(--primary); }
+.sol-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-left: 20px; color: var(--text-3); font-size: 12px; }
+.sol-body { padding: 14px 16px 16px 36px; border-top: 1px solid var(--border); line-height: 1.8; }
+.sol-body .md > :first-child { margin-top: 0; }
+.sol-body .md > :last-child { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .sol-head { padding: 10px 12px; }
+  .sol-body { padding: 12px 12px 14px 20px; }
+}
+
+/* ---------- 题目题解页 ---------- */
+.sol-page { max-width: 960px; }
+.sol-summary { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
+.sol-list { display: flex; flex-direction: column; gap: 10px; }
+.sol-item { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.sol-item.open { border-color: color-mix(in srgb, var(--primary) 38%, var(--border)); }
+.sol-head { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; cursor: pointer; user-select: none; }
+.sol-head:hover { background: var(--surface-2); }
+.sol-head:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.sol-head-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.sol-arrow { color: var(--text-3); font-size: 12px; width: 12px; flex: none; }
+.sol-item.open .sol-arrow { color: var(--primary); }
+.sol-title { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.sol-title:hover { color: var(--primary); }
+.sol-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-left: 20px; color: var(--text-3); font-size: 12px; }
+.sol-body { padding: 14px 16px 16px 36px; border-top: 1px solid var(--border); line-height: 1.8; }
+.sol-body .md > :first-child { margin-top: 0; }
+.sol-body .md > :last-child { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .sol-head { padding: 10px 12px; }
+  .sol-body { padding: 12px 12px 14px 20px; }
+}

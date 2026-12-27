@@ -26,6 +26,7 @@ const ROUTE_LOADERS = {
   '/lists': () => import('./pages/Lists.jsx'),
   '/list': () => import('./pages/List.jsx'),
   '/problem': () => import('./pages/Problem.jsx'),
+  '/problem-solutions': () => import('./pages/ProblemSolutions.jsx'),
   '/problem-edit': () => import('./pages/ProblemEdit.jsx'),
   '/problem-cases': () => import('./pages/ProblemCases.jsx'),
   '/create_problem': () => import('./pages/ProblemEdit.jsx'),
@@ -68,6 +69,7 @@ const Problems = lazy(ROUTE_LOADERS['/problems']);
 const Lists = lazy(ROUTE_LOADERS['/lists']);
 const ListPage = lazy(ROUTE_LOADERS['/list']);
 const Problem = lazy(ROUTE_LOADERS['/problem']);
+const ProblemSolutions = lazy(ROUTE_LOADERS['/problem-solutions']);
 const ProblemEdit = lazy(ROUTE_LOADERS['/problem-edit']);
 const ProblemCases = lazy(ROUTE_LOADERS['/problem-cases']);
 const ProblemCreate = lazy(ROUTE_LOADERS['/create_problem']);
@@ -124,6 +126,7 @@ function loaderKeyForPath(pathname) {
   if (pathname === '/discuss/new') return '/discuss-new';
   if (/^\/discussion\/\d+\/edit$/.test(pathname)) return '/discussion-edit';
   if (pathname === '/article/new') return '/article-new';
+  if (/^\/problem\/\d+\/solutions$/.test(pathname)) return '/problem-solutions';
   if (/^\/article\/\d+\/edit$/.test(pathname)) return '/article-new';
   if (pathname === '/lists/new' || /^\/list\/\d+\/edit$/.test(pathname)) return '/list-edit';
   if (pathname === '/teams/new' || /^\/team\/\d+\/edit$/.test(pathname)) return '/team-edit';
@@ -597,6 +600,7 @@ export default function App() {
                     <Route path="/list/:id" element={<ListPage />} />
                     <Route path="/list/:id/edit" element={<ListEdit />} />
                     <Route path="/problem/:pid" element={<Problem />} />
+                    <Route path="/problem/:pid/solutions" element={<ProblemSolutions />} />
                     <Route path="/problem/:pid/edit" element={<ProblemEdit />} />
                     <Route path="/problem/:pid/cases" element={<ProblemCases />} />
                     <Route path="/create_problem" element={<ProblemCreate />} />
