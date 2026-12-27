@@ -61,9 +61,10 @@ test('公开比赛接口与搜索、团队比赛列表均不泄露邀请码', ()
   const now = Date.now();
   const cid = createContest(owner, {
     title: `${tag} SecretInvite`, description: 'invite contest',
-    start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    start_time: fmt(now + 3600000), end_time: fmt(now + 7200000),
     problem_ids: '999999', rule: 'ioi', invite_only: true,
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(fmt(now - 3600000), fmt(now + 3600000), cid);
   created.contests.push({ cid, owner });
   const code = db.prepare('SELECT invite_code FROM contests WHERE id=?').get(cid).invite_code;
   assert.ok(code && code.length >= 4, '应生成邀请码');

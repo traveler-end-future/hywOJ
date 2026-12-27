@@ -44,12 +44,19 @@ function makeProblem(owner) {
 
 function makeContest(owner, pids, data = {}) {
   const now = Date.now();
+  // 创建时开始时间必须在创建时间之后（新规则）；创建后再改回测试所需的时间。
+  const wantStart = data.start_time || fmt(now - 3600000);
+  const wantEnd = data.end_time || fmt(now + 3600000);
+  const createData = { ...data, start_time: fmt(now + 60000), end_time: fmt(now + 3660000) };
+  delete createData.start_time;
+  delete createData.end_time;
   const cid = createContest(owner, {
     title: `${tag} contest`, description: 'desc',
-    start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
     problem_ids: pids.map(String).join(','), rule: 'ioi',
-    ...data,
+    ...createData,
+    start_time: fmt(now + 60000), end_time: fmt(now + 3660000),
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(wantStart, wantEnd, cid);
   created.contests.push(cid);
   return db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
 }
@@ -90,9 +97,10 @@ test('灵活参赛设置可创建、读取、修改与关闭，非法限定时�
   const pid = makeProblem(owner);
   const now = Date.now();
   const cid = createContest(owner, {
-    title: `${tag} set`, start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    title: `${tag} set`, start_time: fmt(now + 60000), end_time: fmt(now + 3660000),
     problem_ids: String(pid), flexible: true, flexible_minutes: 30,
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(fmt(now - 3600000), fmt(now + 3600000), cid);
   created.contests.push(cid);
   let ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
   assert.equal(ct.flexible, 1);
@@ -113,11 +121,11 @@ test('灵活参赛设置可创建、读取、修改与关闭，非法限定时�
     assert.throws(() => updateContest(owner, cid, { flexible_minutes: bad }), /灵活参赛限定时长需为 1 ~ 120 分钟/);
   }
   assert.throws(() => createContest(owner, {
-    title: `${tag} bad`, start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    title: `${tag} bad`, start_time: fmt(now + 60000), end_time: fmt(now + 7260000),
     problem_ids: String(pid), flexible: true, flexible_minutes: 121,
   }), /1 ~ 120 分钟/);
   assert.throws(() => createContest(owner, {
-    title: `${tag} bad2`, start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    title: `${tag} bad2`, start_time: fmt(now + 60000), end_time: fmt(now + 7260000),
     problem_ids: String(pid), flexible: true,
   }), /1 ~ 120 分钟/);
 

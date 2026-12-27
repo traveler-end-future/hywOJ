@@ -87,7 +87,7 @@ test('比赛管理列表支持查看域筛选，非管理员仍只看到公开�
   const now = Date.now();
   for (const d of ['public', 'private']) {
     createdContests.push(createContest(admin, {
-      title: `${tag} contest ${d}`, description: 'd', start_time: fmt(now), end_time: fmt(now + 3600000),
+      title: `${tag} contest ${d}`, description: 'd', start_time: fmt(now + 60000), end_time: fmt(now + 3660000),
       domain: d, rule: 'ioi',
     }));
   }

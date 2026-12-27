@@ -18,7 +18,7 @@ const DOMAINS = [['public', '公开'], ['link', '仅链接可见'], ['private', 
 const LANG_OPTIONS = [['cpp14', 'C++14'], ['python3', 'Python 3'], ['plusc', '++C (cqq)']];
 
 const BLANK_FORM = {
-  title: '', description: '', start_time: '', end_time: '', rule: 'ioi', domain: 'public',
+  title: '', description: '', start_time: '', end_time: '', created_at: '', _orig_start: '', rule: 'ioi', domain: 'public',
   source_team_id: 0, source_team_name: '',
   rated: false, guzhi_counted: false, hack_enabled: false, require_signup: false, invite_only: false,
   flexible: false, flexible_minutes: 120,
@@ -54,6 +54,8 @@ export default function ContestEdit() {
         title: ct.title || '',
         description: ct.description || '',
         start_time: toLocalInput(ct.start_time),
+        _orig_start: toLocalInput(ct.start_time),
+        created_at: ct.created_at || '',
         end_time: toLocalInput(ct.end_time),
         rule: s.rule || 'ioi',
         domain: ct.domain || 'public',
@@ -115,6 +117,14 @@ export default function ContestEdit() {
     const endMs = new Date(form.end_time).getTime();
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return toast('请填写有效的开始与结束时间', 'error');
     if (endMs <= startMs) return toast('结束时间必须晚于开始时间', 'error');
+    if (isNew) {
+      if (startMs < Date.now()) return toast('比赛开始时间不得早于创建时间（当前时间）', 'error');
+    } else {
+      const createdMs = form.created_at ? new Date(String(form.created_at).replace(' ', 'T')).getTime() : NaN;
+      if (form.start_time !== form._orig_start && Number.isFinite(createdMs) && startMs < createdMs) {
+        return toast('比赛开始时间不得早于创建时间', 'error');
+      }
+    }
     const limit = new Date(startMs);
     const startMonth = limit.getMonth();
     limit.setFullYear(limit.getFullYear() + 1);

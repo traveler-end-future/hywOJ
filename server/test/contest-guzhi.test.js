@@ -42,9 +42,11 @@ const endTime = fmt(new Date(now - 60 * 1000));
 const inside = fmt(new Date(now - 600 * 1000));
 
 const c1 = createContest(owner, {
-  title: `${tag} counted`, description: '', start_time: startTime, end_time: endTime,
+  title: `${tag} counted`, description: '',
+  start_time: fmt(new Date(now + 3600 * 1000)), end_time: fmt(new Date(now + 7200 * 1000)),
   problem_ids: String(pid), problem_scores: '100', rule: 'ioi', rated: false, guzhi_counted: true,
 });
+db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(startTime, endTime, c1);
 created.contests.push(c1);
 
 // u1 满分 AC（第 1 名）；u2 部分分 50（第 2 名）
@@ -96,9 +98,11 @@ test('只有勾选计入咕值的比赛生效，且与 Rating 相互独立；取
   const now2 = Date.now();
   const c2 = createContest(owner, {
     title: `${tag} rated-only`, description: '',
-    start_time: fmt(new Date(now2 - 3600 * 1000)), end_time: fmt(new Date(now2 - 60 * 1000)),
+    start_time: fmt(new Date(now2 + 3600 * 1000)), end_time: fmt(new Date(now2 + 7200 * 1000)),
     problem_ids: String(pid), problem_scores: '100', rule: 'ioi', rated: true, guzhi_counted: false,
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?')
+    .run(fmt(new Date(now2 - 3600 * 1000)), fmt(new Date(now2 - 60 * 1000)), c2);
   created.contests.push(c2);
   // 这场比赛不计入咕值，即使写入 rating_history 也不影响咕值-比赛情况项
   db.prepare(`INSERT INTO rating_history(uid,username,contest_id,contest_title,rank,old_rating,new_rating,delta,created_at)

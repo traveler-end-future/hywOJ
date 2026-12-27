@@ -43,9 +43,10 @@ function makeContest(owner, pid, rule) {
   const now = Date.now();
   const cid = createContest(owner, {
     title: `${tag} ${rule}`, description: 'desc',
-    start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    start_time: fmt(now + 3600000), end_time: fmt(now + 7200000),
     problem_ids: String(pid), rule,
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(fmt(now - 3600000), fmt(now + 3600000), cid);
   created.contests.push({ cid, owner });
   return db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
 }

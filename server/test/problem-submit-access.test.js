@@ -74,9 +74,10 @@ test('比赛不可见或题目不属于比赛时拒绝提交', () => {
   };
   const cid = createContest(owner, {
     title: `${tag} contest`, description: 'desc',
-    start_time: fmt(now - 3600000), end_time: fmt(now + 3600000),
+    start_time: fmt(now + 3600000), end_time: fmt(now + 7200000),
     problem_ids: String(p1), domain: 'private', rule: 'ioi',
   });
+  db.prepare('UPDATE contests SET start_time=?, end_time=? WHERE id=?').run(fmt(now - 3600000), fmt(now + 3600000), cid);
   createdContests.push({ cid, owner });
   db.prepare("UPDATE contests SET domain='private' WHERE id=?").run(cid);
 

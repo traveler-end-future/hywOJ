@@ -43,27 +43,27 @@ test('任意比赛不得超过 1 年，创建与修改均生效', () => {
   const user = makeUser('user');
 
   // 恰好 1 年允许
-  const exact = createContest(admin, { ...times('2026-03-01 00:00:00', '2027-03-01 00:00:00'), domain: 'public' });
+  const exact = createContest(admin, { ...times('2027-03-01 00:00:00', '2028-03-01 00:00:00'), domain: 'public' });
   created.contests.push(exact);
-  const exactUser = createContest(user, { ...times('2026-03-01 00:00:00', '2027-03-01 00:00:00'), flexible: false, invite_only: false });
+  const exactUser = createContest(user, { ...times('2027-03-01 00:00:00', '2028-03-01 00:00:00'), flexible: false, invite_only: false });
   created.contests.push(exactUser);
 
   // 超过 1 年：普通用户、管理员、邀请赛/灵活参赛设置均拒绝
-  assert.throws(() => createContest(user, times('2026-03-01 00:00:00', '2027-03-01 00:00:01')), /比赛时长不能超过 1 年/);
-  assert.throws(() => createContest(admin, { ...times('2026-03-01 00:00:00', '2027-03-01 00:00:01'), domain: 'public' }), /比赛时长不能超过 1 年/);
+  assert.throws(() => createContest(user, times('2027-03-01 00:00:00', '2028-03-01 00:00:01')), /比赛时长不能超过 1 年/);
+  assert.throws(() => createContest(admin, { ...times('2027-03-01 00:00:00', '2028-03-01 00:00:01'), domain: 'public' }), /比赛时长不能超过 1 年/);
   assert.throws(() => createContest(admin, {
-    ...times('2026-03-01 00:00:00', '2028-03-01 00:00:00'), domain: 'private', invite_only: true,
+    ...times('2027-03-01 00:00:00', '2029-03-01 00:00:00'), domain: 'private', invite_only: true,
   }), /比赛时长不能超过 1 年/);
   assert.throws(() => createContest(admin, {
-    ...times('2026-03-01 00:00:00', '2028-03-01 00:00:00'), domain: 'private', flexible: true, flexible_minutes: 30,
+    ...times('2027-03-01 00:00:00', '2029-03-01 00:00:00'), domain: 'private', flexible: true, flexible_minutes: 30,
   }), /比赛时长不能超过 1 年/);
 
   // 修改同样受限，无论谁修改
-  assert.throws(() => updateContest(admin, exact, { end_time: '2027-03-01 00:00:01' }), /比赛时长不能超过 1 年/);
-  assert.throws(() => updateContest(user, exactUser, { end_time: '2027-03-01 00:00:01' }), /比赛时长不能超过 1 年/);
+  assert.throws(() => updateContest(admin, exact, { end_time: '2028-03-01 00:00:01' }), /比赛时长不能超过 1 年/);
+  assert.throws(() => updateContest(user, exactUser, { end_time: '2028-03-01 00:00:01' }), /比赛时长不能超过 1 年/);
   assert.throws(() => updateContest(admin, exact, { start_time: '2025-03-01 00:00:00' }), /比赛时长不能超过 1 年/);
   // 结束时间必须晚于开始时间
-  assert.throws(() => createContest(user, times('2026-03-01 00:00:00', '2026-03-01 00:00:00')), /结束时间必须晚于开始时间/);
+  assert.throws(() => createContest(user, times('2027-03-01 00:00:00', '2027-03-01 00:00:00')), /结束时间必须晚于开始时间/);
 });
 
 test('普通用户创建的比赛默认未公开，需通过公开审核；后续修改无需再次审核', () => {
@@ -167,4 +167,24 @@ test('管理员直接创建公开比赛视为已审核；公开审核可驳回�
   assert.equal(ct.audit_status, 'approved');
   assert.equal(contestIsPublic(ct), true);
   assert.equal(listContests(null, { size: 100 }).contests.some(c => c.id === cid), true);
+});
+
+
+test('比赛开始时间不得早于创建时间', () => {
+  const admin = makeUser('tadmin', PERM_BITS.contest);
+  const user = makeUser('tuser');
+  // 创建时开始时间早于现在（创建时间）直接拒绝
+  assert.throws(() => createContest(admin, { ...times('2026-01-01 00:00:00', '2026-01-01 12:00:00'), domain: 'public' }), /比赛开始时间不得早于创建时间/);
+  assert.throws(() => createContest(user, times('2026-01-01 00:00:00', '2026-01-01 12:00:00')), /比赛开始时间不得早于创建时间/);
+  // 开始时间在未来可正常创建
+  const cid = createContest(user, times('2027-05-01 08:00:00', '2027-05-01 12:00:00'));
+  created.contests.push(cid);
+  // 修改开始时间到创建时间之前被拒绝
+  assert.throws(() => updateContest(user, cid, { start_time: '2026-01-01 00:00:00', end_time: '2026-01-01 12:00:00' }), /比赛开始时间不得早于创建时间/);
+  // 不修改开始时间时仍可正常保存
+  updateContest(user, cid, { title: `${tag} renamed-ok` });
+  // 历史数据：开始时间本就早于创建时间（如迁移数据），保留原开始时间仍可编辑，但改动开始时间到创建之前会被拒绝
+  db.prepare('UPDATE contests SET created_at=? WHERE id=?').run('2027-06-01 00:00:00', cid);
+  updateContest(user, cid, { title: `${tag} legacy-ok` });
+  assert.throws(() => updateContest(user, cid, { start_time: '2027-05-01 07:00:00' }), /比赛开始时间不得早于创建时间/);
 });

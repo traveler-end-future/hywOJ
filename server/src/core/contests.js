@@ -77,14 +77,19 @@ function addOneYear(d) {
   if (limit.getMonth() !== month) limit.setDate(0);
   return limit;
 }
-// 任意比赛不得超过 1 年（无论赛制、报名类型或创建者），且结束时间必须晚于开始时间。
-export function validateContestTime(startRaw, endRaw) {
+// 任意比赛不得超过 1 年（无论赛制、报名类型或创建者），且结束时间必须晚于开始时间；
+// 传入 createdAt 时同时要求开始时间不得早于创建时间。
+export function validateContestTime(startRaw, endRaw, createdAt = '') {
   const start = normalizeTime(startRaw);
   const end = normalizeTime(endRaw);
   const sd = parseDt(start), ed = parseDt(end);
   if (!start || !end || !sd || !ed) throw new ValueError('请填写有效的开始与结束时间');
   if (ed <= sd) throw new ValueError('结束时间必须晚于开始时间');
   if (ed > addOneYear(sd)) throw new ValueError('比赛时长不能超过 1 年');
+  if (createdAt) {
+    const cd = parseDt(createdAt);
+    if (cd && sd < cd) throw new ValueError('比赛开始时间不得早于创建时间');
+  }
   return [start, end];
 }
 export function contestPendingTicket(cid) {
@@ -673,7 +678,9 @@ export function getContest(user, cid) {
 
 export function createContest(user, data) {
   const pids = Array.isArray(data.problem_ids) ? data.problem_ids.join(',') : String(data.problem_ids || '').replace(/\s+/g, '');
-  const [start, end] = validateContestTime(data.start_time, data.end_time);
+  const createdAt = nowStr();
+  // 创建时比赛开始时间不得早于创建时间（即不得创建已开始/已结束的比赛）。
+  const [start, end] = validateContestTime(data.start_time, data.end_time, createdAt);
   assertNoSensitive(user, data.title || '', data.description || '');
   // 只有拥有比赛管理权限的管理员可以直接创建公开比赛；普通用户创建的比赛默认未公开，需申请并通过公开审核。
   const canPublish = canPublishContest(user);
@@ -702,7 +709,7 @@ export function createContest(user, data) {
   const inviteCode = inviteOnly ? genInviteCode() : '';
   const info = db.prepare(`INSERT INTO contests(owner_uid,title,description,start_time,end_time,problem_ids,created_at,domain,rule,problem_scores,freeze_time,penalty_min,rated,guzhi_counted,hack_enabled,hack_success_score,hack_fail_penalty,invite_only,invite_code,require_signup,allowed_langs,flexible,flexible_minutes,audit_status,audit_uid,audit_note,audited_at,source_team_id)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, nowStr(),
+    user.uid, String(data.title || '').trim().slice(0, 200), String(data.description || ''), start, end, pids, createdAt,
     domain, normalizeRule(data.rule),
     String(data.problem_scores || ''), normalizeTime(data.freeze_time || ''), intOr(data.penalty_min, 20),
     rated, guzhiCounted, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
@@ -721,6 +728,11 @@ export function updateContest(user, cid, patch) {
   const startFinal = patch.start_time !== undefined ? normalizeTime(patch.start_time) : ct.start_time;
   const endFinal = patch.end_time !== undefined ? normalizeTime(patch.end_time) : ct.end_time;
   const [checkedStart, checkedEnd] = validateContestTime(startFinal, endFinal);
+  // 开始时间不得改动到比赛创建时间之前；历史数据中原有的早于创建时间的开始时间保留原值仍可编辑其他字段。
+  const origStart = normalizeTime(ct.start_time);
+  if (String(checkedStart).slice(0, 16) !== String(origStart).slice(0, 16)) {
+    validateContestTime(checkedStart, checkedEnd, ct.created_at);
+  }
   // 可见性与公开审核：只有比赛管理员可以直接修改；普通举办者修改比赛不会改变/重置公开审核状态。
   let finalDomain = normalizeContestDomain(ct.domain);
   let finalAudit = String(ct.audit_status || '');
