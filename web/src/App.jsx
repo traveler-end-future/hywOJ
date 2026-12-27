@@ -155,7 +155,6 @@ const MORE_NAV = [
   ['/articles', '专栏', 'fa-regular fa-newspaper'],
   ['/paintboard', '冬日绘版', 'fa-regular fa-snowflake'],
   ['/ranking', '排名', 'fa-solid fa-signal'],
-  ['/judgement', '陶片放逐', 'fa-solid fa-stamp'],
   ['/help', '帮助', 'fa-regular fa-circle-question'],
 ];
 
@@ -170,7 +169,6 @@ const NAV_ALIASES = {
   '/articles': ['/article'],
   '/tickets': ['/ticket'],
   '/teams': ['/team'],
-  '/judgement': ['/taopian'],
 };
 
 function navIsActive(to, pathname) {

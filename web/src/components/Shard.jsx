@@ -128,23 +128,18 @@ export function ShardCard({ s }) {
   );
 }
 
-// 陶片放逐公开看板（/judgement）。
+// 陶片放逐公开看板（/judgement）：所有类型陶片统一在同一页面展示。
 export function ShardBoard() {
-  const [type, setType] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const load = useCallback(() => {
     setData(null); setError('');
     const q = new URLSearchParams({ page: String(page), size: '10' });
-    if (type) q.set('type', type);
     get(`/shards?${q.toString()}`).then(setData).catch(e => setError(e.message || '加载失败'));
-  }, [type, page]);
+  }, [page]);
   useEffect(() => { load(); }, [load]);
 
-  const counts = data?.counts || {};
-  const allCount = Object.values(counts).reduce((a, b) => a + Number(b || 0), 0);
-  const tabs = [{ key: '', label: '全部', icon: 'fa-layer-group' }, ...SHARD_TYPES];
   return (
     <div className="tp-board">
       <div className="tp-hero">
@@ -154,24 +149,10 @@ export function ShardBoard() {
           <h1>陶片放逐</h1>
           <p>这里公示站点对账号做出的<b>封禁、禁言、棕名、添加权限、撤销权限、管理轮换</b>等处理。每张陶片记录类型、必填原因与同因当事人；处理均由管理员留痕发起，接受全体用户监督。</p>
           {data && <div className="tp-hero-meta">
-            <span><i className="fa-solid fa-stamp" /> 共 {allCount || data.total || 0} 张陶片</span>
+            <span><i className="fa-solid fa-stamp" /> 共 {data.total || 0} 张陶片</span>
             <span><i className="fa-solid fa-user-shield" /> 同因多人可合并为同一张陶片</span>
           </div>}
         </div>
-      </div>
-
-      <div className="tp-filters" role="tablist">
-        {tabs.map(t => {
-          const n = t.key ? Number(counts[t.key] || 0) : allCount;
-          return (
-            <button key={t.key || 'all'} type="button" role="tab" aria-selected={type === t.key}
-              className={`tp-filter tp-filter-${t.tone || 'all'}${type === t.key ? ' active' : ''}`}
-              onClick={() => { setType(t.key); setPage(1); }}>
-              <i className={`fa-solid ${t.icon}`} />{t.label}
-              {data ? <span className="tp-filter-count">{n}</span> : null}
-            </button>
-          );
-        })}
       </div>
 
       {error ? <div className="empty"><div className="icon"><i className="fa-solid fa-triangle-exclamation" /></div><div>{error}</div>
@@ -180,7 +161,7 @@ export function ShardBoard() {
         : data.rows.length ? <>
           <div className="tp-list">{data.rows.map(s => <ShardCard key={s.id} s={s} />)}</div>
           <Pager page={data.page} size={data.size} total={data.total} onChange={setPage} />
-        </> : <Empty text={type ? '该类型下暂无陶片' : '暂无陶片，管理员发布处置后会展示在这里'} icon="fa-solid fa-stamp" />}
+        </> : <Empty text="暂无陶片，管理员发布处置后会展示在这里" icon="fa-solid fa-stamp" />}
     </div>
   );
 }
