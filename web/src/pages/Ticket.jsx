@@ -88,16 +88,6 @@ export default function Ticket() {
         try { const r = await post(`/tickets/${id}/approve-publish`, {}); toast(r.message, 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
       }}>通过公开申请</button>}
-      {t.kind === 'mute' && canManageTicket && ['open', 'processing'].includes(t.status) && <button className="btn sm primary" onClick={async () => {
-        const reason = await appPrompt('批准自请禁言', {
-          text: '填写审批原因（必填，会公示在陶片上）',
-          placeholder: '例如：申请人本人申请禁言，已确认意愿', confirmText: '批准',
-        });
-        if (reason === null) return;
-        if (!reason.trim()) return toast('必须填写审批原因', 'error');
-        try { const r = await post(`/tickets/${id}/approve-mute`, { reason: reason.trim() }); toast(r.message || '已批准', 'success'); load(); }
-        catch (e) { toast(e.message, 'error'); }
-      }}>批准自请禁言</button>}
       {(Number(me?.uid) === Number(t.uid) || canManageTicket) && <button className="btn sm danger" onClick={async () => {
         if (!(await appConfirm(`删除工单 #${t.id}？工单回复会一并删除。`, { title: '删除工单', danger: true, confirmText: '删除' }))) return;
         try { await del(`/tickets/${id}`); toast('工单已删除', 'success'); nav('/tickets'); }

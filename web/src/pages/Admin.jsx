@@ -12,7 +12,7 @@ import { ARTICLE_CAT_LABEL, AUDIT_LABELS } from '../articleMeta.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
-  ['tickets', '工单管理'], ['users', '用户管理'], ['judgement', '陶片放逐'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
+  ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
   ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['security', '安全'],
   ['snapshots', '数据快照'], ['update', '更新服务'], ['paint', '冬日绘版'], ['links', '友情链接'],
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
@@ -31,7 +31,6 @@ const TAB_PERMS = {
   contests: ['contest'],
   tickets: ['ticket'],
   users: ['ticket'],
-  judgement: ['ticket', 'grant'],
   owner: ['superadmin'],
   ip: ['ticket'],
   perms: ['grant'],
@@ -67,11 +66,15 @@ export default function Admin() {
   const { me, toast, setSite } = useApp();
   // Keep the active tab in ?tab= so a refresh or shared link restores it.
   const [sp, setSp] = useSearchParams();
-  // 旧链接 ?tab=cap 已并入「安全」
-  const initTab = sp.get('tab') === 'cap' ? 'security' : (sp.get('tab') || 'overview');
+  // 旧链接 ?tab=cap 已并入「安全」，旧「陶片放逐」管理项已并入「用户管理」
+  const rawTab = sp.get('tab');
+  const initTab = rawTab === 'cap' ? 'security' : rawTab === 'judgement' ? 'users' : (rawTab || 'overview');
   const [tab, setTabState] = useState(initTab);
   const setTab = k => { setTabState(k); setSp(k === 'overview' ? {} : { tab: k }, { replace: true }); };
-  useEffect(() => { if (sp.get('tab') === 'cap') setSp({ tab: 'security' }, { replace: true }); }, []);
+  useEffect(() => {
+    if (rawTab === 'cap') setSp({ tab: 'security' }, { replace: true });
+    else if (rawTab === 'judgement') setSp({ tab: 'users' }, { replace: true });
+  }, []);
   const [loaded, setLoaded] = useState({});
   // Per-tab load failures (e.g. 403) must surface as an error state; leaving
   // loaded[t] false forever would keep the spinner up for denied tabs.
@@ -222,7 +225,6 @@ export default function Admin() {
       if (t === 'contests') setCtList(await get(`/contests?page=1&size=100${contestDomain ? `&domain=${encodeURIComponent(contestDomain)}` : ''}`));
       if (t === 'tickets') await loadTickets();
       if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
-      if (t === 'judgement') setShardTick(x => x + 1);
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
       if (t === 'security') {
         setIpBans((await get('/admin/ip-bans')).bans || []);
@@ -880,6 +882,7 @@ export default function Admin() {
           </table></div>}
           <Pager page={uq.page} size={PAGE_SIZE} total={users.total} onChange={page => { setUq(o => ({ ...o, page })); loadTab('users'); }} />
         </Card>
+        <ShardAdminPanel tick={shardTick} onCreate={() => setShardComposer({ type: 'ban', action: 'add' })} />
         <Card title="最近处罚记录" extra={<span className="meta">最近 {punishRows.length} 条</span>}>
           {!punishRows.length ? <Empty text="暂无处罚记录" /> : <div className="table-wrap"><table className="tbl">
             <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>信用变化</th><th>原因</th><th>操作人</th></tr></thead>
@@ -908,8 +911,6 @@ export default function Admin() {
           </div>
         </Card>
       </>}
-
-      {tab === 'judgement' && <ShardAdminPanel tick={shardTick} onCreate={() => setShardComposer({ type: 'ban', action: 'add' })} />}
 
       {tab === 'ip' && <>
         <Card title="登录 IP 统计" extra={<button className="btn sm" onClick={() => loadTab('ip')}>刷新</button>}>

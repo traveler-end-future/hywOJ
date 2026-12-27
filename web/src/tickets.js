@@ -9,10 +9,14 @@ export const TICKET_KINDS = [
   ['contest', '比赛相关'],
   ['article', '专栏/题解审核'],
   ['deactivate', '申请注销'],
-  ['solution', '题解'],
   ['consult', '咨询'],
-  ['mute', '自请禁言'],
   ['tag', '申请标签'],
+];
+
+// 已下线的历史工单类型仅保留展示文案，不再出现在新建工单选项中。
+export const LEGACY_TICKET_KINDS = [
+  ['solution', '题解（已下线）'],
+  ['mute', '自请禁言（已下线）'],
 ];
 
 export const PERMISSION_LABELS = {
@@ -26,7 +30,7 @@ export function permissionLabel(key) {
   return PERMISSION_LABELS[key] || key || '';
 }
 
-const KIND_MAP = new Map(TICKET_KINDS);
+const KIND_MAP = new Map([...TICKET_KINDS, ...LEGACY_TICKET_KINDS]);
 
 export function ticketKindLabel(kind) {
   const k = String(kind || '').trim();

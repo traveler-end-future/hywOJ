@@ -141,15 +141,9 @@ test('隐藏文章仅作者与管理员可见，删除与批量删除有效', ()
   assert.equal(db.prepare('SELECT id FROM articles WHERE id=?').get(a2), undefined);
 });
 
-test('自请禁言工单校验天数范围并保存', () => {
-  const t1 = createTicket(author, { kind: 'mute', title: `${tag} mute`, content: 'self', mute_days: 5 });
-  created.tickets.push(t1);
-  assert.equal(db.prepare('SELECT mute_days FROM tickets WHERE id=?').get(t1).mute_days, 5);
-  const t2 = createTicket(author, { kind: 'mute', title: `${tag} mute2`, content: 'self' });
-  created.tickets.push(t2);
-  assert.equal(db.prepare('SELECT mute_days FROM tickets WHERE id=?').get(t2).mute_days, 7);
-  assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad`, content: 'self', mute_days: 31 }), /0 ~ 30/);
-  assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} bad2`, content: 'self', mute_days: -1 }), /0 ~ 30/);
+test('题解与自请禁言工单类型已下线', () => {
+  assert.throws(() => createTicket(author, { kind: 'mute', title: `${tag} mute`, content: 'self' }), /已下线/);
+  assert.throws(() => createTicket(author, { kind: 'solution', title: `${tag} sol`, content: 'solution' }), /已下线/);
 });
 
 test('关闭题解通道只禁止新投稿，已有题解仍可查看', () => {

@@ -147,28 +147,6 @@ export function registerExtraRoutes(r) {
     if (!okay) fail(msg, 400);
     return ok({ message: msg });
   });
-  // 批准自请禁言工单：按工单内的天数（0 为永久）对申请人禁言。
-  r.post('/api/tickets/:id/approve-mute', ctx => {
-    needPerm(ctx, 'ticket');
-    const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(parseId(ctx, 'id'));
-    if (!t || t.kind !== 'mute') fail('工单不存在或不是自请禁言工单', 400);
-    if (Number(ctx.user.uid) === Number(t.uid)) fail('不能审批自己的自请禁言工单', 400);
-    if (!['open', 'processing'].includes(t.status)) fail('该工单已经处理完毕', 400);
-    const days = Math.max(0, Math.min(30, intOr(t.mute_days, 7)));
-    const reason = String(ctx.body?.reason ?? '').trim().slice(0, 500);
-    if (!reason) fail('必须填写审批原因，原因会公示在陶片上', 400);
-    try {
-      issueShard(ctx.user.uid, {
-        type: 'mute', action: 'add', uids: [t.uid], days, reason,
-        title: `工单 #${t.id} 自请禁言`,
-      });
-    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
-    const msg = days ? `已批准自请禁言 ${days} 天。` : '已批准自请永禁。';
-    db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)')
-      .run(t.id, ctx.user.uid, ctx.user.username, msg, nowStr());
-    db.prepare("UPDATE tickets SET status='done',updated_at=? WHERE id=?").run(nowStr(), t.id);
-    return ok({ message: msg });
-  });
   r.post('/api/tickets/:id/approve-publish', ctx => {
     needPerm(ctx, 'problem');
     const [okay, msg] = approvePublishTicket(parseId(ctx, 'id'), ctx.user);

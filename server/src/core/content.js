@@ -417,9 +417,11 @@ export function updateTicketByAuthor(user, id, data) {
 }
 
 export function createTicket(user, data) {
+  const rawKind = String(data.kind || '').trim();
+  if (rawKind === 'solution' || rawKind === 'mute') throw new ValueError('该工单类型已下线');
   const kinds = ['permission', 'perm', 'problem', 'problem_improve', 'contest', 'article', 'publish',
-    'article_audit', 'deactivate', 'mute', 'tag', 'other', 'mothers'];
-  const kind = kinds.includes(data.kind) ? (data.kind === 'perm' ? 'permission' : data.kind === 'article_audit' ? 'article' : data.kind) : 'other';
+    'article_audit', 'deactivate', 'tag', 'other', 'mothers'];
+  const kind = kinds.includes(rawKind) ? (rawKind === 'perm' ? 'permission' : rawKind === 'article_audit' ? 'article' : rawKind) : 'other';
   const title = String(data.title || '').trim().slice(0, 200);
   const content = String(data.content || '').trim().slice(0, 100000);
   if (!title || !content) throw new ValueError('标题和内容不能为空');
@@ -459,11 +461,7 @@ export function createTicket(user, data) {
     const exist = db.prepare("SELECT id FROM tickets WHERE kind='publish' AND problem_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(problemId);
     if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
   }
-  let muteDays = intOr(data.mute_days);
-  if (kind === 'mute') {
-    if (data.mute_days === undefined || data.mute_days === null || data.mute_days === '') muteDays = 7;
-    if (!Number.isInteger(muteDays) || muteDays < 0 || muteDays > 30) throw new ValueError('自请禁言天数需在 0 ~ 30 之间（0 为永久）');
-  }
+  const muteDays = 0;
   // 专栏/题解审核工单只能由文章作者本人提交，且不能重复提交待处理工单；
   // 其他类型工单忽略传入的 article_id，避免绕过审核流程。
   let articleId = 0;

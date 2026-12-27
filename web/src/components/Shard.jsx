@@ -128,16 +128,14 @@ export function ShardCard({ s }) {
   );
 }
 
-// 陶片放逐公开看板（/judgement）：所有类型陶片统一在同一页面展示。
+// 陶片放逐公开看板（/judgement）：所有类型陶片统一展示最近一页。
 export function ShardBoard() {
-  const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const load = useCallback(() => {
     setData(null); setError('');
-    const q = new URLSearchParams({ page: String(page), size: '10' });
-    get(`/shards?${q.toString()}`).then(setData).catch(e => setError(e.message || '加载失败'));
-  }, [page]);
+    get('/shards?page=1&size=10').then(setData).catch(e => setError(e.message || '加载失败'));
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -149,7 +147,7 @@ export function ShardBoard() {
           <h1>陶片放逐</h1>
           <p>这里公示站点对账号做出的<b>封禁、禁言、棕名、添加权限、撤销权限、管理轮换</b>等处理。每张陶片记录类型、必填原因与同因当事人；处理均由管理员留痕发起，接受全体用户监督。</p>
           {data && <div className="tp-hero-meta">
-            <span><i className="fa-solid fa-stamp" /> 共 {data.total || 0} 张陶片</span>
+            <span><i className="fa-solid fa-stamp" /> 最近 {data.rows.length} / 共 {data.total || 0} 张陶片</span>
             <span><i className="fa-solid fa-user-shield" /> 同因多人可合并为同一张陶片</span>
           </div>}
         </div>
@@ -158,10 +156,8 @@ export function ShardBoard() {
       {error ? <div className="empty"><div className="icon"><i className="fa-solid fa-triangle-exclamation" /></div><div>{error}</div>
         <button className="btn sm" style={{ marginTop: 12 }} onClick={load}>重试</button></div>
         : !data ? <Loading />
-        : data.rows.length ? <>
-          <div className="tp-list">{data.rows.map(s => <ShardCard key={s.id} s={s} />)}</div>
-          <Pager page={data.page} size={data.size} total={data.total} onChange={setPage} />
-        </> : <Empty text="暂无陶片，管理员发布处置后会展示在这里" icon="fa-solid fa-stamp" />}
+        : data.rows.length ? <div className="tp-list">{data.rows.map(s => <ShardCard key={s.id} s={s} />)}</div>
+        : <Empty text="暂无陶片，管理员发布处置后会展示在这里" icon="fa-solid fa-stamp" />}
     </div>
   );
 }
@@ -331,28 +327,40 @@ export function ShardComposer({ initial = null, onClose, onSaved }) {
   );
 }
 
-// 管理后台「陶片放逐」卡片：最近陶片 + 新建入口。
+// 管理后台「陶片放逐」完整列表：分页查看全部陶片 + 新建入口。
 export function ShardAdminPanel({ tick = 0, onCreate }) {
-  const [rows, setRows] = useState(null);
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => { setPage(1); }, [tick]);
   useEffect(() => {
     let alive = true;
-    get('/shards?page=1&size=6').then(d => { if (alive) setRows(d.rows || []); }).catch(() => { if (alive) setRows([]); });
+    setData(null); setError('');
+    get(`/shards?page=${page}&size=10`)
+      .then(d => { if (alive) setData(d); })
+      .catch(e => { if (alive) setError(e.message || '加载失败'); });
     return () => { alive = false; };
-  }, [tick]);
+  }, [page, tick, nonce]);
   return (
     <section className="card">
       <div className="card-head">
-        <h2 className="card-title"><i className="fa-solid fa-stamp tp-title-icon" />陶片放逐</h2>
+        <h2 className="card-title"><i className="fa-solid fa-stamp tp-title-icon" />陶片放逐记录</h2>
         <div className="row" style={{ gap: 8 }}>
           <Link className="btn sm" to="/judgement" target="_blank" rel="noreferrer">打开公示页</Link>
           <button type="button" className="btn sm primary" onClick={onCreate}><i className="fa-solid fa-plus" /> 新建陶片（多人同因）</button>
         </div>
       </div>
       <p className="meta" style={{ marginTop: 0 }}>
-        对用户的<b>禁言、封禁、棕名、设为管理 / 添加权限、撤销权限、管理轮换</b>都必须填写原因并生成陶片；同种原因的多名用户可放进同一张陶片公示。
+        对用户的<b>禁言、封禁、棕名、设为管理 / 添加权限、撤销权限、管理轮换</b>都必须填写原因并生成陶片；这里完整展示全部陶片记录。
+        {data ? ` 共 ${data.total || 0} 张。` : ''}
       </p>
-      {!rows ? <Loading /> : rows.length ? <div className="tp-admin-list">{rows.map(s => <ShardCard key={s.id} s={s} />)}</div>
-        : <Empty text="还没有陶片，点击右上角新建" icon="fa-solid fa-stamp" />}
+      {error ? <div className="empty"><div className="icon"><i className="fa-solid fa-triangle-exclamation" /></div><div>{error}</div>
+        <button className="btn sm" style={{ marginTop: 12 }} onClick={() => setNonce(n => n + 1)}>重试</button></div>
+        : !data ? <Loading /> : data.rows.length ? <>
+          <div className="tp-admin-list">{data.rows.map(s => <ShardCard key={s.id} s={s} />)}</div>
+          <Pager page={data.page} size={data.size} total={data.total} onChange={setPage} />
+        </> : <Empty text="还没有陶片，点击右上角新建" icon="fa-solid fa-stamp" />}
     </section>
   );
 }

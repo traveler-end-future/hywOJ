@@ -12,7 +12,7 @@ export default function TicketEdit() {
   const nav = useNavigate();
   const { me, toast } = useApp();
   const [form, setForm] = useState(isNew
-    ? { kind: 'other', title: '', content: '', tag_item: '', problem_id: '', article_id: '', contest_id: '', mute_days: '7' }
+    ? { kind: 'other', title: '', content: '', tag_item: '', problem_id: '', article_id: '', contest_id: '' }
     : null);
   const [permDefs, setPermDefs] = useState([]);
   const [permSel, setPermSel] = useState({});
@@ -63,11 +63,6 @@ export default function TicketEdit() {
         if (form.kind === 'tag') {
           if (!form.tag_item.trim()) return toast('请填写要申请的标签', 'error');
           payload.tag_item = form.tag_item.trim();
-        }
-        if (form.kind === 'mute') {
-          const days = Number(form.mute_days);
-          if (!Number.isInteger(days) || days < 0 || days > 30) return toast('自请禁言天数需为 0 ~ 30 的整数（0 为永久）', 'error');
-          payload.mute_days = days;
         }
         const r = await post('/tickets', payload);
         toast('工单已提交', 'success');
@@ -123,12 +118,6 @@ export default function TicketEdit() {
         <input className="input" maxLength={24} value={form.tag_item} onChange={e => setF('tag_item', e.target.value)}
           placeholder="最多 4 个汉字或 6 个英文字母，例如：青风" />
         <span className="meta">管理员通过后，标签会显示在你的用户名后方，颜色与用户名颜色一致。</span>
-      </label>}
-      {isNew && form.kind === 'mute' && <label className="field">
-        <span>自请禁言天数（1~30，0 为永久）</span>
-        <input className="input" type="number" min="0" max="30" value={form.mute_days}
-          onChange={e => setF('mute_days', e.target.value)} style={{ maxWidth: 180 }} />
-        <span className="meta">管理员批准后生效，期间无法发布讨论与普通工单；想提前结束可提交权限变更工单申请解除。</span>
       </label>}
       {isNew && form.kind === 'contest' && <label className="field"><span>比赛 ID</span>
         <input className="input" value={form.contest_id} onChange={e => setF('contest_id', e.target.value)} /></label>}
