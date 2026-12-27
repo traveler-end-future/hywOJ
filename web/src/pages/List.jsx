@@ -98,83 +98,122 @@ export default function List() {
     catch (e) { toast(e.message, 'error'); }
   }
 
-  return <div className="grid" style={{ gap: 14 }}>
-    <div className="tabs" role="tablist">
-      <Link className="tab" to="/lists">题单广场</Link>
-      {LIST_TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k}
-        className={`tab${tab === k ? ' sel' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
+  return <div className="lg-page">
+    <div className="lg-breadcrumb-line">
+      <Link to="/lists"><i className="fa-solid fa-arrow-left" aria-hidden="true" /> 题单广场</Link>
+      <span>/</span><span>L{list.id}</span>
     </div>
 
-    <Card title={`L${list.id} ${list.title || '无标题题单'}`} extra={<div className="row wrap">
-      <span className={`tag ${list.domain === 'public' ? 'green' : 'grey'}`}>{list.domain === 'public' ? '公开' : '私有'}</span>
-      {canManage && <>
-        <a className="btn sm" href={`/list/${list.id}/edit`} target="_blank" rel="noreferrer">编辑题单</a>
-        <button className="btn sm danger" onClick={removeList}>删除</button>
-      </>}
-    </div>}>
-      <div className="meta">
-        题单主人 <UserLink uid={list.owner_uid} name={list.owner_name} />
-        {Number(list.source_team_id) > 0 && <> · 来源 <Link to={`/team/${list.source_team_id}`}>{list.source_team_name || `团队 #${list.source_team_id}`}</Link></>}
-        {' '}· {items.length} 道题 · 更新于 {list.updated_at || list.created_at}
+    <section className="lg-list-detail-hero">
+      <div className="lg-list-detail-main">
+        <div className="lg-list-detail-top">
+          <span className="lg-list-id">L{list.id}</span>
+          <span className={`tag ${list.domain === 'public' ? 'green' : 'grey'}`}>{list.domain === 'public' ? '公开题单' : '私有题单'}</span>
+        </div>
+        <h1>{list.title || '无标题题单'}</h1>
+        <div className="lg-list-detail-meta">
+          <span><i className="fa-regular fa-user" aria-hidden="true" /> 题单主人 <UserLink uid={list.owner_uid} name={list.owner_name} plain /></span>
+          {Number(list.source_team_id) > 0 && <span><i className="fa-solid fa-users" aria-hidden="true" /> 来源 <Link to={`/team/${list.source_team_id}`}>{list.source_team_name || `团队 #${list.source_team_id}`}</Link></span>}
+          <span><i className="fa-solid fa-book-open" aria-hidden="true" /> {items.length} 道题</span>
+          <span><i className="fa-regular fa-clock" aria-hidden="true" /> 更新于 {list.updated_at || list.created_at}</span>
+        </div>
       </div>
-    </Card>
+      <div className="lg-list-detail-side">
+        {me && items.length > 0 && <div className="lg-list-detail-progress">
+          <div><span>我的完成度</span><b>{done}/{items.length}</b></div>
+          <div className="prog"><i style={{ width: `${pct}%` }} /></div>
+        </div>}
+        {canManage && <div className="lg-list-detail-actions">
+          <a className="btn sm" href={`/list/${list.id}/edit`} target="_blank" rel="noreferrer">编辑题单</a>
+          <button className="btn sm danger" onClick={removeList}>删除</button>
+        </div>}
+      </div>
+    </section>
+
+    <div className="lg-tabs" role="tablist">
+      <Link className="lg-tab lg-tab-back" to="/lists"><i className="fa-solid fa-arrow-left" aria-hidden="true" /> 题单广场</Link>
+      {LIST_TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k}
+        className={`lg-tab${tab === k ? ' sel' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
+    </div>
 
     {tab === 'desc' && <div className="grid list-info-layout">
-      <Card title="题单说明">
+      <Card title="题单说明" className="lg-card lg-list-desc-card">
         {list.description
           ? <div className="md"><Markdown text={list.description} mentions quickLinks /></div>
-          : <p className="meta" style={{ margin: 0 }}>这份题单还没有简介。</p>}
+          : <Empty text="这份题单还没有简介" icon="fa-regular fa-file-lines" />}
       </Card>
-      <Card title="题单信息">
-        <div className="grid" style={{ gap: 10 }}>
+      <Card title="题单信息" className="lg-card lg-list-info-card">
+        <div className="lg-info-stats">
+          <div><b>{items.length}</b><span>题目数</span></div>
+          {me && <div><b>{done}</b><span>已完成</span></div>}
+          {me && <div><b>{pct}%</b><span>完成度</span></div>}
+        </div>
+        <div className="grid" style={{ gap: 12 }}>
           <div><div className="meta">创建者</div><UserLink uid={list.owner_uid} name={list.owner_name} /></div>
-          <div><div className="meta">题目数</div>{items.length}</div>
           <div><div className="meta">创建 / 更新时间</div><span className="meta">{list.created_at || '—'} / {list.updated_at || '—'}</span></div>
-          {me && items.length > 0 && <div>
-            <div className="meta">我的完成度 <b>{done}/{items.length}</b>（{pct}%）</div>
-            <div className="prog"><i style={{ width: `${pct}%` }} /></div>
-          </div>}
-          <div><button className="btn primary sm" onClick={() => setTab('problems')}>查看题目列表 →</button></div>
+          <div><button className="btn primary sm" onClick={() => setTab('problems')}>查看题目列表 <i className="fa-solid fa-arrow-right" aria-hidden="true" /></button></div>
         </div>
       </Card>
     </div>}
 
-    {tab === 'problems' && <Card title={`题目（${items.length}）`}>
-      {canManage && <div className="row wrap" style={{ marginBottom: 12 }}>
-        <input className="input" style={{ maxWidth: 170 }} placeholder="题目编号，如 1001" value={newPid}
-          onChange={e => setNewPid(e.target.value)} onKeyDown={e => e.key === 'Enter' && addItem()} />
-        <input className="input" style={{ maxWidth: 220 }} placeholder="备注（选填）" value={newNote}
-          onChange={e => setNewNote(e.target.value)} onKeyDown={e => e.key === 'Enter' && addItem()} />
-        <button className="btn primary sm" onClick={addItem} disabled={busy || !newPid.trim()}>加入题目</button>
-        <span className="meta">按编号加入；可拖拽整行或用「上移 / 下移」调整顺序。</span>
+    {tab === 'problems' && <Card title={`题目列表（${items.length}）`} className="lg-card lg-table-card lg-list-problem-card">
+      {canManage && <div className="lg-add-problem">
+        <div className="lg-add-problem-head"><i className="fa-solid fa-plus" aria-hidden="true" /> 向题单添加题目</div>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <input className="input" style={{ maxWidth: 170 }} placeholder="题目编号，如 1001" value={newPid}
+            onChange={e => setNewPid(e.target.value)} onKeyDown={e => e.key === 'Enter' && addItem()} />
+          <input className="input" style={{ maxWidth: 230 }} placeholder="备注（选填）" value={newNote}
+            onChange={e => setNewNote(e.target.value)} onKeyDown={e => e.key === 'Enter' && addItem()} />
+          <button className="btn primary sm" onClick={addItem} disabled={busy || !newPid.trim()}>加入题目</button>
+        </div>
+        <div className="meta" style={{ marginTop: 8 }}>按编号加入；可拖拽整行或用「上移 / 下移」调整顺序。</div>
       </div>}
-      {items.length ? <div className="table-wrap"><table className="tbl">
-        <thead><tr><th style={{ width: 56 }}>序</th><th className="hide-sm" style={{ width: 74 }}>编号</th><th>题目</th>
-          <th style={{ width: 130 }}>难度</th><th className="hide-sm">标签</th><th className="hide-sm" style={{ width: 90 }}>出题人</th>
-          {canManage && <th style={{ width: 190 }}>操作</th>}</tr></thead>
-        <tbody>{items.map((it, i) => <tr key={it.problem_id}
-          draggable={canManage}
-          onDragStart={e => { setDragIndex(i); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch { /* ignore */ } }}
-          onDragOver={e => { if (canManage && dragIndex >= 0) e.preventDefault(); }}
-          onDrop={e => { if (canManage) { e.preventDefault(); dropAt(i); } }}
-          onDragEnd={() => setDragIndex(-1)}
-          style={dragIndex === i ? { opacity: .5 } : undefined}>
-          <td className="num meta">{canManage && <span title="拖拽排序" style={{ cursor: 'grab', marginRight: 4 }}>≡</span>}{i + 1}</td>
-          <td className="num meta hide-sm">P{it.problem_id}</td>
-          <td><Link to={`/problem/${it.problem_id}`} style={{ fontWeight: 600 }}>{it.title || '（题目已不存在）'}</Link>
-            {it.note && <div className="meta" style={{ marginTop: 2 }}>{it.note}</div>}</td>
-          <td>{it.contest_hidden ? <span className="meta">赛时隐藏</span> : <DifficultyTag value={it.difficulty} />}</td>
-          <td className="hide-sm">{it.contest_hidden ? <span className="meta">—</span> : (it.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
-            <TagPill key={t} name={t} color={tagColors[t]} />
-          ))}</td>
-          <td className="meta hide-sm">{it.owner_name || (it.owner_uid ? `UID ${it.owner_uid}` : '—')}</td>
-          {canManage && <td><div className="row wrap">
-            <button className="btn sm" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-            <button className="btn sm" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>
-            <button className="btn sm danger" onClick={() => removeItem(it.problem_id, it.title)}>移除</button>
-          </div></td>}
-        </tr>)}</tbody>
-      </table></div> : <Empty text="题单里还没有题目" />}
+      {items.length ? <div className="table-wrap"><table className="tbl lg-table lg-problem-list-table tbl-cards">
+        <thead><tr>
+          <th style={{ width: 52 }}>完成</th>
+          <th style={{ width: 56 }} className="hide-sm">序</th>
+          <th className="hide-sm" style={{ width: 74 }}>编号</th>
+          <th>题目</th>
+          <th style={{ width: 130 }}>难度</th>
+          <th className="hide-sm">标签</th>
+          <th className="hide-sm" style={{ width: 90 }}>出题人</th>
+          {canManage && <th style={{ width: 190 }}>操作</th>}
+        </tr></thead>
+        <tbody>{items.map((it, i) => {
+          const isDone = solved ? solved.has(Number(it.problem_id)) : false;
+          return <tr key={it.problem_id}
+            className={isDone ? 'lg-row-done' : ''}
+            draggable={canManage}
+            onDragStart={e => { setDragIndex(i); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch { /* ignore */ } }}
+            onDragOver={e => { if (canManage && dragIndex >= 0) e.preventDefault(); }}
+            onDrop={e => { if (canManage) { e.preventDefault(); dropAt(i); } }}
+            onDragEnd={() => setDragIndex(-1)}
+            style={dragIndex === i ? { opacity: .5 } : undefined}>
+            <td data-label="完成" className="pv-cell">
+              {me ? (solved
+                ? (isDone ? <span className="pv pv-ac" title="已通过">✓</span> : <span className="pv pv-none" title="未通过">–</span>)
+                : <span className="pv pv-none" title="正在读取完成情况">…</span>)
+                : <span className="meta">—</span>}
+            </td>
+            <td data-label="序" className="num meta hide-sm">{canManage && <span title="拖拽排序" style={{ cursor: 'grab', marginRight: 4 }}>≡</span>}{i + 1}</td>
+            <td data-label="编号" className="num meta hide-sm"><span className="lg-mono">P{it.problem_id}</span></td>
+            <td data-label="题目" className="lg-problem-cell">
+              <Link to={`/problem/${it.problem_id}`} className="lg-problem-title">{it.title || '（题目已不存在）'}</Link>
+              {it.note && <div className="meta" style={{ marginTop: 2 }}>{it.note}</div>}
+            </td>
+            <td data-label="难度">{it.contest_hidden ? <span className="meta">赛时隐藏</span> : <DifficultyTag value={it.difficulty} />}</td>
+            <td data-label="标签" className="hide-sm">{it.contest_hidden ? <span className="meta">—</span> : (it.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
+              <TagPill key={t} name={t} color={tagColors[t]} />
+            ))}</td>
+            <td data-label="出题人" className="meta hide-sm">{it.owner_name || (it.owner_uid ? `UID ${it.owner_uid}` : '—')}</td>
+            {canManage && <td data-label="操作"><div className="row wrap lg-row-actions">
+              <button className="btn sm" disabled={i === 0} onClick={() => move(i, -1)} title="上移">↑</button>
+              <button className="btn sm" disabled={i === items.length - 1} onClick={() => move(i, 1)} title="下移">↓</button>
+              <button className="btn sm danger" onClick={() => removeItem(it.problem_id, it.title)}>移除</button>
+            </div></td>}
+          </tr>;
+        })}</tbody>
+      </table></div> : <Empty text="题单里还没有题目" icon="fa-solid fa-list-ol" />}
     </Card>}
   </div>;
 }

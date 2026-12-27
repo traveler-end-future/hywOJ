@@ -165,43 +165,58 @@ export default function Contest() {
   const allowedLangs = data.settings?.allowed_langs || [];
   const contestQuery = phase === 'running' && !data.signup?.is_manager ? `?contest=${cid}` : '';
 
-  return <div>
-    <Card title={ct.title} extra={<div className="row wrap">
-      <span className={`tag ${phase === 'running' ? 'green' : phase === 'before' ? 'orange' : 'grey'}`}>
-        {phase === 'running' ? '进行中' : phase === 'before' ? '未开始' : '已结束'}</span>
-      <span className="tag orange">{ruleLabel}</span>
-      {!!data.settings?.rated && <span className="tag green">Rated</span>}
-      {!!data.settings?.guzhi_counted && <span className="tag blue">计入咕值</span>}
-      {!data.audit?.is_public && (data.audit?.status === 'pending'
-        ? <span className="tag orange">公开审核中</span>
-        : data.audit?.status === 'rejected'
-          ? <span className="tag red">公开审核未通过</span>
-          : <span className="tag grey">未公开</span>)}
-      {data.audit?.pending_ticket > 0 && <Link className="btn sm" to={`/ticket/${data.audit.pending_ticket}`}>已申请公开（#{data.audit.pending_ticket}）</Link>}
-      {data.editable && !data.audit?.is_public && data.audit?.status !== 'pending' && !data.audit?.pending_ticket &&
-        <button className="btn sm" onClick={requestPublic}>申请公开</button>}
-      {data.signup?.flexible && <span className="tag grey">灵活参赛 · 限时 {data.signup.flexible_minutes} 分钟</span>}
-      {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
-      {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
-    </div>}>
-      <div className="contest-head-meta meta">
-        <span><i className="fa-regular fa-clock" aria-hidden="true" /> {ct.start_time} ~ {ct.end_time}</span>
-        <span>出题人 <UserLink uid={ct.owner_uid} name={data.owner_name || `UID ${ct.owner_uid}`} plain /></span>
-        {Number(ct.source_team_id) > 0 && <span>来源 <Link to={`/team/${ct.source_team_id}`}>{ct.source_team_name || `团队 #${ct.source_team_id}`}</Link></span>}
-        <span>{problems.length} 道题</span>
+  return <div className="lg-page">
+    <section className={`lg-contest-hero phase-${phase}`}>
+      <div className="lg-contest-hero-top">
+        <div className="lg-contest-hero-main">
+          <div className="lg-breadcrumb"><Link to="/contests">比赛</Link><span>/</span><span>#{ct.id}</span></div>
+          <h1>{ct.title}</h1>
+          <div className="lg-contest-hero-tags">
+            <span className={`tag ${phase === 'running' ? 'green' : phase === 'before' ? 'orange' : 'grey'}`}>
+              {phase === 'running' ? '进行中' : phase === 'before' ? '未开始' : '已结束'}</span>
+            <span className="tag orange">{ruleLabel}</span>
+            {!!data.settings?.rated && <span className="tag green">Rated</span>}
+            {!!data.settings?.guzhi_counted && <span className="tag blue">计入咕值</span>}
+            {!data.audit?.is_public && (data.audit?.status === 'pending'
+              ? <span className="tag orange">公开审核中</span>
+              : data.audit?.status === 'rejected'
+                ? <span className="tag red">公开审核未通过</span>
+                : <span className="tag grey">未公开</span>)}
+            {data.signup?.flexible && <span className="tag grey">灵活参赛 · 限时 {data.signup.flexible_minutes} 分钟</span>}
+            {allowedLangs.length > 0 && <span className="tag grey">限定语言：{allowedLangs.map(k => LANG_NAMES[k] || k).join(' / ')}</span>}
+          </div>
+        </div>
+        <div className="lg-contest-hero-side">
+          <div className="lg-contest-signup-stat">
+            <b>{data.signup?.count ?? 0}</b>
+            <span>{data.signup?.flexible ? '人已参加' : '人已报名'}</span>
+          </div>
+          <div className="lg-contest-hero-actions">
+            {data.audit?.pending_ticket > 0 && <Link className="btn sm" to={`/ticket/${data.audit.pending_ticket}`}>已申请公开（#{data.audit.pending_ticket}）</Link>}
+            {data.editable && !data.audit?.is_public && data.audit?.status !== 'pending' && !data.audit?.pending_ticket &&
+              <button className="btn sm" onClick={requestPublic}>申请公开</button>}
+            {data.editable && <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>}
+          </div>
+        </div>
       </div>
-      {data.audit?.status === 'rejected' && data.audit?.note && <div className="rulebox" style={{ marginTop: 10 }}>
+      <div className="lg-contest-hero-meta">
+        <span><i className="fa-regular fa-clock" aria-hidden="true" /> {ct.start_time} ~ {ct.end_time}</span>
+        <span><i className="fa-regular fa-user" aria-hidden="true" /> 出题人 <UserLink uid={ct.owner_uid} name={data.owner_name || `UID ${ct.owner_uid}`} plain /></span>
+        {Number(ct.source_team_id) > 0 && <span><i className="fa-solid fa-users" aria-hidden="true" /> 来源 <Link to={`/team/${ct.source_team_id}`}>{ct.source_team_name || `团队 #${ct.source_team_id}`}</Link></span>}
+        <span><i className="fa-solid fa-list-check" aria-hidden="true" /> {problems.length} 道题</span>
+      </div>
+      {data.audit?.status === 'rejected' && data.audit?.note && <div className="rulebox" style={{ marginTop: 14 }}>
         <span className="meta">公开审核未通过：{data.audit.note}。修改后可在右上角重新申请公开。</span>
       </div>}
-    </Card>
+    </section>
 
-    <div className="tabs" role="tablist">
+    <div className="lg-tabs" role="tablist">
       {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k}
-        className={`tab${tab === k ? ' sel' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
+        className={`lg-tab${tab === k ? ' sel' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
     </div>
 
-    {tab === 'desc' && <>
-      <Card title="比赛简介">
+    {tab === 'desc' && <div className="lg-contest-desc-layout">
+      <Card title="比赛简介" className="lg-card">
         {ct.description?.trim()
           ? <Markdown text={ct.description} />
           : <Empty text="暂无比赛简介" />}
@@ -211,7 +226,7 @@ export default function Contest() {
         </div>}
       </Card>
 
-      <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>}>
+      <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>} className="lg-card lg-signup-card">
         <div className="meta" style={{ marginBottom: 10 }}>{data.signup?.flexible ? '已参加' : '已报名'} <b>{data.signup?.count ?? 0}</b> 人</div>
         {!me ? <div className="meta">{data.signup?.flexible ? '登录后可以参加比赛。' : '登录后可以报名参赛。'}</div>
           : data.signup?.is_manager
@@ -254,37 +269,37 @@ export default function Contest() {
                     <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>报名参赛</button>
                   </div>}
       </Card>
-    </>}
+    </div>}
 
-    {tab === 'problems' && <Card title="题目列表" extra={<span className="meta">
+    {tab === 'problems' && <Card title="题目列表" className="lg-card lg-problem-card" extra={<span className="meta">
       {hideMeta && <span className="tag grey" style={{ marginRight: 8 }}>赛时隐藏难度与标签</span>}
       共 {problems.length} 题</span>}>
-      {problems.length ? <div className="table-wrap"><table className="tbl contest-problem-table">
-        <thead><tr>
-          <th style={{ width: 64 }}>题号</th><th>题目</th>
-          {!hideMeta && <><th style={{ width: 110 }} className="hide-sm">难度</th><th style={{ width: 220 }} className="hide-sm">标签</th></>}
-          <th style={{ width: 80 }}>满分</th>
-        </tr></thead>
-        <tbody>{problems.map(p => <tr key={p.id}>
-          <td className="num"><b>{letterOf(p.id)}</b></td>
-          <td><Link to={`/problem/${p.id}${contestQuery}`} className="contest-problem-title">{p.title}</Link></td>
-          {!hideMeta && <>
-            <td className="hide-sm"><DifficultyTag value={p.difficulty} /></td>
-            <td className="hide-sm">{String(p.tags || '').trim() ? <span className="row wrap" style={{ gap: 5 }}>{tagList(p.tags, tagColors)}</span> : <span className="meta">—</span>}</td>
-          </>}
-          <td className="num">{data.settings.scores?.[p.id] ?? 100}</td>
-        </tr>)}</tbody>
-      </table></div> : <Empty text="本场比赛暂无题目" />}
+      {problems.length ? <div className="lg-contest-problems">
+        {problems.map(p => <div key={p.id} className="lg-contest-problem">
+          <span className="lg-problem-letter">{letterOf(p.id)}</span>
+          <div className="lg-contest-problem-main">
+            <Link to={`/problem/${p.id}${contestQuery}`} className="lg-contest-problem-title">{p.title}</Link>
+            {!hideMeta && <div className="lg-contest-problem-tags">
+              <DifficultyTag value={p.difficulty} />
+              {String(p.tags || '').trim() ? tagList(p.tags, tagColors) : <span className="meta">暂无标签</span>}
+            </div>}
+          </div>
+          <div className="lg-contest-problem-score"><span>满分</span><b>{data.settings.scores?.[p.id] ?? 100}</b></div>
+          <Link to={`/problem/${p.id}${contestQuery}`} className="lg-contest-problem-go" aria-label={`打开题目 ${p.title}`}>
+            <i className="fa-solid fa-chevron-right" aria-hidden="true" />
+          </Link>
+        </div>)}
+      </div> : <Empty text="本场比赛暂无题目" />}
     </Card>}
 
     {tab === 'rank' && <>
-      <Card title={vpMode ? '排行榜 · VP' : '排行榜'} extra={<div className="row wrap">
+      <Card title={vpMode ? '排行榜 · VP' : '排行榜'} className="lg-card lg-board-card" extra={<div className="row wrap">
         {data.vp && <button className={`btn sm${vpMode ? ' primary' : ''}`} onClick={() => setVpMode(v => !v)}>
           {vpMode ? '查看正式榜单' : '查看 VP 榜单'}</button>}
         <button className="btn sm" onClick={loadBoard}>刷新</button>
       </div>}>
         {board?.note && <div className="meta" style={{ marginBottom: 10 }}>{board.note}</div>}
-        {board?.rows?.length ? <div className="table-wrap"><table className="tbl board-table">
+        {board?.rows?.length ? <div className="table-wrap"><table className="tbl lg-table board-table">
           <thead><tr><th>排名</th><th>用户</th>{(board.pids || []).map(p => <th key={p} title={titleOf(p)}>{board.letters?.[p] || letterOf(p)}</th>)}<th>总分</th></tr></thead>
           <tbody>{board.rows.map(r => <tr key={r.uid}>
             <td className={`num rank-${r.rank}`}>{r.rank}</td>
@@ -298,12 +313,12 @@ export default function Contest() {
         </div>}
       </Card>
 
-      {data.vp ? <Card title="Virtual Participation" tight>
+      {data.vp ? <Card title="Virtual Participation" tight className="lg-card">
         <div className="row wrap">
           <span className="meta">VP 已开始于 {data.vp.start_at}，结束于 {data.vp.end_at}。</span>
           <button className="btn sm" onClick={() => vpAction('stop')}>结束 VP</button>
         </div>
-      </Card> : (me && phase !== 'before' && <Card title="Virtual Participation" tight>
+      </Card> : (me && phase !== 'before' && <Card title="Virtual Participation" tight className="lg-card">
         <div className="row wrap">
           <span className="meta">以当前时刻为起点独立计时，提交计入 VP 榜单。</span>
           <button className="btn primary sm" onClick={() => vpAction('start')}>开始 VP</button>
@@ -360,8 +375,8 @@ export default function Contest() {
       </Card>
     </>}
 
-    {tab === 'submissions' && canManage && <Card title="本赛提交记录" extra={<span className="meta">共 {subData?.total || 0} 条</span>}>
-      {subData === null ? <Loading /> : subData.submissions?.length ? <div className="table-wrap"><table className="tbl">
+    {tab === 'submissions' && canManage && <Card title="本赛提交记录" className="lg-card lg-table-card" extra={<span className="meta">共 {subData?.total || 0} 条</span>}>
+      {subData === null ? <Loading /> : subData.submissions?.length ? <div className="table-wrap"><table className="tbl lg-table">
         <thead><tr><th>编号</th><th>用户</th><th>题目</th><th>状态</th><th className="hide-sm">得分</th><th className="hide-sm">语言</th><th className="hide-sm">提交时间</th></tr></thead>
         <tbody>{subData.submissions.map(s => <tr key={s.id}>
           <td className="num"><Link to={`/submission/${s.id}`}>#{s.id}</Link></td>
@@ -380,7 +395,7 @@ export default function Contest() {
       </div>}
     </Card>}
 
-    {tab === 'manage' && canManage && <Card title="比赛管理">
+    {tab === 'manage' && canManage && <Card title="比赛管理" className="lg-card lg-manage-card">
       <div className="meta" style={{ marginBottom: 10 }}>管理组成员<b>不能报名参赛</b>，但可查看选手提交与完整排行榜、按赛题重测{isTeamContest ? '。团队比赛不能标记作弊。' : '，并把作弊选手本场总分改为 -1（自动棕名、排到最底）。'}</div>
       {data.editable && <div className="row wrap" style={{ marginBottom: 12 }}>
         <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>

@@ -187,50 +187,74 @@ export default function Submission() {
     };
   });
 
-  return <div>
-    <Card title={`提交 #${s.id}`} extra={<div className="row">
-      <StatusTag value={s.status} />
-      {s.hacked ? <span className="tag red">已被 Hack</span> : null}
-      {s.locked ? <span className="tag orange">已锁定</span> : null}
-      {me && Number(me.uid) === Number(s.uid) && s.contest_id > 0 && s.status === 'AC' && !s.locked && !s.hacked && <button className="btn sm" onClick={async () => {
-        if (!(await appConfirm('锁定该提交供其他选手 Hack？锁定后本场比赛内该题不能再提交。', { title: '锁定提交', confirmText: '锁定' }))) return;
-        try {
-          const r = await post(`/contests/${s.contest_id}/submissions/${s.id}/lock`, {});
-          toast(r.message || '已锁定', 'success');
-          load();
-        } catch (e) { toast(e.message, 'error'); }
-      }}>锁定提交</button>}
-      {(me?.perms?.rejudge || me?.level === 'super') && ['PENDING', 'JUDGING'].includes(s.status) && <button className="btn sm danger" onClick={async () => {
-        if (!(await appConfirm(`取消提交 #${s.id} 的评测？提交会记为已中止且不给分。`, { title: '取消评测', danger: true, confirmText: '取消评测' }))) return;
-        try { await post(`/admin/judge/cancel/${s.id}`, {}); toast('已取消评测', 'success'); load(); }
-        catch (e) { toast(e.message, 'error'); }
-      }}>取消评测</button>}
-      {(me?.perms?.rejudge || me?.level === 'super') && <button className="btn sm" disabled={['PENDING', 'JUDGING'].includes(s.status)} onClick={async () => {
-        try {
-          await post(`/admin/rejudge/${s.id}`, { full: true });
-          toast(inferred.length ? '已提交完整重测（复核），将全部实跑' : '已提交重新评测', 'success');
-          if (timerRef.current) clearTimeout(timerRef.current);
-          load();
-        } catch (e) { toast(e.message, 'error'); }
-      }}>{inferred.length ? '完整重测（复核）' : '重新评测'}</button>}
-      {me?.perms?.submit && <button className="btn sm danger" onClick={async () => {
-        if (!(await appConfirm(`删除提交 #${s.id}？记录与代码目录都会被清除，不可恢复。`, { title: '删除提交', danger: true, confirmText: '删除' }))) return;
-        try { await del(`/admin/submissions/${s.id}`); toast('提交已删除', 'success'); location.href = '/submissions'; }
-        catch (e) { toast(e.message, 'error'); }
-      }}>删除此提交</button>}
-    </div>}>
-      <div className="grid cols-4">
-        <div><div className="meta">用户</div><UserLink uid={s.uid} name={s.username} /></div>
-        <div><div className="meta">题目</div><Link to={`/problem/${s.problem_id}`}>#{s.problem_id}</Link></div>
-        <div><div className="meta">得分</div><b style={{ fontSize: 18 }}>{s.score}</b></div>
-        <div><div className="meta">最长用时</div><b>{s.runtime}ms</b></div>
-        <div><div className="meta">语言</div>{LANG_LABELS[s.language] || s.language}{Number(s.o2) ? ' · O2 优化' : ''}</div>
-        <div><div className="meta">提交时间</div>{s.created_at}</div>
-        {s.contest_id > 0 && <div><div className="meta">比赛</div><Link to={`/contest/${s.contest_id}`}>#{s.contest_id}</Link></div>}
-      </div>
-    </Card>
+  const stCode = statusCode(s.status);
+  const verdictText = STATUS_LABELS_CN[stCode] || stCode;
+  const codeLines = s.code !== undefined ? String(s.code).split('\n').length : 0;
+  const statMap = new Map();
+  for (const r of results) {
+    const k = statusCode(r.status);
+    statMap.set(k, (statMap.get(k) || 0) + 1);
+  }
+  const resultStats = [...statMap.entries()];
 
-    {gen && <Card title="生成式数据">
+  return <div className="lg-page">
+    <div className="lg-breadcrumb-line">
+      <Link to="/submissions"><i className="fa-solid fa-arrow-left" aria-hidden="true" /> 评测记录</Link>
+      <span>/</span><span>提交 #{s.id}</span>
+    </div>
+
+    <section className={`lg-sub-hero lg-verdict-${stCode}`}>
+      <div className="lg-sub-hero-main">
+        <div className="lg-verdict-badge"><StatusTag value={s.status} /></div>
+        <div className="lg-sub-title-wrap">
+          <h1>提交 <span className="lg-mono">#{s.id}</span> <span className="lg-verdict-text">{verdictText}</span></h1>
+          <div className="lg-sub-meta">
+            <span><UserLink uid={s.uid} name={s.username} /></span>
+            <span>题目 <Link to={`/problem/${s.problem_id}`} className="lg-problem-link">#{s.problem_id}</Link></span>
+            {s.contest_id > 0 && <span>比赛 <Link to={`/contest/${s.contest_id}`}>#{s.contest_id}</Link></span>}
+            <span>{LANG_LABELS[s.language] || s.language}{Number(s.o2) ? ' · O2 优化' : ''}</span>
+            {s.hacked ? <span className="tag red">已被 Hack</span> : null}
+            {s.locked ? <span className="tag orange">已锁定</span> : null}
+          </div>
+        </div>
+      </div>
+      <div className="lg-sub-metrics">
+        <div className="lg-sub-metric"><span>得分</span><b>{s.score}</b></div>
+        <div className="lg-sub-metric"><span>最长用时</span><b>{s.runtime}<small>ms</small></b></div>
+        <div className="lg-sub-metric"><span>语言</span><b className="lg-metric-sm">{LANG_LABELS[s.language] || s.language}</b></div>
+        <div className="lg-sub-metric"><span>提交时间</span><b className="lg-metric-sm">{s.created_at}</b></div>
+      </div>
+      <div className="lg-sub-actions">
+        {me && Number(me.uid) === Number(s.uid) && s.contest_id > 0 && s.status === 'AC' && !s.locked && !s.hacked && <button className="btn sm" onClick={async () => {
+          if (!(await appConfirm('锁定该提交供其他选手 Hack？锁定后本场比赛内该题不能再提交。', { title: '锁定提交', confirmText: '锁定' }))) return;
+          try {
+            const r = await post(`/contests/${s.contest_id}/submissions/${s.id}/lock`, {});
+            toast(r.message || '已锁定', 'success');
+            load();
+          } catch (e) { toast(e.message, 'error'); }
+        }}>锁定提交</button>}
+        {(me?.perms?.rejudge || me?.level === 'super') && ['PENDING', 'JUDGING'].includes(s.status) && <button className="btn sm danger" onClick={async () => {
+          if (!(await appConfirm(`取消提交 #${s.id} 的评测？提交会记为已中止且不给分。`, { title: '取消评测', danger: true, confirmText: '取消评测' }))) return;
+          try { await post(`/admin/judge/cancel/${s.id}`, {}); toast('已取消评测', 'success'); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>取消评测</button>}
+        {(me?.perms?.rejudge || me?.level === 'super') && <button className="btn sm" disabled={['PENDING', 'JUDGING'].includes(s.status)} onClick={async () => {
+          try {
+            await post(`/admin/rejudge/${s.id}`, { full: true });
+            toast(inferred.length ? '已提交完整重测（复核），将全部实跑' : '已提交重新评测', 'success');
+            if (timerRef.current) clearTimeout(timerRef.current);
+            load();
+          } catch (e) { toast(e.message, 'error'); }
+        }}>{inferred.length ? '完整重测（复核）' : '重新评测'}</button>}
+        {me?.perms?.submit && <button className="btn sm danger" onClick={async () => {
+          if (!(await appConfirm(`删除提交 #${s.id}？记录与代码目录都会被清除，不可恢复。`, { title: '删除提交', danger: true, confirmText: '删除' }))) return;
+          try { await del(`/admin/submissions/${s.id}`); toast('提交已删除', 'success'); location.href = '/submissions'; }
+          catch (e) { toast(e.message, 'error'); }
+        }}>删除此提交</button>}
+      </div>
+    </section>
+
+    {gen && <Card title="生成式数据" className="lg-card">
       <div className="meta">本题使用生成式数据评测：每次提交使用新的随机基础 seed，单次评测内各测试点的数据由 seed 确定性生成。</div>
       <div className="row wrap" style={{ gap: 16, marginTop: 8 }}>
         <span>本次 seed：<code>{gen.base_seed}</code></span>
@@ -242,7 +266,7 @@ export default function Submission() {
       </div>}
     </Card>}
 
-    {(inferred.length > 0 || (binInfo && binInfo.probed > 0)) && <Card title="二分评测">
+    {(inferred.length > 0 || (binInfo && binInfo.probed > 0)) && <Card title="二分评测" className="lg-card">
       <div className="meta">
         本题启用了二分评测（外推阈值 {binInfo?.threshold ?? '—'}×）：实际运行 {binInfo?.actual ?? Math.max(0, results.length - inferred.length)} 个测试点，
         二分探测 {binInfo?.probed ?? 0} 个锚点，外推 {inferred.length} 个测试点判 TLE。
@@ -253,7 +277,13 @@ export default function Submission() {
       </div>}
     </Card>}
 
-    {results.length > 0 && <Card title={`评测详情（${results.length} 个测试点${groups.length ? ` · ${groups.length} 个子任务` : ''}）`}>
+    {results.length > 0 && <Card title={`评测详情（${results.length} 个测试点${groups.length ? ` · ${groups.length} 个子任务` : ''}）`} className="lg-card lg-case-card">
+      <div className="lg-result-summary">
+        {resultStats.map(([k, n]) => <span key={k} className={`lg-result-chip st-${k}`}>
+          <span className={`lg-st-dot st-${k}`} aria-hidden="true" />{k}<b>{n}</b>
+        </span>)}
+        <span className="lg-result-total">共 <b>{results.length}</b> 个测试点</span>
+      </div>
       <div ref={detailRef}>
         {groups.map(g => <div key={g.id} className="case-group">
           <div className="case-group-head">
@@ -280,8 +310,9 @@ export default function Submission() {
       </div>
     </Card>}
 
-    {s.code !== undefined && <Card title="提交代码" extra={<div className="row wrap" style={{ gap: 6 }}>
+    {s.code !== undefined && <Card title="提交代码" className="lg-card lg-code-card" extra={<div className="row wrap" style={{ gap: 6 }}>
       <span className="tag grey">{LANG_LABELS[s.language] || s.language || '代码'}</span>
+      <span className="tag grey">{codeLines} 行</span>
       {Number(s.o2) ? <span className="tag orange" title="本次提交启用 -O2 优化编译">O2 优化</span> : null}
       <button className="btn sm" onClick={async () => {
         try {
@@ -300,6 +331,6 @@ export default function Submission() {
           }} />
       </div>
     </Card>}
-    {s.detail && !results.length && <Card title="评测信息"><pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{s.detail}</pre></Card>}
+    {s.detail && !results.length && <Card title="评测信息" className="lg-card"><pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{s.detail}</pre></Card>}
   </div>;
 }
