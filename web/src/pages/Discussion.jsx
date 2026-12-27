@@ -76,21 +76,15 @@ export default function Discussion() {
       </div>
 
       {replies.length ? <div className="lg-reply-list">
-        {replies.map((r, idx) => {
-          const floor = (page - 1) * 50 + idx + 1;
+        {replies.map(r => {
+          const canDelReply = me && (Number(me.uid) === r.uid || ['admin', 'senior', 'super'].includes(me.level));
           return <article key={r.id} className="lg-reply">
-            <aside className="lg-reply-side">
+            <div className="lg-reply-author">
               <UserLink uid={r.uid} name={r.username} size={32} />
               <span className="meta">{r.created_at}</span>
-            </aside>
-            <div className="lg-reply-main">
-              <div className="lg-reply-head">
-                <span className="lg-floor">#{floor}</span>
-                {me && (Number(me.uid) === r.uid || ['admin', 'senior', 'super'].includes(me.level)) &&
-                  <button className="btn sm ghost" onClick={async () => { if (await appConfirm('删除该回复？', { title: '删除回复', danger: true, confirmText: '删除' })) { await del(`/replies/${r.id}`); load(); } }}>删除</button>}
-              </div>
-              <div className="lg-reply-content"><Markdown text={r.content} mentions quickLinks /></div>
             </div>
+            {canDelReply && <button className="btn sm ghost lg-reply-del" onClick={async () => { if (await appConfirm('删除该回复？', { title: '删除回复', danger: true, confirmText: '删除' })) { await del(`/replies/${r.id}`); load(); } }}>删除</button>}
+            <div className="lg-reply-content"><Markdown text={r.content} mentions quickLinks /></div>
           </article>;
         })}
       </div> : <div className="lg-reply-empty"><Empty text="还没有回复，来发表第一条回复吧" icon="fa-regular fa-comments" /></div>}
