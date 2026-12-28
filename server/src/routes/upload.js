@@ -4,7 +4,7 @@ import AdmZip from 'adm-zip';
 import { ok, fail, needLogin, parseId } from './router.js';
 import { UPLOAD_DIR, MAX_UPLOAD_BYTES, IMPORT_MAX_UPLOAD_BYTES, PROBLEMS_DIR, MB } from '../config.js';
 import { randomToken, nowStr } from '../util.js';
-import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment } from '../core/problems.js';
+import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES } from '../core/problems.js';
 import { db } from '../db.js';
 import { hasPerm } from '../auth.js';
 
@@ -37,6 +37,19 @@ export function naturalCompare(a, b) {
 //   foo.in + foo.out / foo.ans -> 一个测试点
 // 同时兼容旧的 1.in / 1.out 数字命名。输出 .out 优先于 .ans；
 // 找不到输出时留空，和旧导入行为一致。只取文件名，忽略目录层级。
+// 在压缩包内自动寻找 checker.cpp（不区分目录层级与文件名大小写），返回源码文本。
+export function extractCheckerSource(entries) {
+  for (const e of entries || []) {
+    if (!e || e.isDirectory) continue;
+    const name = path.posix.basename(String(e.entryName || '').replace(/\\/g, '/'));
+    if (name.toLowerCase() !== 'checker.cpp') continue;
+    const data = e.data ?? e.getData?.();
+    if (!data) continue;
+    return { found: true, source: Buffer.from(data).toString('utf8').replace(/^\uFEFF/, '') };
+  }
+  return { found: false, source: '' };
+}
+
 export function parseCaseFiles(entries) {
   const inputs = new Map();
   const outputs = new Map();
@@ -128,27 +141,43 @@ export function registerUploadRoutes(r) {
       const [can, msg] = canEditProblem(u, pid, p.owner_uid);
       if (!can) fail(msg, 403);
       if (String(p.data_mode || 'static') === 'generated') fail('当前题目为生成式数据模式，不能导入传统式测试数据；请先切换为传统式数据', 400);
-      let pairs;
-      try { pairs = parseCaseFiles(new AdmZip(merged).getEntries()); }
+      let entries;
+      try { entries = new AdmZip(merged).getEntries(); }
       catch { fail('压缩包格式错误或已损坏', 400); }
-      const dir = path.join(problemDir(pid), 'data');
-      fs.mkdirSync(dir, { recursive: true });
-      const { cfg: oldCfg } = loadCaseCfg(pid);
-      const samples = oldCfg.filter(t => t.is_sample);
-      for (const f of fs.readdirSync(dir)) {
-        if (/^\d+\.(in|out|ans)$/i.test(f)) fs.unlinkSync(path.join(dir, f));
+      const pairs = parseCaseFiles(entries);
+      const checker = extractCheckerSource(entries);
+      const specialJudge = isSpecialJudgeProblem(p);
+      if (checker.found) {
+        if (!specialJudge) fail('压缩包内包含 checker.cpp：请先在题目编辑的标签中勾选「Special Judge」标签后再导入', 400);
+        if (!checker.source.trim()) fail('压缩包内的 checker.cpp 内容为空', 400);
+        if (Buffer.byteLength(checker.source, 'utf8') > CHECKER_MAX_BYTES) fail('压缩包内的 checker.cpp 过大（最多 512KB）', 400);
       }
-      const cfg = samples.map((t, i) => ({ ...t, seq: i }));
-      pairs.forEach((pair, i) => {
-        const seq = samples.length + i;
-        cfg.push({ seq, is_sample: 0, time_limit: p.time_limit, memory_limit: p.memory_limit, score: 0 });
-        fs.writeFileSync(path.join(dir, `${seq}.in`), pair.input);
-        fs.writeFileSync(path.join(dir, `${seq}.out`), pair.output);
-      });
-      saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), cfg);
-      // 导入会替换全部正式测试点，旧子任务配置随之失效。
-      clearSubtaskCfg(pid);
-      result = { cases: pairs.length };
+      if (!pairs.length && !checker.found) fail('压缩包内没有找到测试点数据（需包含 .in/.out 或 .in/.ans 文件）', 400);
+      // 仅包含 checker.cpp 时只更新校验器，不清空现有测试数据。
+      if (!pairs.length) {
+        saveChecker(pid, checker.source);
+        result = { cases: 0, checker: true, checker_only: true };
+      } else {
+        const dir = path.join(problemDir(pid), 'data');
+        fs.mkdirSync(dir, { recursive: true });
+        const { cfg: oldCfg } = loadCaseCfg(pid);
+        const samples = oldCfg.filter(t => t.is_sample);
+        for (const f of fs.readdirSync(dir)) {
+          if (/^\d+\.(in|out|ans)$/i.test(f)) fs.unlinkSync(path.join(dir, f));
+        }
+        const cfg = samples.map((t, i) => ({ ...t, seq: i }));
+        pairs.forEach((pair, i) => {
+          const seq = samples.length + i;
+          cfg.push({ seq, is_sample: 0, time_limit: p.time_limit, memory_limit: p.memory_limit, score: 0 });
+          fs.writeFileSync(path.join(dir, `${seq}.in`), pair.input);
+          fs.writeFileSync(path.join(dir, `${seq}.out`), pair.output);
+        });
+        saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), cfg);
+        // 导入会替换全部正式测试点，旧子任务配置随之失效。
+        clearSubtaskCfg(pid);
+        if (checker.found) saveChecker(pid, checker.source);
+        result = { cases: pairs.length, checker: checker.found };
+      }
     } else if (kind === 'attach') {
       const pid = parseInt(ctx.body.pid, 10);
       const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);

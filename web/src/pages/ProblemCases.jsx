@@ -30,6 +30,10 @@ export default function ProblemCases() {
   const [adding, setAdding] = useState(false);
   const [zipFile, setZipFile] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [specialJudge, setSpecialJudge] = useState(false);
+  const [checkerSource, setCheckerSource] = useState('');
+  const [checkerExists, setCheckerExists] = useState(false);
+  const [checkerBusy, setCheckerBusy] = useState(false);
 
   const [gen, setGen] = useState({ language: 'cpp14', source: '' });
   const [genSaving, setGenSaving] = useState(false);
@@ -60,6 +64,13 @@ export default function ProblemCases() {
       });
       const mode = r.data_mode === 'generated' ? 'generated' : 'static';
       setDataMode(mode);
+      setSpecialJudge(!!r.special_judge);
+      try {
+        const c = await get(`/problems/${pid}/checker`);
+        setSpecialJudge(!!c.special_judge);
+        setCheckerExists(!!c.exists);
+        setCheckerSource(c.source || '');
+      } catch (e) { /* checker 配置读取失败不阻塞测试点列表 */ }
       if (mode === 'generated') {
         try {
           const g = await get(`/problems/${pid}/gen`);
@@ -150,10 +161,46 @@ export default function ProblemCases() {
     setForm(f => ({ ...f, [key]: text }));
   }
 
+  async function readCheckerFile(e) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (f.size > 512 * 1024) { toast('checker.cpp 不能超过 512KB', 'error'); return; }
+    const text = await f.text();
+    setCheckerSource(text);
+    setCheckerExists(true);
+    toast('已载入 checker.cpp，点击「保存 checker」写入', 'success');
+  }
+
+  async function saveChecker() {
+    if (!specialJudge) { toast('请先在题目编辑的标签中勾选「Special Judge」标签', 'error'); return; }
+    if (!checkerSource.trim()) { toast('请填写 checker.cpp 源码', 'error'); return; }
+    setCheckerBusy(true);
+    try {
+      await put(`/problems/${pid}/checker`, { source: checkerSource });
+      setCheckerExists(true);
+      toast('checker.cpp 已保存', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setCheckerBusy(false); }
+  }
+
+  async function deleteChecker() {
+    const okConfirm = await appConfirm('删除题目当前的 checker.cpp？删除后 Special Judge 题将无法评测，直到重新上传。', { title: '删除校验器', danger: true, confirmText: '删除' });
+    if (!okConfirm) return;
+    setCheckerBusy(true);
+    try {
+      await del(`/problems/${pid}/checker`);
+      setCheckerExists(false);
+      setCheckerSource('');
+      toast('已删除 checker.cpp', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setCheckerBusy(false); }
+  }
+
   async function importZip() {
     if (!zipFile) { toast('请先选择 ZIP 压缩包', 'error'); return; }
     const okConfirm = await appConfirm(
-      `导入「${zipFile.name}」会替换所有正式测试点（样例保留）。确定继续？`,
+      `导入「${zipFile.name}」会替换所有正式测试点（样例保留）${specialJudge ? '；若压缩包内包含 checker.cpp 会自动保存为 Special Judge 校验器' : ''}。确定继续？`,
       { title: 'ZIP 批量导入', confirmText: '开始导入' },
     );
     if (!okConfirm) return;
@@ -170,7 +217,8 @@ export default function ProblemCases() {
         });
       }
       const r = await post('/upload/finish', { token: begin.token, pid: Number(pid) });
-      toast(`导入完成：${r.cases || 0} 个测试点`, 'success');
+      if (r.checker_only) toast('已自动导入 checker.cpp（压缩包内未包含测试点数据）', 'success');
+      else toast(`导入完成：${r.cases || 0} 个测试点${r.checker ? '，已自动保存 checker.cpp' : ''}`, 'success');
       setZipFile(null);
       load();
     } catch (e) { toast(e.message, 'error'); }
@@ -455,10 +503,35 @@ export default function ProblemCases() {
       </div>
     </Card>}
 
+    <Card title="Special Judge 校验器（checker.cpp）" extra={<span className={`tag ${!specialJudge ? 'grey' : checkerExists ? 'green' : 'orange'}`}>{!specialJudge ? '未启用' : checkerExists ? '已配置' : '未配置'}</span>}>
+      {!specialJudge ? <p className="meta" style={{ marginTop: 0 }}>
+        需要先在 <Link to={`/problem/${pid}/edit`} target="_blank" rel="noreferrer">编辑题面</Link> 的标签中勾选「Special Judge」标签，才能写入 checker.cpp 或通过 ZIP 自动导入 checker.cpp。
+      </p> : <>
+        <p className="meta" style={{ marginTop: 0 }}>
+          格式与测试方式同洛谷：使用 <code>testlib.h</code> 的 C++ 校验器，编译参数 <code>g++ -fno-asm -std=c++14 -O2</code>；
+          评测时按 <code>checker &lt;输入文件&gt; &lt;选手输出&gt; &lt;标准答案&gt;</code> 调用。返回 <code>_ok</code> 通过、<code>_wa</code> 答案错误、<code>quitp(0.5, ...)</code> 给部分分。
+        </p>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginBottom: 10 }}>
+          <input type="file" accept=".cpp,.cc,.cxx,.txt" onChange={readCheckerFile} />
+          {checkerExists && <span className="meta">当前已配置 checker.cpp（{Math.max(1, Math.round(new Blob([checkerSource || '']).size / 1024))} KB）</span>}
+        </div>
+        <label className="field"><span>checker.cpp 源码</span>
+          <textarea className="input" value={checkerSource} onChange={e => setCheckerSource(e.target.value)}
+            style={{ ...MONO, minHeight: 320 }} spellCheck={false}
+            placeholder={'#include "testlib.h"\n\nint main(int argc, char* argv[]) {\n    registerTestlibCmd(argc, argv);\n    // inf / ouf / ans 分别对应输入、选手输出、标准答案\n    quitf(_ok, "The answer is correct.");\n}'} />
+        </label>
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+          {checkerExists && <button className="btn danger" disabled={checkerBusy} onClick={deleteChecker}>删除 checker</button>}
+          <button className="btn primary" disabled={checkerBusy} onClick={saveChecker}>{checkerBusy ? '保存中…' : '保存 checker'}</button>
+        </div>
+      </>}
+    </Card>
+
     {dataMode === 'static' && <Card title="ZIP 批量导入">
       <p className="meta" style={{ marginTop: 0 }}>
         按同名配对测试点，例如 <code>1.in</code> 与 <code>1.out</code> 或 <code>sample.in</code> 与 <code>sample.ans</code>；
         输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留。
+        {specialJudge ? ' 压缩包内的 checker.cpp 会被自动识别并保存（也可只上传包含 checker.cpp 的压缩包来单独更新校验器）。' : ' 压缩包内若包含 checker.cpp，需先在编辑题面勾选「Special Judge」标签才能导入。'}
       </p>
       <div className="row wrap" style={{ gap: 8 }}>
         <input type="file" accept=".zip" onChange={e => setZipFile(e.target.files?.[0] || null)} />

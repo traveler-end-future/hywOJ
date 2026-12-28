@@ -4,7 +4,7 @@ import { get } from '../api.js';
 import { Card, Pager, StatusTag, Empty, Loading, UserLink, STATUS_LABELS_CN } from '../components/Common.jsx';
 
 // 状态筛选也用英文缩写，和列表展示一致。
-const STATUSES = ['', 'AC', 'WA', 'RE', 'CE', 'TLE', 'MLE', 'OLE', 'PENDING', 'JUDGING'];
+const STATUSES = ['', 'AC', 'PC', 'WA', 'RE', 'CE', 'TLE', 'MLE', 'OLE', 'PENDING', 'JUDGING'];
 // Server fixes this page size; the client never sends it as a query param.
 const PAGE_SIZE = 20;
 const SORTS = [['time', '按提交时间（新→旧）'], ['time_asc', '按提交时间（旧→新）'], ['score', '按分数'], ['runtime', '按耗时']];

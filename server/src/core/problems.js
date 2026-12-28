@@ -21,6 +21,36 @@ const ST_ORDER = [
 
 export function problemDir(pid) { return path.join(PROBLEMS_DIR, String(intOr(pid))); }
 
+// 题目是否勾选了 Special Judge 标签（兼容 Special Judge / SpecialJudge / SPJ）。
+export function isSpecialJudgeProblem(p) {
+  const tags = typeof p === 'string' ? p : (p?.tags || '');
+  return String(tags).split(/[,，]/).map(s => s.trim())
+    .some(t => /^(?:special[\s_-]*judge|spj)$/i.test(t));
+}
+
+export const CHECKER_MAX_BYTES = 512 * 1024;
+export function checkerPath(pid) { return path.join(problemDir(pid), 'checker.cpp'); }
+export function checkerExists(pid) {
+  try { return fs.statSync(checkerPath(pid)).isFile(); } catch { return false; }
+}
+export function readChecker(pid) {
+  try { return fs.readFileSync(checkerPath(pid), 'utf8'); } catch { return ''; }
+}
+export function saveChecker(pid, source) {
+  const s = String(source ?? '');
+  if (!s.trim()) throw new ValueError('checker.cpp 源码不能为空');
+  const size = Buffer.byteLength(s, 'utf8');
+  if (size > CHECKER_MAX_BYTES) throw new ValueError('checker.cpp 过大（最多 512KB）');
+  const file = checkerPath(pid);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, s, 'utf8');
+  return { size };
+}
+export function deleteChecker(pid) {
+  try { fs.rmSync(checkerPath(pid), { force: true }); } catch { /* ignore */ }
+  return true;
+}
+
 export function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }

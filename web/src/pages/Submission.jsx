@@ -16,7 +16,7 @@ const LANG_LABELS = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
 // 测试点方块只显示短码（洛谷风格），详情放在悬浮/点击气泡里。
 const CASE_SHORT = { CANCELLED: 'CANCEL', PENDING: 'WAIT', JUDGING: 'RUN' };
 const CASE_DESC = {
-  AC: '通过', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限',
+  AC: '通过', PC: '部分正确', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限',
   CE: '编译错误', RE: '运行错误', SKIP: '已跳过', CANCELLED: '已中止', PENDING: '等待评测', JUDGING: '评测中',
 };
 

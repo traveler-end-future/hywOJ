@@ -7,6 +7,7 @@ import {
   canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, addCases, deleteCase,
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
   caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg, batchSetCaseSubtask,
+  isSpecialJudgeProblem, checkerExists, readChecker, saveChecker, deleteChecker,
 } from '../core/problems.js';
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
@@ -96,7 +97,30 @@ export function registerProblemRoutes(r) {
     return ok({
       cases: getCaseView(pid), subtasks: loadSubtaskCfg(pid),
       data_mode: normalizeDataMode(p.data_mode), time_limit: p.time_limit, memory_limit: p.memory_limit,
+      special_judge: isSpecialJudgeProblem(p),
     });
+  });
+
+  // Special Judge 校验器（checker.cpp）：需要题目标签中包含「Special Judge」才能写入/删除。
+  r.get('/api/problems/:pid/checker', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    const exists = checkerExists(pid);
+    return ok({ special_judge: isSpecialJudgeProblem(p), exists, source: exists ? readChecker(pid) : '' });
+  });
+  r.put('/api/problems/:pid/checker', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    if (!isSpecialJudgeProblem(p)) fail('请先在题目编辑的标签中勾选「Special Judge」标签，再写入 checker.cpp', 400);
+    const info = saveChecker(pid, ctx.body.source);
+    return ok({ ok: true, exists: true, size: info.size });
+  });
+  r.del('/api/problems/:pid/checker', ctx => {
+    const pid = parseId(ctx, 'pid');
+    const p = requireEdit(ctx, pid);
+    if (!isSpecialJudgeProblem(p)) fail('请先在题目编辑的标签中勾选「Special Judge」标签，再操作 checker.cpp', 400);
+    deleteChecker(pid);
+    return ok({ ok: true });
   });
 
   // 保存子任务配置（是否捆绑、依赖哪些子任务）；子任务编号本身写在测试点上。

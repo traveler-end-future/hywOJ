@@ -244,6 +244,10 @@ export default function ProblemEdit() {
           </div>
           <label className="field"><span>标签</span>
             <TagPicker value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} /></label>
+          <p className="meta" style={{ marginTop: 0 }}>
+            Special Judge：在标签中勾选「Special Judge」后，可在「测试数据」页写入 checker.cpp，ZIP 导入时也会自动识别并提取压缩包内的 checker.cpp；
+            评测按洛谷 testlib 格式（g++ -fno-asm -std=c++14 -O2，checker &lt;输入&gt; &lt;选手输出&gt; &lt;标准答案&gt;）运行校验器。
+          </p>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={!!form.allow_solution} onChange={e => setForm(f => ({ ...f, allow_solution: e.target.checked }))} />
             <span>开放题解通道（关闭后仅禁止新提交题解，已有题解仍可查看）</span>

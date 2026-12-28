@@ -19,6 +19,7 @@ const ENTRIES = [
 
 const STATUSES = [
   ['AC', '通过'],
+  ['PC', '部分正确'],
   ['WA', '答案错误'],
   ['TLE', '时间超限'],
   ['MLE', '内存超限'],

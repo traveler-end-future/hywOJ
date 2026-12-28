@@ -3,6 +3,7 @@
 // the compiler toolchain.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BASE, RUN_DIR, JUDGE_WORKERS, LANGS, MB, ALLOW_UNSANDBOXED } from '../config.js';
 import { intOr } from '../util.js';
 import { run as sandboxRun, ENABLED, IS_LINUX, sandboxReject, sessionEnd } from '../sandbox.js';
@@ -114,6 +115,57 @@ export function compileArgs(lang, file, outFile, job = {}) {
   return null;
 }
 
+function gppPath() {
+  return process.env.HYWOJ_GPP || (fs.existsSync(path.join('toolchain', 'mingw64', 'bin', 'g++.exe')) ? path.join(BASE, 'toolchain', 'mingw64', 'bin', 'g++.exe') : (process.platform === 'win32' ? 'g++.exe' : 'g++'));
+}
+
+// Special Judge 校验器（checker.cpp）：与洛谷一致采用 testlib 格式，编译参数 g++ -fno-asm -std=c++14 -O2。
+// 把内置的 testlib.h 复制到工作目录，使 checker.cpp 的 #include "testlib.h" 可直接找到。
+export async function compileChecker(source, workdir, job = {}) {
+  const src = String(source ?? '');
+  if (!src.trim()) return [false, 'checker.cpp 源码为空', null];
+  fs.writeFileSync(path.join(workdir, 'checker.cpp'), src, 'utf8');
+  try {
+    const testlib = fileURLToPath(new URL('./testlib.h', import.meta.url));
+    fs.copyFileSync(testlib, path.join(workdir, 'testlib.h'));
+  } catch (e) {
+    return [false, `缺少 testlib.h：${e && e.message ? e.message : e}`, null];
+  }
+  const outFile = path.join(workdir, 'checker');
+  const r = await awaitRun([gppPath(), '-fno-asm', '-std=c++14', '-O2', path.join(workdir, 'checker.cpp'), '-o', outFile], workdir, 20, job, true);
+  if (!r.ok) return [false, decode(r.stderr).slice(0, 4000) || 'checker 编译失败', null];
+  return [true, '', [outFile]];
+}
+
+// 解析 testlib checker 退出码：
+//   0=_ok(AC) 1=_wa(WA) 2=_pe/_unexpected_eof(按 WA+格式错误处理，洛谷不支持 PE)
+//   3=_fail(checker 异常) 4=_dirt(按 WA) 7=_points(部分分，stderr 首数字为比例)
+//   testlib quitf(_pc(n)) 退出码 n（9~100 视为百分比部分分）
+export function parseTestlibExit(rc, stderr = '') {
+  const raw = String(stderr || '').trim();
+  // testlib 在 stderr 前输出 verdict 前缀（ok / wrong answer / wrong output format / points 等）。
+  const strip = s => String(s || '')
+    .replace(/^\s*(?:ok|wrong answer|wrong output format|FAIL|points|unexpected eof|partially correct\s*\(\d+\))\s*/i, '')
+    .trim();
+  const msg = strip(raw);
+  if (rc === 0) return { status: 'AC', message: msg };
+  if (rc === 1) return { status: 'WA', message: msg };
+  if (rc === 2 || rc === 4) return { status: 'WA', format: true, message: msg };
+  if (rc === 3) return { status: 'RE', checkerFail: true, message: msg };
+  if (rc === 7) {
+    const m = /^(-?(?:\d+)(?:\.\d+)?)(?:\s+([\s\S]*))?$/.exec(msg);
+    let ratio = m ? Number(m[1]) : 0;
+    if (!Number.isFinite(ratio)) ratio = 0;
+    if (ratio > 1 && ratio <= 100) ratio /= 100;
+    ratio = Math.max(0, Math.min(1, ratio));
+    return { status: 'PC', ratio, message: m && m[2] ? String(m[2]).trim() : '' };
+  }
+  if (rc >= 9 && rc <= 100) {
+    return { status: 'PC', ratio: Math.max(0, Math.min(1, rc / 100)), message: msg };
+  }
+  return { status: 'RE', abnormal: true, message: msg || `退出码 ${rc}` };
+}
+
 export async function compile(lang, code, workdir, job = {}) {
   // 评测/自测编译用户代码时再次校验，避免绕过上层入口直接调用 compile 漏检。
   if (job.onlineJudge && (lang === 'cpp14' || lang === 'plusc')) {
@@ -123,7 +175,7 @@ export async function compile(lang, code, workdir, job = {}) {
   const ext = LANGS[lang]?.ext || 'txt';
   const file = path.join(workdir, `main.${ext}`);
   fs.writeFileSync(file, String(code), 'utf8');
-  const cpp = process.env.HYWOJ_GPP || (fs.existsSync(path.join('toolchain', 'mingw64', 'bin', 'g++.exe')) ? path.join(BASE, 'toolchain', 'mingw64', 'bin', 'g++.exe') : (process.platform === 'win32' ? 'g++.exe' : 'g++'));
+  const cpp = gppPath();
   const py = process.env.HYWOJ_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const cqq = process.env.HYWOJ_CQQ || path.join(BASE, 'toolchain', process.platform === 'win32' ? '++g.exe' : '++g');
   const outFile = path.join(workdir, 'main');
@@ -165,6 +217,22 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
   const workdir = path.join(RUN_DIR, `judge_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(workdir, { recursive: true });
   try {
+    // Special Judge：题目勾选了 Special Judge 标签（或远程载荷带 checker）时先编译 checker.cpp。
+    const useSpj = !!job.specialJudge || String(job.checker || '').trim() !== '';
+    let checkerCmd = null;
+    if (useSpj) {
+      const src = String(job.checker || '');
+      if (!src.trim()) {
+        return { status: 'RE', score: 0, runtime: 0, detail: '本题勾选了 Special Judge 标签，但尚未配置 checker.cpp，无法评测。' };
+      }
+      const [cok, cmsg, ccmd] = await compileChecker(src, workdir, job);
+      if (!cok) {
+        return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
+          detail: `Special Judge 校验器（checker.cpp）编译失败：${String(cmsg).split(workdir).join('')}` };
+      }
+      checkerCmd = ccmd?.[0] || null;
+      if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
+    }
     const [ok, msg, runCmd] = await compile(lang, code, workdir, { ...job, onlineJudge: true });
     if (!ok) return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'CE', score: 0, runtime: 0, detail: String(msg).split(workdir).join('') };
     if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
@@ -210,6 +278,51 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
           return { ...base, status: 'RE', score: 0, stderr: note ? `${err}\n${note}`.trim() : err, returncode: r.returncode };
         }
         const out = decode(r.stdout);
+        if (checkerCmd) {
+          // 与洛谷一致：checker <输入文件> <选手输出> <标准答案>。
+          const spjIn = `spj_${i}.in`; const spjOut = `spj_${i}.out`; const spjAns = `spj_${i}.ans`;
+          try {
+            fs.writeFileSync(path.join(workdir, spjIn), input, 'utf8');
+            fs.writeFileSync(path.join(workdir, spjOut), out, 'utf8');
+            fs.writeFileSync(path.join(workdir, spjAns), expected, 'utf8');
+          } catch (e) {
+            return { ...base, status: 'RE', score: 0, spj: true, detail: `Special Judge 校验文件写入失败：${e && e.message ? e.message : e}` };
+          }
+          const cr = await sandboxRun([checkerCmd, spjIn, spjOut, spjAns], {
+            workdir, timeout: Math.max(2, tl / 1000 * 1.5 + 0.5), memBytes: Math.max(mem, 256 * MB),
+            token: String(sid || ''), guard: true,
+          });
+          for (const f of [spjIn, spjOut, spjAns]) { try { fs.unlinkSync(path.join(workdir, f)); } catch { /* ignore */ } }
+          if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return null; }
+          const cTimedOut = cr.anomalies.some(a => a.kind === 'timeout');
+          const cFatal = cr.anomalies.filter(a => a.kind !== 'timeout');
+          if (cFatal.length) { firstAbort = sandboxReject(cFatal); return null; }
+          if (cr.error || cTimedOut || cr.memory_exceeded || cr.truncated) {
+            const why = cr.error ? cr.error : cTimedOut ? '运行超时' : cr.memory_exceeded ? '内存超限' : '输出过长';
+            return { ...base, status: 'RE', score: 0, spj: true, detail: `Special Judge 校验器运行异常（${why}）` };
+          }
+          const verdict = parseTestlibExit(cr.returncode, decode(cr.stderr));
+          if (verdict.status === 'AC') {
+            return { ...base, status: 'AC', score: sc, spj: true, ...(verdict.message ? { detail: verdict.message.slice(0, 300) } : {}) };
+          }
+          if (verdict.status === 'PC') {
+            const ratio = Number(verdict.ratio) || 0;
+            const earned = sc > 0 ? Math.round(sc * ratio) : 0;
+            return { ...base, status: 'PC', score: earned, ratio, spj: true,
+              detail: verdict.message ? verdict.message.slice(0, 300) : `Special Judge 给出部分分 ${Math.round(ratio * 100)}%` };
+          }
+          if (verdict.status === 'WA') {
+            const prefix = verdict.format ? '输出格式错误' : '答案错误';
+            return { ...base, status: 'WA', score: 0, spj: true,
+              detail: verdict.message ? `${prefix}：${verdict.message}`.slice(0, 300) : `Special Judge 判定为${prefix}` };
+          }
+          if (verdict.checkerFail) {
+            return { ...base, status: 'RE', score: 0, spj: true,
+              detail: `Special Judge 校验器异常（_fail）：${(verdict.message || '无错误信息').slice(0, 300)}` };
+          }
+          return { ...base, status: 'RE', score: 0, spj: true,
+            detail: `Special Judge 校验器异常退出（退出码 ${cr.returncode}）：${(verdict.message || '无错误信息').slice(0, 300)}` };
+        }
         if (normalize(out) === normalize(expected)) return { ...base, status: 'AC', score: sc };
         return { ...base, status: 'WA', score: 0, got: out.slice(0, 300), expected: expected.slice(0, 300) };
       } catch (e) {
@@ -275,14 +388,19 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     if (!firstAbort && rep.anomalies.length) firstAbort = sandboxReject(rep.anomalies);
     if (firstAbort) return firstAbort;
     const clean = results.filter(Boolean);
-    const maxScore = clean.reduce((s, x) => s + (Number(x.score) || 0), 0);
-    let totalScore = clean.filter(x => x.status === 'AC').reduce((s, x) => s + (Number(x.score) || 0), 0);
-    const firstFail = clean.find(x => x.status !== 'AC' && x.status !== 'SKIP');
-    let status = firstFail ? firstFail.status : (clean.some(x => x.status === 'SKIP') ? 'WA' : 'AC');
+    const maxScore = cases.reduce((s, c) => s + intOr(c?.[4], 0), 0);
+    let totalScore;
     if (scoring === 'average' && maxScore === 0) {
-      totalScore = clean.length ? Math.round(100 * clean.filter(x => x.status === 'AC').length / clean.length) : 0;
+      const earned = clean.reduce((s, x) => s + (x.status === 'AC' ? 1 : x.status === 'PC' ? (Number(x.ratio) || 0) : 0), 0);
+      totalScore = clean.length ? Math.round(100 * earned / clean.length) : 0;
+    } else {
+      totalScore = clean.reduce((s, x) => s + ((x.status === 'AC' || x.status === 'PC') ? (Number(x.score) || 0) : 0), 0);
     }
+    const firstFail = clean.find(x => x.status !== 'AC' && x.status !== 'SKIP' && x.status !== 'PC');
+    const hasPc = clean.some(x => x.status === 'PC');
+    const status = firstFail ? firstFail.status : (hasPc ? 'PC' : (clean.some(x => x.status === 'SKIP') ? 'WA' : 'AC'));
     const detailObj = { results: clean, max_score: maxScore };
+    if (useSpj) detailObj.special_judge = true;
     if (subtaskSummary) detailObj.subtasks = subtaskSummary;
     if (binary && (probeCount > 0 || inferredCount > 0)) {
       detailObj.binary = {

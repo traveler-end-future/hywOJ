@@ -4,7 +4,7 @@ import { db, logSandbox } from '../db.js';
 import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
-import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg } from './problems.js';
+import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
@@ -53,7 +53,7 @@ function acquireLocalSlot() {
 setJudgeNodesChangeHook(() => setImmediate(pump));
 
 export function statusText(s) {
-  return ({ AC: '通过', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限', CE: '编译错误', RE: '运行错误', PENDING: '等待评测', JUDGING: '评测中', CANCELLED: '已中止' })[s] || s;
+  return ({ AC: '通过', PC: '部分正确', WA: '答案错误', TLE: '时间超限', MLE: '内存超限', OLE: '输出超限', CE: '编译错误', RE: '运行错误', PENDING: '等待评测', JUDGING: '评测中', CANCELLED: '已中止' })[s] || s;
 }
 
 function safeUserDirName(s) { return String(s || '').replace(/[\\/:*?"<>|]/g, '_'); }
@@ -203,7 +203,7 @@ async function runJob(job) {
   let prepareError = '';
   let pRow = null;
   try {
-    pRow = db.prepare('SELECT data_mode,binary_judge,binary_threshold FROM problems WHERE id=?').get(job.pid);
+    pRow = db.prepare('SELECT tags,data_mode,binary_judge,binary_threshold FROM problems WHERE id=?').get(job.pid);
     // 子任务配置（是否捆绑、依赖）在每次评测时读取题目当前 config.json。
     job.subtasks = loadSubtaskCfg(job.pid);
     if (normalizeDataMode(pRow?.data_mode) === 'generated') {
@@ -230,6 +230,9 @@ async function runJob(job) {
   job.binary = job.no_binary
     ? { enabled: false, threshold: BINARY_THRESHOLD_DEFAULT }
     : binaryConfigFromRow(pRow);
+  // Special Judge：仅当题目勾选了「Special Judge」标签时启用并读取 checker.cpp。
+  job.specialJudge = isSpecialJudgeProblem(pRow || {});
+  job.checker = job.specialJudge ? readChecker(job.pid) : '';
   // normalizeJob guarantees `language`; the inline fallback also protects jobs
   // injected by older callers that still enqueue a raw object.
   const language = String(job.language || job.lang || '');

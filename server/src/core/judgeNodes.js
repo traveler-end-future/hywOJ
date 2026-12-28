@@ -236,6 +236,8 @@ async function dispatchRemote(row, job, cases, workers, controller) {
     scoring: job.scoring || 'average',
     rejudge: !!job.rejudge,
     o2: !!job.o2,
+    specialJudge: !!job.specialJudge,
+    checker: String(job.checker || ''),
     binary: job.binary && job.binary.enabled
       ? { enabled: true, threshold: Number(job.binary.threshold) || 3 }
       : { enabled: false },
@@ -291,12 +293,21 @@ function markDispatch(row, ok, ms, err = '') {
   } catch { /* 记录失败不影响评测 */ }
 }
 
-async function pickNode(excludeIds) {
+// 远程评测节点是否支持 Special Judge（judge-node 3.1.0 起）。
+function supportsSpecialJudge(info) {
+  const m = /^(\d+)\.(\d+)/.exec(String(info?.version || ''));
+  if (!m) return false;
+  const major = Number(m[1]); const minor = Number(m[2]);
+  return major > 3 || (major === 3 && minor >= 1);
+}
+
+async function pickNode(excludeIds, job = null) {
   const rows = db.prepare('SELECT * FROM judge_nodes WHERE enabled=1 ORDER BY priority DESC, id ASC').all()
     .filter(r => !excludeIds.has(r.id));
   if (!rows.length) return null;
   const probed = await Promise.all(rows.map(async row => ({ row, probe: await probeJudgeNode(row) })));
-  const healthy = probed.filter(x => x.probe.ok);
+  // 未升级到支持 Special Judge 的旧节点不能正确执行 checker，跳过并回退本机。
+  const healthy = probed.filter(x => x.probe.ok && (!job?.specialJudge || supportsSpecialJudge(x.probe.info)));
   if (!healthy.length) return null;
   healthy.sort((a, b) => {
     const capA = Number(a.row.max_concurrent) > 0 ? Number(a.row.max_concurrent) : (intOr(a.probe.info.workers, 1) || 1);
@@ -314,7 +325,7 @@ export async function runRemoteJob(job, cases, { isCancelled } = {}) {
   let lastErr = '';
   while (true) {
     if (isCancelled?.()) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
-    const picked = await pickNode(excluded);
+    const picked = await pickNode(excluded, job);
     if (!picked) break;
     const { row, probe } = picked;
     excluded.add(row.id);
