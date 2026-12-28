@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { LANGS, ALLOW_UNSANDBOXED } from './config.js';
 import { judgeCode, cancelSet } from './core/runner.js';
 import { normalizeSubtaskDefs, collectSubtaskIds } from './core/subtasks.js';
-import { sandboxInfo, selftest } from './sandbox.js';
+import { sandboxInfo, selftest, probeSandbox } from './sandbox.js';
 import { intOr } from './util.js';
 
 const PORT = parseInt(process.env.HYWOJ_JUDGE_PORT || '8100', 10);
@@ -36,18 +36,30 @@ const nodeQueue = [];
 let running = 0;
 let totalRuns = 0;
 
-function healthInfo() {
+let sandboxProbeCache = null;
+
+// 健康检查：除文件/命令存在性外，做一次真实沙箱探针（bwrap 内经 ojruns 运行 /bin/true），
+// 节点代码放在 bwrap 无法挂载的目录（如 /root）时会在这里暴露为 ready=false。
+async function healthInfo() {
   const info = sandboxInfo();
   const checks = selftest();
+  if (info.enabled) {
+    const now = Date.now();
+    if (!sandboxProbeCache || now - sandboxProbeCache.at > 20000) {
+      sandboxProbeCache = { at: now, value: await probeSandbox(1.5) };
+    }
+    checks.push({ name: 'sandbox-probe', ok: sandboxProbeCache.value.ok, detail: sandboxProbeCache.value.detail });
+  }
   const checksOk = checks.every(c => c.ok);
   // Linux 生产环境必须沙箱 + ojruns 都就绪；开发环境（非 Linux 或显式允许）才可无沙箱。
   const ready = info.enabled ? checksOk : (process.platform !== 'linux' || ALLOW_UNSANDBOXED);
+  const bad = checks.find(c => !c.ok);
   return {
     ok: true,
     ready,
     service: 'hywoj-judge',
     name: NAME,
-    version: '3.1.0',
+    version: '3.2.0',
     node: process.version,
     platform: process.platform,
     pid: process.pid,
@@ -59,7 +71,7 @@ function healthInfo() {
     uptime: Math.round(process.uptime()),
     sandbox: info,
     checks,
-    error: ready ? '' : '评测沙箱或工具链未就绪（需要 bubblewrap + toolchain/ojruns）',
+    error: ready ? '' : `评测沙箱或工具链未就绪（需要 bubblewrap + toolchain/ojruns）：${bad && bad.detail ? bad.detail : ''}`.slice(0, 300),
   };
 }
 
@@ -189,7 +201,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname === '/api/judge/health' && req.method === 'GET') {
-      return sendJson(res, 200, healthInfo());
+      return sendJson(res, 200, await healthInfo());
     }
     if (pathname === '/api/judge/cancel' && req.method === 'POST') {
       const raw = await readBody(req);
@@ -242,9 +254,10 @@ server.requestTimeout = 0;
 server.headersTimeout = 20000;
 server.timeout = 0;
 
-server.listen(PORT, HOST, () => {
-  const info = healthInfo();
+server.listen(PORT, HOST, async () => {
+  const info = await healthInfo();
   console.log(`[judge-node] ${NAME} listening on http://${HOST}:${PORT} workers=${JOBS} ready=${info.ready}`);
+  if (!info.ready && info.error) console.warn(`[judge-node] ${info.error}`);
   if (info.sandbox && !info.sandbox.enabled && process.platform === 'linux' && !ALLOW_UNSANDBOXED) {
     console.warn('[judge-node] 未检测到 bubblewrap：评测会 fail-closed，请安装 bubblewrap（apt install bubblewrap）。');
   }

@@ -270,6 +270,27 @@ export function selftest() {
   return checks;
 }
 
+// 真实沙箱探针：在 bubblewrap 内启动 guard 运行一次 /bin/true（会先经 ojruns），
+// 验证工具链目录确实被挂载且可执行（例如节点代码放在 /root 下时非特权挂载失败）。
+export async function probeSandbox(timeout = 1.5) {
+  if (!ENABLED) return { ok: false, detail: '未检测到 bubblewrap' };
+  if (!RUNNER) return { ok: false, detail: '未找到 toolchain/ojruns' };
+  const tmp = path.join(RUN_DIR, `health_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  try {
+    fs.mkdirSync(tmp, { recursive: true });
+    const r = await run(['/bin/true'], { workdir: tmp, guard: true, timeout });
+    const err = String(r.error || Buffer.from(r.stderr || '').toString('utf8')).trim();
+    if (r.returncode !== 0 || err || r.anomalies.some(a => a.kind !== 'timeout')) {
+      return { ok: false, detail: (err || `退出码 ${r.returncode}`).slice(0, 300) };
+    }
+    return { ok: true, detail: 'bwrap + ojruns 正常' };
+  } catch (e) {
+    return { ok: false, detail: String(e && e.message ? e.message : e).slice(0, 300) };
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
 export function sandboxReject(anomaliesList) {
   const first = anomaliesList?.[0] || { kind: 'unknown', detail: '' };
   return {

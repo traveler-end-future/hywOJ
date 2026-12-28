@@ -84,6 +84,19 @@ test('ZIP 压缩包自动寻找 checker.cpp（忽略目录层级与大小写）'
   assert.equal(checker.found, true);
   assert.match(checker.source, /int main/);
   assert.equal(extractCheckerSource([entry('1.in', '1')]).found, false);
+  // GBK(GB18030) 编码的 checker.cpp 自动转成 UTF-8，中文注释不乱码
+  const gbk = Buffer.concat([
+    Buffer.from('#include "testlib.h"\n// '),
+    Buffer.from([0xb6, 0xc1, 0xc8, 0xa1, 0xca, 0xe4, 0xc8, 0xeb]), // 读取输入
+    Buffer.from('\nint main() { return 0; }\n'),
+  ]);
+  const gbkChecker = extractCheckerSource([{ entryName: 'checker.cpp', isDirectory: false, data: gbk }]);
+  assert.equal(gbkChecker.found, true);
+  assert.match(gbkChecker.source, /\/\/ 读取输入/);
+  assert.equal(gbkChecker.source.includes('\uFFFD'), false);
+  // UTF-8 中文注释原样保留
+  const utf8Checker = extractCheckerSource([entry('checker.cpp', '// 中文注释\nint main(){return 0;}')]);
+  assert.match(utf8Checker.source, /中文注释/);
   // checker.cpp 不参与测试点配对
   assert.deepEqual(parseCaseFiles(entries).map(p => p.name), ['1']);
 });

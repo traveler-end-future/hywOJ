@@ -5,6 +5,7 @@ import { ok, fail, needLogin, parseId } from './router.js';
 import { UPLOAD_DIR, MAX_UPLOAD_BYTES, IMPORT_MAX_UPLOAD_BYTES, PROBLEMS_DIR, MB } from '../config.js';
 import { randomToken, nowStr } from '../util.js';
 import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES } from '../core/problems.js';
+import { decodeTextBytes } from '../core/textEncoding.js';
 import { db } from '../db.js';
 import { hasPerm } from '../auth.js';
 
@@ -45,7 +46,8 @@ export function extractCheckerSource(entries) {
     if (name.toLowerCase() !== 'checker.cpp') continue;
     const data = e.data ?? e.getData?.();
     if (!data) continue;
-    return { found: true, source: Buffer.from(data).toString('utf8').replace(/^\uFEFF/, '') };
+    // 兼容 UTF-8 / UTF-16 / GBK(GB18030) 中文注释，避免上传后乱码。
+    return { found: true, source: decodeTextBytes(Buffer.from(data)).replace(/^\uFEFF/, '') };
   }
   return { found: false, source: '' };
 }

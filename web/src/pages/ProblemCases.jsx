@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, Empty, MdEditor, LoadError } from '../components/Common.jsx';
 import { appConfirm } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
+import { decodeTextBytes } from '../textEncoding.js';
 
 const fmt = n => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
 const MODE_LABEL = { static: '传统式数据', generated: '生成式数据' };
@@ -166,7 +167,8 @@ export default function ProblemCases() {
     e.target.value = '';
     if (!f) return;
     if (f.size > 512 * 1024) { toast('checker.cpp 不能超过 512KB', 'error'); return; }
-    const text = await f.text();
+    // 兼容 UTF-8 / UTF-16 / GBK(GB18030) 编码的源文件，避免中文注释乱码。
+    const text = decodeTextBytes(new Uint8Array(await f.arrayBuffer()));
     setCheckerSource(text);
     setCheckerExists(true);
     toast('已载入 checker.cpp，点击「保存 checker」写入', 'success');
@@ -230,7 +232,7 @@ export default function ProblemCases() {
     e.target.value = '';
     if (!f) return;
     if (f.size > 131072) { toast('生成器源文件过大（最多 128KB）', 'error'); return; }
-    const text = await f.text();
+    const text = decodeTextBytes(new Uint8Array(await f.arrayBuffer()));
     const lower = f.name.toLowerCase();
     let language = gen.language || 'cpp14';
     if (lower.endsWith('.py')) language = 'python3';

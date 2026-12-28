@@ -11,6 +11,28 @@ const activeJobs = new Map();        // sid -> { nodeId, abort }
 let lastRemoteError = '';
 let changeHook = null;
 
+// 节点沙箱环境故障（如节点机 toolchain/ojruns 未挂进 bubblewrap）时，节点会正常返回结果，
+// 但每个测试点的 stderr 都是 bwrap 的启动失败（bwrap: execvp /hywoj-toolchain/ojruns ...）。
+// 这不是用户程序问题：视为节点故障，记录错误、冷却该节点一段时间，自动换下一台或回退本机评测。
+const SANDBOX_COOLDOWN_MS = 120 * 1000;
+const sandboxCooldown = new Map();   // nodeId -> 冷却截止时间戳
+const BWRAP_ERR_RE = /^\s*bwrap:\s/m;
+function nodeInCooldown(id, now = Date.now()) { return (sandboxCooldown.get(id) || 0) > now; }
+
+export function isRemoteEnvironmentFailure(result) {
+  if (!result || typeof result !== 'object') return false;
+  const detail = String(result.detail || '');
+  if (!detail) return false;
+  let obj = null;
+  try { obj = JSON.parse(detail); } catch { obj = null; }
+  if (obj && Array.isArray(obj.results)) {
+    const ran = obj.results.filter(r => r && r.status !== 'SKIP');
+    return ran.length > 0 && ran.every(r => BWRAP_ERR_RE.test(String(r.stderr || '')));
+  }
+  // 非 JSON 详情：节点把沙箱异常作为整体错误返回（如「沙箱异常：... bwrap: ...」）。
+  return BWRAP_ERR_RE.test(detail) || /沙箱异常：[\s\S]*\bbwrap:\s/.test(detail);
+}
+
 export function setJudgeNodesChangeHook(fn) { changeHook = typeof fn === 'function' ? fn : null; }
 function notifyChange() { try { changeHook?.(); } catch { /* ignore */ } }
 
@@ -96,6 +118,7 @@ export function updateJudgeNode(id, data = {}) {
   const args = keys.map(k => f[k]);
   if (changedTarget) sets.push("last_check_at=''", "last_ok_at=''", 'last_latency_ms=0', "last_error=''", "last_info=''");
   db.prepare(`UPDATE judge_nodes SET ${sets.join(', ')} WHERE id=?`).run(...args, row.id);
+  sandboxCooldown.delete(row.id);
   notifyChange();
   return nodeView(db.prepare('SELECT * FROM judge_nodes WHERE id=?').get(row.id));
 }
@@ -105,6 +128,7 @@ export function deleteJudgeNode(id) {
   if (!row) throw new ValueError('评测节点不存在');
   db.prepare('DELETE FROM judge_nodes WHERE id=?').run(row.id);
   activeCount.delete(row.id);
+  sandboxCooldown.delete(row.id);
   notifyChange();
   return true;
 }
@@ -174,6 +198,8 @@ export async function probeJudgeNodes(id = 0) {
     ? db.prepare('SELECT * FROM judge_nodes WHERE id=?').all(intOr(id))
     : db.prepare('SELECT * FROM judge_nodes ORDER BY priority DESC, id ASC').all();
   if (id && !rows.length) throw new ValueError('评测节点不存在');
+  // 管理员手动探测视为重新启用该节点（清除沙箱故障冷却）。
+  if (id) sandboxCooldown.delete(intOr(id));
   const results = await Promise.all(rows.map(async row => {
     const p = await probeJudgeNode(row);
     return { id: row.id, name: row.name || '', url: row.url, ...p };
@@ -193,8 +219,11 @@ export function nodeCapacity(row) {
 }
 
 export function remoteJudgeCapacity() {
+  const now = Date.now();
   let total = 0;
-  for (const row of db.prepare('SELECT max_concurrent, last_info FROM judge_nodes WHERE enabled=1').all()) total += nodeCapacity(row);
+  for (const row of db.prepare('SELECT id, max_concurrent, last_info FROM judge_nodes WHERE enabled=1').all()) {
+    if (!nodeInCooldown(row.id, now)) total += nodeCapacity(row);
+  }
   return total;
 }
 
@@ -302,8 +331,9 @@ function supportsSpecialJudge(info) {
 }
 
 async function pickNode(excludeIds, job = null) {
+  const now = Date.now();
   const rows = db.prepare('SELECT * FROM judge_nodes WHERE enabled=1 ORDER BY priority DESC, id ASC').all()
-    .filter(r => !excludeIds.has(r.id));
+    .filter(r => !excludeIds.has(r.id) && !nodeInCooldown(r.id, now));
   if (!rows.length) return null;
   const probed = await Promise.all(rows.map(async row => ({ row, probe: await probeJudgeNode(row) })));
   // 未升级到支持 Special Judge 的旧节点不能正确执行 checker，跳过并回退本机。
@@ -336,6 +366,15 @@ export async function runRemoteJob(job, cases, { isCancelled } = {}) {
     const t0 = Date.now();
     try {
       const result = await dispatchRemote(row, job, cases, workers, controller);
+      if (isRemoteEnvironmentFailure(result)) {
+        const msg = '评测节点沙箱环境异常（bwrap 无法启动评测程序），已跳过该节点';
+        lastErr = msg;
+        lastRemoteError = `${row.name || row.url}：${msg}`;
+        sandboxCooldown.set(row.id, Date.now() + SANDBOX_COOLDOWN_MS);
+        markDispatch(row, false, Date.now() - t0, msg);
+        continue;
+      }
+      sandboxCooldown.delete(row.id);
       markDispatch(row, true, Date.now() - t0);
       lastRemoteError = '';
       return result;
