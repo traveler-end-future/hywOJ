@@ -10,6 +10,7 @@ import { Card, StatusTag, UserLink, Empty, LoadError, statusCode, STATUS_LABELS_
 import { appConfirm } from '../alert.js';
 import { useTheme } from '../theme/ThemeContext.jsx';
 import { tomorrow, tomorrowDark } from '../theme/codeEditor.js';
+import { mergeProgressResults } from '../submissionProgress.js';
 
 const LANG_LABELS = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
 
@@ -46,30 +47,37 @@ function firstDiff(expected, got) {
 
 function CaseBox({ r }) {
   const st = statusCode(r.status);
+  const running = st === 'JUDGING';
   const short = CASE_SHORT[st] || st;
   const rt = Number(r.runtime) || 0;
   const mem = caseMem(r.memory);
   const desc = CASE_DESC[st] || STATUS_LABELS_CN[st] || '';
-  const meta = `${rt}ms${mem ? `/${mem}` : ''}`;
+  const meta = running ? '评测中' : `${rt}ms${mem ? `/${mem}` : ''}`;
   const lim = [];
   if (r.limit_ms) lim.push(`时限 ${r.limit_ms}ms`);
   if (r.limit_mem) lim.push(`空间 ${caseMem(r.limit_mem) || '不限'}`);
   const diff = r.got !== undefined ? firstDiff(r.expected, r.got) : null;
-  return <div className={`case-box c-${st}`} tabIndex={0} aria-label={`测试点 ${r.case} ${short}`}>
+  return <div className={`case-box c-${st}${running ? ' c-running' : ''}`} tabIndex={0} aria-label={`测试点 ${r.case} ${running ? '评测中' : short}`}>
     <span className="cb-id">#{r.case}</span>
-    <span className="cb-st">{short}</span>
+    {running
+      ? <span className="cb-st cb-spin" aria-hidden="true"><span className="case-spinner" /></span>
+      : <span className="cb-st">{short}</span>}
     <span className="cb-meta">{meta}</span>
     <div className="case-tip" role="tooltip">
-      <span className="ct-t">测试点 #{r.case} · {short}{desc && desc !== short ? `（${desc}）` : ''}</span>
-      <div className="ct-row">得分 <b>{r.score ?? 0}</b> · 用时 <b>{rt}ms</b>{mem ? <> · 内存 <b>{mem}</b></> : null}</div>
-      {lim.length > 0 && <div className="ct-row">{lim.join(' · ')}</div>}
-      {r.subtask !== undefined && r.subtask !== null && String(r.subtask) !== '' && <div className="ct-row">所属子任务 <b>#{r.subtask}</b></div>}
-      {r.inferred && <div className="ct-row">二分外推 TLE：参考测试点 #{r.inferred_by}（未实际运行）</div>}
-      {r.detail && <div className="ct-row">{r.detail}</div>}
-      {diff && <div className="ct-row">第 {diff.line} 行第 {diff.col} 列：期望 <code>{diff.expected || '（空）'}</code>，实际 <code>{diff.got || '（空）'}</code></div>}
-      {r.returncode !== undefined && r.returncode !== null && Number(r.returncode) !== 0 && <div className="ct-row">退出码 {r.returncode}</div>}
-      {r.stderr && <><div className="ct-row">运行时错误：</div><pre>{String(r.stderr).slice(0, 800)}</pre></>}
-      {r.gen_seed !== undefined && <div className="ct-row">seed: <code>{r.gen_seed}</code></div>}
+      <span className="ct-t">测试点 #{r.case} · {running ? '评测中' : short}{!running && desc && desc !== short ? `（${desc}）` : ''}</span>
+      {running
+        ? <div className="ct-row">该测试点正在评测，请稍候…</div>
+        : <>
+          <div className="ct-row">得分 <b>{r.score ?? 0}</b> · 用时 <b>{rt}ms</b>{mem ? <> · 内存 <b>{mem}</b></> : null}</div>
+          {lim.length > 0 && <div className="ct-row">{lim.join(' · ')}</div>}
+          {r.subtask !== undefined && r.subtask !== null && String(r.subtask) !== '' && <div className="ct-row">所属子任务 <b>#{r.subtask}</b></div>}
+          {r.inferred && <div className="ct-row">二分外推 TLE：参考测试点 #{r.inferred_by}（未实际运行）</div>}
+          {r.detail && <div className="ct-row">{r.detail}</div>}
+          {diff && <div className="ct-row">第 {diff.line} 行第 {diff.col} 列：期望 <code>{diff.expected || '（空）'}</code>，实际 <code>{diff.got || '（空）'}</code></div>}
+          {r.returncode !== undefined && r.returncode !== null && Number(r.returncode) !== 0 && <div className="ct-row">退出码 {r.returncode}</div>}
+          {r.stderr && <><div className="ct-row">运行时错误：</div><pre>{String(r.stderr).slice(0, 800)}</pre></>}
+          {r.gen_seed !== undefined && <div className="ct-row">seed: <code>{r.gen_seed}</code></div>}
+        </>}
     </div>
   </div>;
 }
@@ -145,10 +153,14 @@ export default function Submission() {
   if (loadError) return <Card><LoadError error={loadError} onRetry={load} /></Card>;
   if (!data) return <Card>加载中…</Card>;
   const s = data;
-  const results = s.detail_obj?.results || [];
+  // 评测中的进度结构：先渲染全部测试点，已完成的展示结果，未完成的显示转圈。
+  const progress = s.detail_obj && s.detail_obj.judging === true ? s.detail_obj : null;
+  const results = progress ? mergeProgressResults(progress) : (s.detail_obj?.results || []);
   const gen = s.detail_obj?.gen || null;
   const binInfo = s.detail_obj?.binary || null;
-  const subInfo = Array.isArray(s.detail_obj?.subtasks) ? s.detail_obj.subtasks : [];
+  const subInfo = Array.isArray(progress?.subtasks)
+    ? progress.subtasks
+    : (Array.isArray(s.detail_obj?.subtasks) ? s.detail_obj.subtasks : []);
   const inferred = results.filter(r => r.inferred);
 
   // 评测详情按子任务分组：每个子任务下面横向排测试点方块（样子近洛谷评测记录）。
@@ -174,16 +186,19 @@ export default function Submission() {
     const cases = Array.isArray(summary.cases) && summary.cases.length
       ? summary.cases.slice().sort((a, b) => Number(a) - Number(b))
       : items.map(r => r.case);
-    const passed = summary.passed !== undefined
+    const judging = items.some(r => statusCode(r.status) === 'JUDGING');
+    const passed = judging ? null : (summary.passed !== undefined
       ? !!summary.passed
-      : (items.length > 0 && items.every(r => r.status === 'AC'));
+      : (items.length > 0 && items.every(r => r.status === 'AC')));
     return {
       ...g, items, cases, passed,
       bundled: !!summary.bundled,
       depends_on: Array.isArray(summary.depends_on) ? summary.depends_on : [],
       skipped: summary.skipped ?? items.filter(r => r.status === 'SKIP').length,
-      failed: Array.isArray(summary.failed) ? summary.failed : items.filter(r => r.status !== 'AC' && r.status !== 'SKIP').map(r => r.case),
-      score: items.reduce((sum, r) => sum + (Number(r.score) || 0), 0),
+      failed: Array.isArray(summary.failed)
+        ? summary.failed
+        : items.filter(r => r.status !== 'AC' && r.status !== 'SKIP' && r.status !== 'JUDGING').map(r => r.case),
+      score: items.reduce((sum, r) => sum + (r.status === 'JUDGING' ? 0 : (Number(r.score) || 0)), 0),
     };
   });
 
@@ -277,7 +292,7 @@ export default function Submission() {
       </div>}
     </Card>}
 
-    {results.length > 0 && <Card title={`评测详情（${results.length} 个测试点${groups.length ? ` · ${groups.length} 个子任务` : ''}）`} className="lg-card lg-case-card">
+    {results.length > 0 && <Card title={`评测详情（${results.length} 个测试点${groups.length ? ` · ${groups.length} 个子任务` : ''}${progress ? ' · 评测中' : ''}）`} className="lg-card lg-case-card">
       <div className="lg-result-summary">
         {resultStats.map(([k, n]) => <span key={k} className={`lg-result-chip st-${k}`}>
           <span className={`lg-st-dot st-${k}`} aria-hidden="true" />{k}<b>{n}</b>
@@ -288,7 +303,9 @@ export default function Submission() {
         {groups.map(g => <div key={g.id} className="case-group">
           <div className="case-group-head">
             <b>子任务 #{g.id}</b>
-            <span className={`tag ${g.passed ? 'green' : 'grey'}`}>{g.passed ? '通过' : '未通过'}</span>
+            {g.passed === null
+              ? <span className="tag grey">评测中</span>
+              : <span className={`tag ${g.passed ? 'green' : 'grey'}`}>{g.passed ? '通过' : '未通过'}</span>}
             <span className="meta">
               测试点 {g.cases.join('、') || '—'} · {g.bundled ? '捆绑' : '独立'}
               {g.depends_on.length > 0 ? ` · 依赖 ${g.depends_on.map(x => `#${x}`).join('、')}` : ''}

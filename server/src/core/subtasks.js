@@ -154,10 +154,16 @@ function skipCase(cases, i, subtask, reason) {
 // 返回 { results, subtasks, plan }：
 //   - results[i] 为各测试点结果（未运行的被跳过点标记 status='SKIP'）；
 //   - subtasks 为各子任务汇总（是否通过、跳过的点数、失败的点号）。
-export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAborted = () => false } = {}) {
+export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAborted = () => false, onResult = null } = {}) {
   const plan = buildSubtaskPlan(cases, defs);
   const n = Array.isArray(cases) ? cases.length : 0;
   const results = new Array(n);
+  // 单个测试点结果产生时立即写入并通知调用方（主站据此实时更新评测进度）。
+  const setResult = (i, r) => {
+    if (!r || results[i]) return;
+    results[i] = r;
+    try { if (typeof onResult === 'function') onResult(i, r); } catch { /* ignore */ }
+  };
   const workersN = Math.max(1, Math.min(intOr(workers, 1) || 1, n || 1));
   // 共享的并发信号量：所有实际运行的测试点（未分组点与子任务点）合计不超过 workersN。
   let activeCount = 0;
@@ -178,7 +184,7 @@ export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAbo
       if (isAborted()) return null;
       if (results[i]) return results[i];
       const r = await runCase(i);
-      if (r) results[i] = r;
+      if (r) setResult(i, r);
       return r || null;
     } finally {
       release();
@@ -197,7 +203,7 @@ export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAbo
       for (const gi of [...remaining]) {
         const g = plan.groups[gi];
         for (const i of g.indices) {
-          if (!results[i]) results[i] = skipCase(cases, i, g.id, `子任务 #${g.id} 存在无法满足的循环依赖，已跳过`);
+          if (!results[i]) setResult(i, skipCase(cases, i, g.id, `子任务 #${g.id} 存在无法满足的循环依赖，已跳过`));
         }
         subDone.set(g.id, false);
         remaining.delete(gi);
@@ -210,7 +216,7 @@ export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAbo
       if (unmet.length) {
         for (const i of g.indices) {
           if (!results[i]) {
-            results[i] = skipCase(cases, i, g.id, `依赖子任务 ${unmet.map(x => '#' + x).join('、')} 未通过，跳过该子任务`);
+            setResult(i, skipCase(cases, i, g.id, `依赖子任务 ${unmet.map(x => '#' + x).join('、')} 未通过，跳过该子任务`));
           }
         }
         subDone.set(g.id, false);
@@ -223,7 +229,7 @@ export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAbo
         for (const i of g.indices) {
           if (isAborted()) { passed = false; break; }
           if (failedCase !== null) {
-            results[i] = skipCase(cases, i, g.id, `捆绑子任务 #${g.id} 中测试点 ${failedCase} 未通过，跳过后续测试点`);
+            setResult(i, skipCase(cases, i, g.id, `捆绑子任务 #${g.id} 中测试点 ${failedCase} 未通过，跳过后续测试点`));
             continue;
           }
           const r = await runOne(i);

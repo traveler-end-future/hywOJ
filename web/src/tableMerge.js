@@ -45,5 +45,21 @@ export function mergeTableRows(headerCells, bodyRows) {
       out[r].push(anchor);
     }
   }
+  // 标记每个锚点是否位于表格边缘：::cute-table 按边缘去除外框重复的边框。
+  // 不能直接用 CSS :first-child/:last-child 或 tr:last-child，合并单元格跨行/跨列后会错位：
+  // 例如跨到末行的 rowspan 锚点起始行不是末行，会残留底边框；被上方 rowspan 占用首列的行，
+  // 其第一个 td 不是第 0 列却会被误去左边框。
+  const lastRow = allRows.length - 1;
+  const lastCol = colCount - 1;
+  for (const row of out) {
+    for (const a of row) {
+      a.edges = {
+        left: a.col === 0,
+        right: a.col + a.colspan - 1 >= lastCol,
+        top: a.row === 0,
+        bottom: a.row + a.rowspan - 1 >= lastRow,
+      };
+    }
+  }
   return out;
 }

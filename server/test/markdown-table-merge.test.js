@@ -75,3 +75,26 @@ test('表头可以横向合并；首行 ^ / 首列 < 无合并目标时原样保
     { tag: 'td', text: '6', rowspan: 1, colspan: 1 },
   ]);
 });
+
+test('边缘标记按真实行列判断：跨行到末行保留底边标记，首列被占用/末列被占用时不误标', () => {
+  // 3 列：A 跨 r1-r2；X 从 r1 跨到末行 r3；r2 首格 C 位于第 2 列（首列被 A 占）；
+  // r3 的 E 不是第 3 列（第 3 列被 X 的 rowspan 占用），仅 D 是左边缘。
+  const rows = mergeTableRows(cells('H1', 'H2', 'H3'), [
+    cells('A', 'B', 'X'),
+    cells('^', 'C', '^'),
+    cells('D', 'E', '^'),
+  ]);
+  const find = (ri, text) => rows[ri].find(a => a.cell.text === text);
+  assert.deepEqual(find(0, 'H1').edges, { left: true, right: false, top: true, bottom: false });
+  assert.deepEqual(find(0, 'H3').edges, { left: false, right: true, top: true, bottom: false });
+  // X 跨到末行：锚点在 r1，底边标记为 true（否则 cute-table 会残留底边框）
+  assert.deepEqual(find(1, 'X').edges, { left: false, right: true, top: false, bottom: true });
+  assert.equal(find(1, 'X').rowspan, 3);
+  // r2 的首个 DOM 单元格 C 不在第 0 列（第 0 列被 A 占用），不能去掉左边框
+  const c = find(2, 'C');
+  assert.equal(c.col, 1);
+  assert.deepEqual(c.edges, { left: false, right: false, top: false, bottom: false });
+  // 末行：D 位于第 0 列且为最后一行；E 的右侧仍被 X 占用（不是最后一列）
+  assert.deepEqual(find(3, 'D').edges, { left: true, right: false, top: false, bottom: true });
+  assert.deepEqual(find(3, 'E').edges, { left: false, right: false, top: false, bottom: true });
+});

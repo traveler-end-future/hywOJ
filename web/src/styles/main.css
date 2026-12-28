@@ -540,6 +540,13 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 .case-box .cb-id { position: absolute; top: 5px; left: 8px; font-size: 11px; font-weight: 600; opacity: .9; font-variant-numeric: tabular-nums; }
 .case-box .cb-st { font-size: 20px; font-weight: 700; letter-spacing: .02em; line-height: 1.1; margin-top: 11px; }
 .case-box .cb-meta { font-size: 11px; opacity: .92; margin-top: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 评测中（尚未出结果）的测试点显示转圈 */
+.case-box .cb-spin { width: 26px; height: 22px; margin-top: 11px; display: flex; align-items: center; justify-content: center; }
+.case-box .case-spinner {
+  width: 19px; height: 19px; border-radius: 50%; display: block;
+  border: 3px solid rgba(255, 255, 255, .32); border-top-color: #fff;
+  animation: case-spin .8s linear infinite;
+}
 .case-box.c-AC { background: #2f9e44; }
 .case-box.c-PC { background: #b26a00; }
 .case-box.c-WA { background: #e03131; }
@@ -581,6 +588,7 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
   .case-box { width: calc(33.333% - 7px); height: 76px; }
 }
 @keyframes st-pulse { 50% { opacity: .55; } }
+@keyframes case-spin { to { transform: rotate(360deg); } }
 
 /* ---------- 难度徽章（0 暂无评定 … IOI+，实心底色 + 白字，同 v2） ---------- */
 .diff {
@@ -869,10 +877,11 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 }
 .md .cute-table .md-table-wrap { margin: 0; overflow: visible; max-width: none; }
 .md .cute-table .md-table-wrap > table { min-width: 0; margin: 0 auto; }
-.md .cute-table th:first-child, .md .cute-table td:first-child { border-left: 0; }
-.md .cute-table th:last-child, .md .cute-table td:last-child { border-right: 0; }
-.md .cute-table thead tr:first-child th, .md .cute-table thead tr:first-child td { border-top: 0; }
-.md .cute-table tbody tr:last-child td { border-bottom: 0; }
+/* 外框边界由渲染时按真实行列边缘打标记（合并单元格跨行/跨列后不会误去或残留边框） */
+.md .cute-table .md-edge-left { border-left: 0; }
+.md .cute-table .md-edge-right { border-right: 0; }
+.md .cute-table .md-edge-top { border-top: 0; }
+.md .cute-table .md-edge-bottom { border-bottom: 0; }
 
 .sample { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
 .sample pre {

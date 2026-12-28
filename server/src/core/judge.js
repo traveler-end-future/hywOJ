@@ -8,6 +8,7 @@ import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, load
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
+import { buildSubtaskPlan, caseSubtaskId } from './subtasks.js';
 import { sandboxInfo, anomalies as sandboxAnomalies, selftest as sandboxSelftest, setAnomalySink } from '../sandbox.js';
 import {
   judgeCode, runOnInput, normalize, checkCodeSafety, compile, cancelSet,
@@ -171,6 +172,10 @@ export function submit(user, data, ip = '') {
     .run(uid, user.username, pid, contestId, lang, o2, 'PENDING', 0, nowStr(), vpId || 0);
   const sid = Number(info.lastInsertRowid);
   saveSubmissionCode({ uid, username: user.username, id: sid, language: lang }, code);
+  try {
+    db.prepare('UPDATE submissions SET detail=? WHERE id=?')
+      .run(JSON.stringify(progressFromProblem(pid)), sid);
+  } catch { /* 评测进度结构写入失败不影响提交 */ }
   enqueueJob({ sid, code, language: lang, pid, contestId, scoring: p.scoring || 'average', uid, username: user.username, o2: o2 === 1 });
   return sid;
 }
@@ -182,6 +187,42 @@ function casesOf(pid) {
     t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
     String(t.subtask || '').trim(),
   ]);
+}
+
+// 评测进度对象（写入 submissions.detail，前端据 detail_obj.judging 识别）：
+// 先给出全部测试点与子任务结构，评测过程中再逐步补入已完成的 results；
+// 未出现在 results 里的测试点由前端显示为「评测中」转圈。
+export function buildProgressDetail({ cases, subtasks, gen = null, results = [] } = {}) {
+  const list = Array.isArray(cases) ? cases : [];
+  const plan = buildSubtaskPlan(list, subtasks || []);
+  return {
+    judging: true,
+    max_score: list.reduce((s, c) => s + intOr(c?.[4], 0), 0),
+    cases: list.map((c, i) => ({
+      case: i + 1,
+      limit_ms: intOr(c?.[2], 1000) || 1000,
+      limit_mem: intOr(c?.[3], 256 * MB) || 256 * MB,
+      score: intOr(c?.[4], 0),
+      subtask: caseSubtaskId(c),
+    })),
+    subtasks: plan.groups.map(g => ({
+      id: g.id, bundled: g.bundled, depends_on: g.depends_on,
+      cases: g.indices.map(i => i + 1),
+    })),
+    results: Array.isArray(results) ? results.filter(Boolean) : [],
+    ...(gen ? { gen: { ...gen } } : {}),
+  };
+}
+
+// 按题目的测试点配置构造进度结构（不读取测试点输入输出内容，静态/生成式题目通用）。
+function progressFromProblem(pid) {
+  const { cfg } = loadCaseCfg(pid);
+  const rows = cfg.filter(t => t && !t.is_sample);
+  const cases = rows.map(t => [
+    null, null, t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
+    String(t.subtask || '').trim(),
+  ]);
+  return buildProgressDetail({ cases, subtasks: loadSubtaskCfg(pid) });
 }
 
 export function pump() {
@@ -233,6 +274,22 @@ async function runJob(job) {
   // Special Judge：仅当题目勾选了「Special Judge」标签时启用并读取 checker.cpp。
   job.specialJudge = isSpecialJudgeProblem(pRow || {});
   job.checker = job.specialJudge ? readChecker(job.pid) : '';
+  // 评测进度：先把全部测试点结构写入 detail，评测中逐步追加已完成的测试点结果。
+  // 远程评测节点一次性返回全部结果，期间保持只有结构（全部显示评测中）；本机评测逐点更新。
+  const progressBase = buildProgressDetail({ cases, subtasks: job.subtasks, gen: genInfo });
+  let lastProgressKey = null;
+  const writeProgress = done => {
+    if (!job.sid) return;
+    try {
+      const clean = Array.isArray(done) ? done.filter(Boolean) : [];
+      const key = clean.map(r => `${r.case}:${r.status}`).join(',');
+      if (key === lastProgressKey) return;
+      lastProgressKey = key;
+      const payload = JSON.stringify({ ...progressBase, results: clean });
+      db.prepare("UPDATE submissions SET detail=? WHERE id=? AND status='JUDGING'").run(payload, job.sid);
+    } catch { /* 进度写入失败不影响评测 */ }
+  };
+  writeProgress([]);
   // normalizeJob guarantees `language`; the inline fallback also protects jobs
   // injected by older callers that still enqueue a raw object.
   const language = String(job.language || job.lang || '');
@@ -246,7 +303,7 @@ async function runJob(job) {
       const release = await acquireLocalSlot();
       try {
         result = await judgeCode(job.code, language, cases, job.scoring || 'average',
-          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks, o2: !!job.o2 });
+          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks, o2: !!job.o2, onProgress: writeProgress });
       } finally { release(); }
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
@@ -292,7 +349,9 @@ export function rejudge(sid, { full = false } = {}) {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(row.problem_id);
   const code = readSubmissionCode(row);
   if (!code) return false;
-  db.prepare("UPDATE submissions SET status='PENDING',score=0,detail='' WHERE id=?").run(row.id);
+  let progressJson = '';
+  try { progressJson = JSON.stringify(progressFromProblem(row.problem_id)); } catch { /* ignore */ }
+  db.prepare("UPDATE submissions SET status='PENDING',score=0,detail=? WHERE id=?").run(progressJson, row.id);
   enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full, o2: !!row.o2 });
   return true;
 }
@@ -407,7 +466,9 @@ export function resumeStalePending({ enqueue = enqueueJob } = {}) {
       continue;
     }
     const p = db.prepare('SELECT scoring FROM problems WHERE id=?').get(row.problem_id);
-    db.prepare("UPDATE submissions SET status='PENDING',score=0,runtime=0,detail='' WHERE id=?").run(row.id);
+    let progressJson = '';
+    try { progressJson = JSON.stringify(progressFromProblem(row.problem_id)); } catch { /* ignore */ }
+    db.prepare("UPDATE submissions SET status='PENDING',score=0,runtime=0,detail=? WHERE id=?").run(progressJson, row.id);
     enqueue({
       sid: row.id, pid: row.problem_id, code, language: row.language,
       scoring: p?.scoring || 'average', uid: row.uid, username: row.username,

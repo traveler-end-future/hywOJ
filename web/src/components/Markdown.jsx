@@ -27,6 +27,13 @@ function renderMergedTable(token, parseInline) {
     if (align) attrs.push(`align="${align}"`);
     if (a.rowspan > 1) attrs.push(`rowspan="${a.rowspan}"`);
     if (a.colspan > 1) attrs.push(`colspan="${a.colspan}"`);
+    // 表格边缘单元格标记（供 ::cute-table 去重边框，合并后仍按真实行列边缘判断）。
+    const edges = a.edges || {};
+    const edgeCls = [
+      edges.left && 'md-edge-left', edges.right && 'md-edge-right',
+      edges.top && 'md-edge-top', edges.bottom && 'md-edge-bottom',
+    ].filter(Boolean).join(' ');
+    if (edgeCls) attrs.push(`class="${edgeCls}"`);
     const open = `<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     return `${open}${content}</${tag}>\n`;
   };

@@ -216,6 +216,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
   if (IS_LINUX && !ENABLED && !ALLOW_UNSANDBOXED) return { status: 'RE', score: 0, runtime: 0, detail: '服务器未启用评测沙箱，评测已被拒绝（fail-closed）。' };
   const workdir = path.join(RUN_DIR, `judge_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(workdir, { recursive: true });
+  let progressTimer = null;
   try {
     // Special Judge：题目勾选了 Special Judge 标签（或远程载荷带 checker）时先编译 checker.cpp。
     const useSpj = !!job.specialJudge || String(job.checker || '').trim() !== '';
@@ -240,6 +241,21 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     const caseWorkers = Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
     let firstAbort = null;
     const results = new Array(cases.length);
+    // 评测进度回调（主站用于把已完成的测试点实时写入提交记录）；远程节点不传该回调。
+    if (typeof job.onProgress === 'function') {
+      let lastKey = '';
+      const emit = () => {
+        try {
+          const done = results.filter(Boolean).map(r => ({ ...r }));
+          const key = done.map(r => `${r.case}:${r.status}`).join(',');
+          if (key === lastKey) return;
+          lastKey = key;
+          job.onProgress(done);
+        } catch { /* 进度上报失败不影响评测 */ }
+      };
+      progressTimer = setInterval(emit, 200);
+      if (progressTimer.unref) progressTimer.unref();
+    }
     // 二分评测：题目启用且阈值合法时生效；否则逐点实测。配置了子任务的题目不做二分外推。
     // 子任务规则（捆绑/依赖跳过）与二分外推互相冲突，此处以子任务规则优先。
     const subtaskPlan = buildSubtaskPlan(cases, job.subtasks);
@@ -365,6 +381,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
         const sub = await runWithSubtasks(cases, job.subtasks, i => runCase(i, { probe: false }), {
           workers: caseWorkers,
           isAborted: () => !!firstAbort || !!(sid && cancelSet.has(sid)),
+          onResult: (i, r) => { if (r && !results[i]) results[i] = r; },
         });
         for (let i = 0; i < cases.length; i++) {
           if (!results[i] && sub.results[i]) results[i] = sub.results[i];
@@ -414,6 +431,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       detail: JSON.stringify(detailObj),
     };
   } finally {
+    if (progressTimer) clearInterval(progressTimer);
     if (sid) cancelSet.delete(sid);
     try { fs.rmSync(workdir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
