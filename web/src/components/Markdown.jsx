@@ -7,8 +7,30 @@ import 'katex/dist/katex.min.css';
 import { get } from '../api.js';
 import { DIFFICULTY_LEVELS, difficultyByLevel } from '../difficulty.js';
 import { transformInfoBlocks } from '../infoBlocks.js';
+import { mergeTableRows } from '../tableMerge.js';
 
 marked.setOptions({ gfm: true, breaks: true });
+
+// 洛谷同款表格合并：单元格写 ^ 与上方合并，写 < 与左侧合并。
+// token.header / token.rows 的单元格带 tokens，用 marked 的 parseInline 渲染行内内容。
+function renderMergedTable(token, parseInline) {
+  const rows = mergeTableRows(token?.header || [], token?.rows || []);
+  const renderCell = a => {
+    const content = parseInline(a.cell?.tokens || []);
+    const attrs = [];
+    if (a.align) attrs.push(`align="${a.align}"`);
+    if (a.rowspan > 1) attrs.push(`rowspan="${a.rowspan}"`);
+    if (a.colspan > 1) attrs.push(`colspan="${a.colspan}"`);
+    const open = `<${a.tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
+    return `${open}${content}</${a.tag}>\n`;
+  };
+  const headerCells = rows[0] || [];
+  const header = `<thead>\n<tr>\n${headerCells.map(renderCell).join('')}</tr>\n</thead>\n`;
+  const bodyRows = rows.slice(1).filter(row => row.length)
+    .map(row => `<tr>\n${row.map(renderCell).join('')}</tr>\n`).join('');
+  const body = bodyRows ? `<tbody>\n${bodyRows}</tbody>\n` : '';
+  return `<table>\n${header}${body}</table>\n`;
+}
 
 // 代码块高亮：marked v15 的 renderer 收到的是原始 token，hljs.highlight 的输出
 // 已转义；未识别语言的块用 highlightAuto 兜底，全部失败则退回纯转义文本。
@@ -25,6 +47,9 @@ marked.use({
       if (!html) html = escapeHtml(text);
       const cls = `hljs${lang && hljs.getLanguage(lang) ? ` language-${lang}` : ''}`;
       return `<pre><code class="${cls}">${html}</code></pre>`;
+    },
+    table(token) {
+      return renderMergedTable(token, tokens => this.parser.parseInline(tokens));
     },
   },
 });
@@ -266,7 +291,7 @@ export function Markdown({ text = '', className = '', mentions = false, quickLin
       }));
     }
     // 洛谷风格 ::::info[标题]{open} 折叠框（放在 marked 之前，内部 Markdown/公式仍会解析）。
-    let out = DOMPurify.sanitize(parseWithMath(transformInfoBlocks(src)));
+    let out = DOMPurify.sanitize(parseWithMath(transformInfoBlocks(src)), { ADD_ATTR: ['rowspan', 'colspan'] });
     if (mentions && users && users.size) {
       // marked renders "@[name](/user/12)" as '@<a href="/user/12">name</a>'.
       out = out.replace(/@?<a href="\/user\/(\d+)">([^<]*)<\/a>/g, (full, uid, label) => {

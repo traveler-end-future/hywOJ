@@ -213,3 +213,24 @@ test('专栏与题解列表按点赞数降序排序', () => {
   assert.equal(sols.find(x => x.id === solNew).likes, 1);
   assert.equal('views' in sols.find(x => x.id === solNew), false);
 });
+
+test('非主题库题目不允许提交题解', () => {
+  const padmin = makeUser('soladmin2', PERM_BITS.problem);
+  const hidden = createProblem(author, { title: `${tag} hidden`, description: 'desc' });
+  const link = createProblem(padmin, { title: `${tag} link`, description: 'desc', domain: 'link' });
+  created.problems.push(hidden, link);
+  // 出题人本人 / 题目管理员均不能为非主题库题目提交题解
+  assert.throws(() => createArticle(author, {
+    title: 't', content: 'c', category: 'solution', problem_id: hidden,
+  }), /非主题库题目不允许提交题解/);
+  assert.throws(() => createArticle(padmin, {
+    title: 't', content: 'c', category: 'solution', problem_id: hidden,
+  }), /非主题库题目不允许提交题解/);
+  assert.throws(() => createArticle(padmin, {
+    title: 't', content: 'c', category: 'solution', problem_id: link,
+  }), /非主题库题目不允许提交题解/);
+  // 已关联主题库题目的题解，编辑时改成非主题库题目也被拒绝
+  const aid = createArticle(author, { title: `${tag} good sol`, content: 'ok', category: 'solution', problem_id: p1 });
+  created.articles.push(aid);
+  assert.throws(() => updateArticle(author, aid, { problem_id: link, category: 'solution' }), /非主题库题目不允许提交题解/);
+});

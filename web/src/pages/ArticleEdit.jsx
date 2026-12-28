@@ -92,7 +92,7 @@ export default function ArticleEdit() {
       <label className="field"><span>正文</span>
         <MdEditor value={form.content} onChange={v => setF('content', v)} minHeight={360} /></label>
       <p className="meta" style={{ marginBottom: 0 }}>
-        未开放题解通道的题目不能提交题解；改动内容或分类后文章会回到未审核状态，需重新申请审核。
+        非主题库题目或未开放题解通道的题目不能提交题解；改动内容或分类后文章会回到未审核状态，需重新申请审核。
       </p>
     </Card>
   </div>;

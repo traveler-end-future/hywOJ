@@ -71,15 +71,18 @@ export default function ProblemSolutions() {
   return <div className="sol-page">
     <Card title={title} extra={<div className="row wrap">
       <Link className="btn sm" to={problemLink}>返回题目</Link>
-      {p && (p.allow_solution
-        ? (me ? <a className="btn sm primary" href={`/article/new?problem_id=${pid}`} target="_blank" rel="noreferrer">+ 写题解</a>
-          : <span className="meta">登录后可写题解</span>)
-        : <span className="tag grey" title="题解通道已关闭，仅停止新题解投稿，已有题解仍可查看">题解通道已关闭</span>)}
+      {p && (p.domain !== 'public'
+        ? <span className="tag grey" title="非主题库题目不允许提交题解，已有题解仍可查看">非主题库题目不支持写题解</span>
+        : p.allow_solution
+          ? (me ? <a className="btn sm primary" href={`/article/new?problem_id=${pid}`} target="_blank" rel="noreferrer">+ 写题解</a>
+            : <span className="meta">登录后可写题解</span>)
+          : <span className="tag grey" title="题解通道已关闭，仅停止新题解投稿，已有题解仍可查看">题解通道已关闭</span>)}
     </div>}>
       <p className="sol-summary">
         共 {sols.length} 篇题解，按点赞数排序；
-        {p && !p.allow_solution ? '本题已停止接收新题解，已有题解仍可正常查看。'
-          : '题解发布后需管理员审核通过，才会出现在这里。'}
+        {p && p.domain !== 'public' ? '非主题库题目不允许提交新题解，已有题解仍可查看。'
+          : p && !p.allow_solution ? '本题已停止接收新题解，已有题解仍可正常查看。'
+            : '题解发布后需管理员审核通过，才会出现在这里。'}
       </p>
       {sols.length ? <div className="sol-list">
         {sols.map(s => {

@@ -172,6 +172,8 @@ function validateSolutionProblem(user, problemId) {
   const visible = p && (p.domain === 'public' || p.domain === 'link' ||
     (user && (hasPerm(user, 'problem') || Number(user.uid) === Number(p.owner_uid))));
   if (!visible) throw new ValueError('关联题目不存在或不可见');
+  // 非主题库题目（仅链接 / 隐藏）不允许提交题解。
+  if (p.domain !== 'public') throw new ValueError('非主题库题目不允许提交题解，请等待题目通过「申请进入主题库」审核');
   if (!Number(p.allow_solution)) throw new ValueError('该题题解通道已关闭，暂不能提交新题解（已有题解仍可查看；可在题目编辑中开启）');
   return pid;
 }
