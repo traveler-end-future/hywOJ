@@ -329,6 +329,7 @@ export const SHIFT_KINDS = [
   ['discussions', '讨论', 'discussions', 'id'],
   ['discussion_replies', '讨论回复', 'discussion_replies', 'id'],
   ['articles', '专栏文章', 'articles', 'id'],
+  ['article_comments', '文章评论', 'article_comments', 'id'],
   ['tickets', '工单', 'tickets', 'id'],
   ['ticket_replies', '工单回复', 'ticket_replies', 'id'],
   ['notifications', '通知', 'notifications', 'id'],
@@ -361,7 +362,7 @@ const SHIFT_REFS = {
     ['team_members', 'uid'], ['team_problems', 'added_by'], ['team_lists', 'added_by'],
     ['team_contests', 'added_by'], ['polls', 'uid'], ['poll_votes', 'uid'], ['checkins', 'uid'],
     ['uid_reserved', 'uid'], ['sessions', 'uid'], ['quotes', 'created_by'],
-    ['article_likes', 'uid'], ['contest_guzhi_results', 'uid'],
+    ['article_likes', 'uid'], ['article_comments', 'uid'], ['contest_guzhi_results', 'uid'],
   ],
   problems: [
     ['testcases', 'problem_id'], ['problem_files', 'problem_id'], ['submissions', 'problem_id'],
@@ -376,7 +377,7 @@ const SHIFT_REFS = {
   ],
   submissions: [['hacks', 'sid']],
   discussions: [['discussion_replies', 'post_id']],
-  articles: [['tickets', 'article_id'], ['article_likes', 'article_id']],
+  articles: [['tickets', 'article_id'], ['article_likes', 'article_id'], ['article_comments', 'article_id']],
   tickets: [['ticket_replies', 'ticket_id'], ['tickets', 'parent_id']],
   problem_lists: [['problem_list_items', 'list_id'], ['team_lists', 'list_id']],
   teams: [
@@ -427,6 +428,7 @@ const QUICK_LINK_TEXT_TABLES = [
   ['discussions', 'id', ['title', 'content']],
   ['discussion_replies', 'id', ['content']],
   ['articles', 'id', ['title', 'content']],
+  ['article_comments', 'id', ['content']],
   ['tickets', 'id', ['title', 'content']],
   ['ticket_replies', 'id', ['content']],
   ['problems', 'id', ['title', 'description', 'input_desc', 'output_desc', 'data_range', 'hint', 'sample_in', 'sample_out']],

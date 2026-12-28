@@ -269,6 +269,12 @@ CREATE TABLE IF NOT EXISTS article_likes (
   created_at TEXT DEFAULT (datetime('now','localtime')),
   PRIMARY KEY (article_id, uid)
 );
+CREATE TABLE IF NOT EXISTS article_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, article_id INTEGER NOT NULL,
+  uid INTEGER NOT NULL, username TEXT NOT NULL, content TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_article_comments_article ON article_comments(article_id, id);
 CREATE TABLE IF NOT EXISTS tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   uid INTEGER NOT NULL, username TEXT NOT NULL, kind TEXT NOT NULL,

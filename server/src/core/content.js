@@ -287,12 +287,59 @@ export function updateArticle(user, id, patch) {
   return true;
 }
 
+// ---------- Article comments ----------
+// 文章评论：对可见的文章开放；列表复用文章可见性校验（隐藏/驳回/比赛题解屏蔽不泄露评论）。
+export function listArticleComments(articleId, viewer = null) {
+  const a = getArticle(articleId, viewer, { raw: true });
+  const comments = db.prepare(`SELECT id,uid,username,content,created_at
+    FROM article_comments WHERE article_id=? ORDER BY id ASC`).all(a.id);
+  return { comments, total: comments.length };
+}
+
+export function replyArticle(user, articleId, content) {
+  const text = String(content || '').trim().slice(0, 20000);
+  if (!text) throw new ValueError('评论内容不能为空');
+  assertNoSensitive(user, text);
+  const a = getArticle(articleId, user, { raw: true });
+  const info = db.prepare('INSERT INTO article_comments(article_id,uid,username,content,created_at) VALUES(?,?,?,?,?)')
+    .run(a.id, user.uid, user.username, text, nowStr());
+  const cid = Number(info.lastInsertRowid);
+  const label = ARTICLE_CATEGORY_LABELS[a.category] || '文章';
+  if (Number(a.uid) !== Number(user.uid)) {
+    notify(a.uid, 'reply', `你的${label}《${a.title}》有新评论`, text.slice(0, 200), `/article/${a.id}`, user.uid, user.username);
+  }
+  notifyMentions(text, 'mention', `文章评论提及：${a.title}`, `/article/${a.id}`, user);
+  return cid;
+}
+
+export function deleteArticleComment(user, id) {
+  const c = db.prepare('SELECT * FROM article_comments WHERE id=?').get(intOr(id));
+  if (!c) throw new ValueError('评论不存在');
+  const a = db.prepare('SELECT id,uid FROM articles WHERE id=?').get(c.article_id);
+  const uid = Number(user.uid);
+  const mine = uid === Number(c.uid);
+  const articleOwner = !!a && uid === Number(a.uid);
+  if (mine || articleOwner || isSuperUser(user) || hasPerm(user, 'solution')) {
+    db.prepare('DELETE FROM article_comments WHERE id=?').run(c.id);
+    return true;
+  }
+  // 讨论管理员可按管理链删除评论；高级管理不受管理链限制。
+  if (hasPerm(user, 'discuss') && (userLevel(user) === 'senior' || canManage(user, c.uid))) {
+    db.prepare('DELETE FROM article_comments WHERE id=?').run(c.id);
+    return true;
+  }
+  throw new ValueError('没有权限删除该评论');
+}
+
 export function deleteArticle(user, id) {
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
   if (!a) throw new ValueError('文章不存在');
   if (Number(user.uid) !== Number(a.uid) && !hasPerm(user, 'solution') && !isSuperUser(user)) throw new ValueError('没有权限');
-  db.prepare('DELETE FROM article_likes WHERE article_id=?').run(a.id);
-  db.prepare('DELETE FROM articles WHERE id=?').run(a.id);
+  db.transaction(() => {
+    db.prepare('DELETE FROM article_comments WHERE article_id=?').run(a.id);
+    db.prepare('DELETE FROM article_likes WHERE article_id=?').run(a.id);
+    db.prepare('DELETE FROM articles WHERE id=?').run(a.id);
+  })();
   return true;
 }
 
@@ -721,6 +768,7 @@ export function adminBulkDelete(kind, ids) {
         db.prepare('DELETE FROM tickets WHERE id=?').run(id);
         count++;
       } else {
+        db.prepare('DELETE FROM article_comments WHERE article_id=?').run(id);
         db.prepare('DELETE FROM article_likes WHERE article_id=?').run(id);
         const info = db.prepare('DELETE FROM articles WHERE id=?').run(id);
         if (info.changes) count++;

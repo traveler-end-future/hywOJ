@@ -4,6 +4,7 @@ import {
   moveDiscussion, deleteDiscussion, deleteReply, updatePost,
   listArticles, getArticle, createArticle, updateArticle, deleteArticle, auditArticle,
   requestArticleAudit, listSolutions, toggleArticleLike,
+  listArticleComments, replyArticle, deleteArticleComment,
   listTickets, getTicket, createTicket, replyTicket, setTicketStatus, closeTicketTree, deleteTicket,
   ticketAuthorEditAvailable, updateTicketByAuthor,
   linkChildTicket, unlinkChildTicket,
@@ -59,6 +60,30 @@ export function registerContentRoutes(r) {
   r.post('/api/articles/:id/audit', ctx => {
     needPerm(ctx, 'solution');
     auditArticle(ctx.user, parseId(ctx, 'id'), ctx.body.approve !== false, ctx.body.note);
+    return ok({ ok: true });
+  });
+  // 文章评论：读取与发表都走文章可见性 + 比赛题解屏蔽校验；删除权限同讨论回复。
+  const checkArticleContestBlock = (ctx, id) => {
+    const a = db.prepare('SELECT category,problem_id FROM articles WHERE id=?').get(id);
+    if (a && a.category === 'solution' && a.problem_id) {
+      const [blocked, reason] = contestSolutionBlock(a.problem_id, ctx.user, intOr(ctx.query.contest_id));
+      if (blocked) fail(reason, 403);
+    }
+  };
+  r.get('/api/articles/:id/comments', ctx => {
+    const id = parseId(ctx, 'id');
+    checkArticleContestBlock(ctx, id);
+    return ok(listArticleComments(id, ctx.user));
+  });
+  r.post('/api/articles/:id/comments', ctx => {
+    const u = needLogin(ctx);
+    const id = parseId(ctx, 'id');
+    checkArticleContestBlock(ctx, id);
+    return ok({ id: replyArticle(u, id, ctx.body.content) }, { status: 201 });
+  });
+  r.del('/api/comments/:id', ctx => {
+    const u = needLogin(ctx);
+    deleteArticleComment(u, parseId(ctx, 'id'));
     return ok({ ok: true });
   });
 

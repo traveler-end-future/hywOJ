@@ -92,6 +92,7 @@ const CAP_PUBLISH_PATHS = [
   { method: 'PUT', re: /^\/api\/tickets\/\d+$/ },
   { method: 'POST', re: /^\/api\/articles$/ },
   { method: 'PUT', re: /^\/api\/articles\/\d+$/ },
+  { method: 'POST', re: /^\/api\/articles\/\d+\/comments\/?$/ },
   { method: 'POST', re: /^\/api\/problem-lists$/ },
   { method: 'PUT', re: /^\/api\/problem-lists\/\d+$/ },
 ];
