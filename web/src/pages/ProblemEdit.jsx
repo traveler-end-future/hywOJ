@@ -40,7 +40,7 @@ export default function ProblemEdit() {
   const canTransfer = isProblemAdmin;
 
   useEffect(() => {
-    get('/teams/manageable').then(r => setSourceTeams(r.teams || [])).catch(() => {});
+    get('/teams/manageable?scope=problem').then(r => setSourceTeams(r.teams || [])).catch(() => {});
   }, [me?.uid]);
 
   useEffect(() => {

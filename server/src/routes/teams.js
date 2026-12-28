@@ -42,8 +42,10 @@ export function registerTeamRoutes(r) {
     return ok({ team: teamView(teamOfOwner(u.uid), u) });
   });
 
-  // 当前用户可设为「来源团队」的团队（团长/团队管理员，超管返回全部）。
-  r.get('/api/teams/manageable', ctx => ok({ teams: ctx.user ? listManageableTeams(ctx.user) : [] }));
+  // 当前用户可设为「来源团队」的团队：普通用户仅自己加入的团队；scope=problem 时题目管理员（problem 权限）可选全部团队。
+  r.get('/api/teams/manageable', ctx => ok({
+    teams: ctx.user ? listManageableTeams(ctx.user, { anyIfPerm: String(ctx.query.scope || '') === 'problem' ? 'problem' : '' }) : [],
+  }));
 
   r.get('/api/teams/:id', ctx => {
     const team = teamById(parseId(ctx, 'id'));

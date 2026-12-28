@@ -160,7 +160,7 @@ export function createProblem(user, data) {
     throw new ValueError('普通用户创建的题目不能直接加入主题库，保存后请提交「申请进入主题库」工单');
   }
   const domain = isAdmin ? (requestedDomain || 'private') : (requestedDomain === 'link' ? 'link' : 'private');
-  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0);
+  const sourceTeamId = resolveSourceTeam(user, data.source_team_id, 0, { perm: 'problem', ownerUid: uid });
   const dataMode = normalizeDataMode(data.data_mode);
   const bin = resolveBinarySettings({}, { binary_judge: data.binary_judge, binary_threshold: data.binary_threshold });
   const info = db.prepare(`INSERT INTO problems(owner_uid,title,description,input_desc,output_desc,data_range,hint,sample_in,sample_out,time_limit,memory_limit,difficulty,tags,scoring,domain,allow_solution,created_at,data_mode,binary_judge,binary_threshold,source_team_id)
@@ -290,7 +290,10 @@ export function updateProblem(user, pid, patch) {
   let ownerUidFinal = null;
   let sourceTeamFinal = null;
   if (patch.source_team_id !== undefined) {
-    sourceTeamFinal = resolveSourceTeam(user, patch.source_team_id, row.source_team_id);
+    // 同时转让题目时按新出题人校验来源团队范围。
+    const nextOwnerUid = patch.owner_uid !== undefined && Number.isInteger(Number(patch.owner_uid)) && Number(patch.owner_uid) > 0
+      ? Number(patch.owner_uid) : row.owner_uid;
+    sourceTeamFinal = resolveSourceTeam(user, patch.source_team_id, row.source_team_id, { perm: 'problem', ownerUid: nextOwnerUid });
     sets.push('source_team_id=?'); vals.push(sourceTeamFinal);
   }
   if (patch.owner_uid !== undefined) {

@@ -159,3 +159,41 @@ test('题单来源可以是团队；来源团队管理员可管理并出现在�
   assert.equal(item.source_only, 1);
   assert.ok(teamCounts(teamId).lists >= 1);
 });
+
+test('普通用户创建的题目：来源团队只能选出题人自己加入的团队，管理员编辑同样受限', () => {
+  const padmin = makeUser('padmin', PERM_BITS.problem);
+  const plain = makeUser('plain');
+
+  // 未加入任何团队时不能把来源设为别人的团队
+  assert.throws(
+    () => createProblem(plain, { title: `${tag} plain bad`, description: 'd', source_team_id: teamId }),
+    /来源团队只能选择出题人自己加入的团队/,
+  );
+  // 自己拥有的团队可以作为来源
+  const ownTeamId = createTeam(plain, { name: `${tag}个人队`, description: '', join_mode: 'closed' });
+  created.teams.push(ownTeamId);
+  const pid = createProblem(plain, { title: `${tag} plain ok`, description: 'd', source_team_id: ownTeamId });
+  created.problems.push(pid);
+  assert.equal(db.prepare('SELECT source_team_id FROM problems WHERE id=?').get(pid).source_team_id, ownTeamId);
+
+  // 加入 teamId 后可改选 teamId；仍不能选未加入的 otherTeamId
+  db.prepare("INSERT INTO team_members(team_id,uid,role) VALUES(?,?,'member')").run(teamId, plain.uid);
+  updateProblem(plain, pid, { source_team_id: teamId });
+  assert.equal(db.prepare('SELECT source_team_id FROM problems WHERE id=?').get(pid).source_team_id, teamId);
+  assert.throws(() => updateProblem(plain, pid, { source_team_id: otherTeamId }), /来源团队只能选择出题人自己加入的团队/);
+
+  // 管理员（problem 权限）编辑普通用户创建的题目，也不能选到出题人未加入的团队
+  assert.throws(() => updateProblem(padmin, pid, { source_team_id: otherTeamId }), /来源团队只能选择出题人自己加入的团队/);
+  // 管理员选择出题人已加入的团队可以
+  updateProblem(padmin, pid, { source_team_id: ownTeamId });
+  assert.equal(db.prepare('SELECT source_team_id FROM problems WHERE id=?').get(pid).source_team_id, ownTeamId);
+
+  // 管理员自己创建的题目可以选择任意团队（即使管理员未加入）
+  const adminPid = createProblem(padmin, { title: `${tag} admin any`, description: 'd', source_team_id: otherTeamId });
+  created.problems.push(adminPid);
+  assert.equal(db.prepare('SELECT source_team_id FROM problems WHERE id=?').get(adminPid).source_team_id, otherTeamId);
+
+  // 可选团队列表：普通用户仅自己加入的团队；题目管理员（scope=problem）可选全部团队
+  assert.equal(listManageableTeams(plain).some(t => Number(t.id) === Number(otherTeamId)), false);
+  assert.ok(listManageableTeams(padmin, { anyIfPerm: 'problem' }).some(t => Number(t.id) === Number(otherTeamId)));
+});
