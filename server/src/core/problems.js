@@ -606,13 +606,14 @@ export function addCase(pid, input = '', output = '', limits = {}) {
   const { p, cfg } = loadCaseCfg(pid);
   const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
   const subtask = parseSubtaskId(limits.subtask);
+  const isSample = limits.is_sample ? 1 : 0;
   const item = {
-    seq: cfg.length, is_sample: 0,
+    seq: cfg.length, is_sample: isSample,
     time_limit: intOr(limits.time_limit, row?.time_limit || 1000),
     memory_limit: intOr(limits.memory_limit, row?.memory_limit || 256 * MB),
     score: 0,
   };
-  if (subtask) item.subtask = subtask;
+  if (!isSample && subtask) item.subtask = subtask;
   cfg.push(item);
   saveCaseCfg(p, cfg);
   const seq = cfg.length - 1;

@@ -172,6 +172,7 @@ export function registerProblemRoutes(r) {
     guardTotalTime(ctx.user, pid, caseTotalTime(pid) + caseTime);
     return ok({ seq: addCase(pid, ctx.body.input, ctx.body.output, {
       time_limit: ctx.body.time_limit, memory_limit: ctx.body.memory_limit, subtask: ctx.body.subtask,
+      is_sample: ctx.body.is_sample,
     }) }, { status: 201 });
   });
   r.del('/api/problems/:pid/cases/:seq', ctx => { const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid); deleteCase(pid, parseId(ctx, 'seq')); return ok({ ok: true }); });

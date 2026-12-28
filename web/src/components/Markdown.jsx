@@ -15,14 +15,20 @@ marked.setOptions({ gfm: true, breaks: true });
 // token.header / token.rows 的单元格带 tokens，用 marked 的 parseInline 渲染行内内容。
 function renderMergedTable(token, parseInline) {
   const rows = mergeTableRows(token?.header || [], token?.rows || []);
+  const secondRow = token?.rows?.[0] || [];
   const renderCell = a => {
+    const merged = a.rowspan > 1 || a.colspan > 1;
+    // 合并后的单元格样式参照表格第二行（普通 td），横向对齐取第二行同列单元格。
+    const tag = merged ? 'td' : a.tag;
+    const secondAlign = secondRow[Number.isInteger(a.col) ? a.col : 0]?.align || null;
+    const align = merged ? (secondAlign || a.align) : a.align;
     const content = parseInline(a.cell?.tokens || []);
     const attrs = [];
-    if (a.align) attrs.push(`align="${a.align}"`);
+    if (align) attrs.push(`align="${align}"`);
     if (a.rowspan > 1) attrs.push(`rowspan="${a.rowspan}"`);
     if (a.colspan > 1) attrs.push(`colspan="${a.colspan}"`);
-    const open = `<${a.tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
-    return `${open}${content}</${a.tag}>\n`;
+    const open = `<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
+    return `${open}${content}</${tag}>\n`;
   };
   const headerCells = rows[0] || [];
   const header = `<thead>\n<tr>\n${headerCells.map(renderCell).join('')}</tr>\n</thead>\n`;

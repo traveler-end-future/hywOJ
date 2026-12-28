@@ -227,3 +227,24 @@ test('普通用户批量添加受整题总时限 60s 约束，管理员豁免', 
   assert.equal(res.status, 201);
   assert.equal(res.json.added, 60);
 });
+
+test('新增测试点支持直接标记为样例（含接口传入 is_sample）', () => {
+  const owner = makeUser('sampleadd');
+  const pid = makeProblem(owner, 'static');
+  // 通过 addCase 直接新增样例：is_sample=1 且不写入子任务
+  const seq = addCase(pid, '10 20', '30', { is_sample: true, subtask: '1' });
+  const cfg = loadCaseCfg(pid).cfg;
+  const added = cfg.find(c => c.seq === seq);
+  assert.equal(added.is_sample, 1);
+  assert.equal(added.subtask, undefined);
+  const view = getCaseView(pid);
+  const v = view.find(c => c.seq === seq);
+  assert.equal(v.is_sample, true);
+  // 通过接口新增样例
+  const res = call(`/api/problems/${pid}/cases`, owner, 'POST', { input: '1', output: '2', is_sample: true });
+  assert.equal(res.status, 201);
+  assert.equal(loadCaseCfg(pid).cfg[res.json.seq].is_sample, 1);
+  // 不传 is_sample 仍为正式测试点
+  const res2 = call(`/api/problems/${pid}/cases`, owner, 'POST', { input: '3', output: '4' });
+  assert.equal(loadCaseCfg(pid).cfg[res2.json.seq].is_sample, 0);
+});

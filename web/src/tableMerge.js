@@ -33,6 +33,7 @@ export function mergeTableRows(headerCells, bodyRows) {
       const anchor = {
         cell,
         row: r,
+        col: c,
         tag: r === 0 ? 'th' : 'td',
         align: cell.align || null,
         rowspan: 1,
