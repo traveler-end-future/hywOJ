@@ -8,12 +8,12 @@ import PaintAdminTools from './PaintAdmin.jsx';
 import { ShardAdminPanel, ShardComposer } from '../components/Shard.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
-import { ARTICLE_CAT_LABEL, AUDIT_LABELS } from '../articleMeta.js';
+import { ARTICLE_CAT_LABEL, ARTICLE_CATS, AUDIT_LABELS } from '../articleMeta.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
   ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
-  ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['security', '安全'],
+  ['discuss', '讨论管理'], ['audits', '题解审核'], ['articles', '文章管理'], ['sandbox', '评测与沙箱'], ['security', '安全'],
   ['snapshots', '数据快照'], ['update', '更新服务'], ['paint', '冬日绘版'], ['links', '友情链接'],
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
 ];
@@ -37,6 +37,7 @@ const TAB_PERMS = {
   submissions: ['submit', 'rejudge'],
   discuss: ['discuss'],
   audits: ['solution'],
+  articles: ['solution'],
   sandbox: ['rejudge'],
   security: ['ticket'],
   snapshots: ['backup'],
@@ -94,6 +95,8 @@ export default function Admin() {
   const [subBatchBusy, setSubBatchBusy] = useState(false);
   const [audits, setAudits] = useState([]);
   const [auditsAll, setAuditsAll] = useState([]);
+  const [artQuery, setArtQuery] = useState({ q: '', category: '', audit_status: '', domain: '', page: 1 });
+  const [artList, setArtList] = useState({ articles: [], total: 0, page: 1, size: 30 });
   const [tkSel, setTkSel] = useState([]);
   const [discSel, setDiscSel] = useState([]);
   const [artSel, setArtSel] = useState([]);
@@ -206,6 +209,7 @@ export default function Admin() {
         setAuditsAll(r.all || []);
         setArtSel([]);
       }
+      if (t === 'articles') await loadArticles();
       if (t === 'sandbox') {
         setSandbox(await get('/admin/sandbox'));
         const jn = await get('/admin/judge-nodes');
@@ -281,6 +285,25 @@ export default function Admin() {
     } catch (e) {
       toast(e.message, 'error');
       setLoadErrors(prev => ({ ...prev, owner: e }));
+    }
+  }
+
+  // 文章管理列表：分页与筛选条件显式传入，修改可见性后仍停留在当前筛选条件。
+  async function loadArticles(patch = {}) {
+    const next = { ...artQuery, ...patch };
+    setArtQuery(next);
+    setLoadErrors(prev => { if (!prev.articles) return prev; const n = { ...prev }; delete n.articles; return n; });
+    try {
+      const p = new URLSearchParams({ page: String(next.page || 1), size: '30' });
+      if (next.q) p.set('q', next.q);
+      if (next.category) p.set('category', next.category);
+      if (next.audit_status) p.set('audit_status', next.audit_status);
+      if (next.domain) p.set('domain', next.domain);
+      setArtList(await get(`/admin/articles?${p}`));
+      setLoaded(prev => ({ ...prev, articles: true }));
+    } catch (e) {
+      toast(e.message, 'error');
+      setLoadErrors(prev => ({ ...prev, articles: e }));
     }
   }
 
@@ -1128,12 +1151,82 @@ export default function Admin() {
               <td className="meta">{ARTICLE_CAT_LABEL[a.category] || a.category}</td>
               <td className="meta"><UserLink uid={a.uid} name={a.username} /></td>
               <td><span className={`tag ${a.audit_status === 'approved' ? 'green' : a.audit_status === 'pending' ? 'orange' : a.audit_status === 'rejected' ? 'red' : 'grey'}`}>{AUDIT_LABELS[a.audit_status || ''] || a.audit_status}</span></td>
-              <td className="meta">{a.domain === 'public' ? '公开' : a.domain === 'link' ? '仅链接' : a.domain === 'private' ? '隐藏' : a.domain}</td>
+              <td><select className="select" style={{ width: 96, padding: '4px 6px' }} value={a.domain || 'public'}
+                onChange={e => call(() => put(`/admin/articles/${a.id}/domain`, { domain: e.target.value }), '可见性已更新')}>
+                <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
+              </select></td>
               <td className="meta">{a.created_at}</td>
             </tr>)}</tbody>
           </table></div> : <Empty text="暂无文章" />}
         </Card>
       </>}
+
+      {tab === 'articles' && <Card title="文章管理"
+        extra={<div className="row wrap">
+          <input className="input" style={{ width: 210 }} placeholder="搜索标题 / 内容 / 作者 / UID" value={artQuery.q}
+            onChange={e => setArtQuery(o => ({ ...o, q: e.target.value, page: 1 }))}
+            onKeyDown={e => e.key === 'Enter' && loadArticles({ page: 1 })} />
+          <select className="select" style={{ width: 112 }} value={artQuery.category}
+            onChange={e => loadArticles({ category: e.target.value, page: 1 })}>
+            <option value="">全部分类</option>
+            {ARTICLE_CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <select className="select" style={{ width: 118 }} value={artQuery.audit_status}
+            onChange={e => loadArticles({ audit_status: e.target.value, page: 1 })}>
+            <option value="">全部审核状态</option>
+            <option value="pending">审核中</option><option value="approved">已通过</option>
+            <option value="rejected">已驳回</option><option value="none">未审核</option>
+          </select>
+          <select className="select" style={{ width: 112 }} value={artQuery.domain}
+            onChange={e => loadArticles({ domain: e.target.value, page: 1 })}>
+            {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <button className="btn sm primary" onClick={() => loadArticles({ page: 1 })}>搜索</button>
+          <button className="btn sm" onClick={() => loadArticles()}>刷新</button>
+        </div>}>
+        <p className="meta" style={{ marginTop: 0 }}>拥有题解审核权限的管理员可直接在此修改文章可见性，不会重置审核状态，也无需通过工单处理。</p>
+        {loadErrors.articles ? <LoadError error={loadErrors.articles} onRetry={() => loadArticles()} />
+          : !loaded.articles ? <Loading /> : artList.articles?.length ? <>
+            <div className="table-wrap"><table className="tbl">
+              <thead><tr><th style={{ width: 64 }}>ID</th><th>标题</th><th style={{ width: 90 }}>分类</th>
+                <th style={{ width: 120 }}>作者</th><th style={{ width: 82 }}>审核</th><th style={{ width: 104 }}>可见性</th>
+                <th style={{ width: 150 }}>时间</th><th style={{ width: 190 }}>操作</th></tr></thead>
+              <tbody>{artList.articles.map(a => <tr key={a.id}>
+                <td className="num meta">#{a.id}</td>
+                <td><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{a.title}</Link>
+                  {a.problem_id > 0 && <span className="meta"> · P{a.problem_id}</span>}
+                  {a.likes > 0 && <span className="meta"> · 赞 {a.likes}</span>}</td>
+                <td className="meta">{ARTICLE_CAT_LABEL[a.category] || a.category}</td>
+                <td className="meta"><UserLink uid={a.uid} name={a.username} /></td>
+                <td><span className={`tag ${a.audit_status === 'approved' ? 'green' : a.audit_status === 'pending' ? 'orange' : a.audit_status === 'rejected' ? 'red' : 'grey'}`}>{AUDIT_LABELS[a.audit_status || ''] || '未审核'}</span></td>
+                <td><select className="select" style={{ width: 96, padding: '4px 6px' }} value={a.domain || 'public'}
+                  title="修改文章可见性（不重置审核状态）"
+                  onChange={e => call(() => put(`/admin/articles/${a.id}/domain`, { domain: e.target.value }), '可见性已更新')}>
+                  <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
+                </select></td>
+                <td className="meta">{a.updated_at || a.created_at}</td>
+                <td><div className="row wrap" style={{ gap: 4 }}>
+                  <a className="btn sm" href={`/article/${a.id}`} target="_blank" rel="noreferrer">打开</a>
+                  <a className="btn sm" href={`/article/${a.id}/edit`} target="_blank" rel="noreferrer">编辑</a>
+                  {a.audit_status === 'pending' && <>
+                    <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>
+                    <button className="btn sm" onClick={async () => {
+                      const note = await appPrompt('驳回文章', { text: '填写驳回理由（可选）', placeholder: '理由（可选）', confirmText: '驳回' });
+                      if (note === null) return;
+                      call(() => post(`/articles/${a.id}/audit`, { approve: false, note: note || '' }), '已驳回');
+                    }}>驳回</button>
+                  </>}
+                  <button className="btn sm danger" onClick={async () => {
+                    if (!(await appConfirm(`删除文章 #${a.id}「${a.title}」？该操作不可撤销。`, { title: '删除文章', danger: true, confirmText: '删除' }))) return;
+                    call(() => del(`/articles/${a.id}`), '已删除');
+                  }}>删除</button>
+                </div></td>
+              </tr>)}</tbody>
+            </table></div>
+            <Pager page={artList.page || 1} size={artList.size || 30} total={artList.total || 0}
+              onChange={page => loadArticles({ page })} />
+          </> : <Empty text="没有符合条件的文章" />}
+      </Card>}
 
       {tab === 'sandbox' && <div>
         <Card title="评测沙箱" extra={<button className="btn sm" onClick={() => call(() => get('/admin/sandbox-bench').then(r => setSandbox({ ...sandbox, checks: r.checks })), '自检完成')}>运行自检</button>}>

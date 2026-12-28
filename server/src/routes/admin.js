@@ -12,7 +12,7 @@ import { autoSettleRatings } from '../core/contests.js';
 import { ipStats, recalcAllGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
-import { adminBulkDelete } from '../core/content.js';
+import { adminBulkDelete, listAdminArticles, setArticleDomain } from '../core/content.js';
 
 // 敏感词管理：任何管理成员（含仅持单项权限的管理员）可用。
 function needAdminUser(ctx) {
@@ -377,6 +377,24 @@ export function registerAdminRoutes(r) {
       articles: db.prepare(`SELECT id,uid,username,title,category,problem_id,domain,created_at FROM articles ${pendingWhere} ORDER BY id DESC`).all(...args),
       all: db.prepare(`SELECT id,uid,username,title,category,problem_id,domain,audit_status,created_at FROM articles ${where} ORDER BY id DESC LIMIT 100`).all(...args),
     });
+  });
+  // 文章管理：需要题解审核权限，支持筛选分页与直接修改可见性（无需工单，不重置审核状态）。
+  r.get('/api/admin/articles', ctx => {
+    needPerm(ctx, 'solution');
+    return ok(listAdminArticles({
+      q: ctx.query.q || '',
+      category: ctx.query.category || '',
+      auditStatus: ctx.query.audit_status || ctx.query.auditStatus || '',
+      domain: ctx.query.domain || '',
+      page: ctx.query.page,
+      size: ctx.query.size,
+    }));
+  });
+  r.put('/api/admin/articles/:id/domain', ctx => {
+    needPerm(ctx, 'solution');
+    const domain = String(ctx.body?.domain || '');
+    setArticleDomain(ctx.user, parseId(ctx, 'id'), domain);
+    return ok({ ok: true, domain });
   });
   // 批量删除讨论 / 工单 / 专栏文章 / 提交（按对应管理权限校验）。
   r.post('/api/admin/bulk-delete', async ctx => {

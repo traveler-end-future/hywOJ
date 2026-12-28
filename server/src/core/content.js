@@ -296,6 +296,60 @@ export function deleteArticle(user, id) {
   return true;
 }
 
+// 管理端文章列表（文章管理）：需题解审核权限，支持关键词/分类/审核状态/可见性筛选与分页。
+export function listAdminArticles({ q = '', category = '', auditStatus = '', domain = '', page = 1, size = 30 } = {}) {
+  const p = Math.max(1, intOr(page, 1));
+  const s = Math.min(100, Math.max(1, intOr(size, 30)));
+  const where = ['1=1'];
+  const args = [];
+  const kw = String(q || '').trim();
+  if (kw) {
+    const uidMatch = /^\d+$/.test(kw) ? Number(kw) : 0;
+    if (uidMatch > 0) {
+      where.push('(a.title LIKE ? OR a.content LIKE ? OR a.username LIKE ? OR a.uid=?)');
+      args.push(`%${kw}%`, `%${kw}%`, `%${kw}%`, uidMatch);
+    } else {
+      where.push('(a.title LIKE ? OR a.content LIKE ? OR a.username LIKE ?)');
+      args.push(`%${kw}%`, `%${kw}%`, `%${kw}%`);
+    }
+  }
+  const cat = String(category || '').trim();
+  if (cat && Object.prototype.hasOwnProperty.call(ARTICLE_CATEGORY_LABELS, cat)) {
+    where.push('a.category=?'); args.push(cat);
+  }
+  const st = String(auditStatus || '').trim();
+  if (st === 'none') where.push("COALESCE(a.audit_status,'')=''");
+  else if (['pending', 'approved', 'rejected'].includes(st)) { where.push('a.audit_status=?'); args.push(st); }
+  const dom = String(domain || '').trim();
+  if (ARTICLE_DOMAINS.includes(dom)) { where.push("COALESCE(a.domain,'public')=?"); args.push(dom); }
+  const total = db.prepare(`SELECT COUNT(*) n FROM articles a WHERE ${where.join(' AND ')}`).get(...args).n;
+  const articles = db.prepare(`SELECT a.id,a.uid,a.username,a.category,a.problem_id,a.title,a.domain,a.audit_status,
+    a.audit_uid,a.audit_note,a.audited_at,a.created_at,a.updated_at,
+    (SELECT COUNT(*) FROM article_likes l WHERE l.article_id=a.id) likes
+    FROM articles a WHERE ${where.join(' AND ')} ORDER BY a.id DESC LIMIT ? OFFSET ?`).all(...args, s, (p - 1) * s);
+  return { total, page: p, size: s, articles };
+}
+
+// 管理端直接修改文章可见性：需题解审核权限；只改 domain，不重置审核状态、不删除已有审核记录。
+export function setArticleDomain(user, id, domain) {
+  if (!hasPerm(user, 'solution')) throw new ValueError('只有题解审核员可以修改文章可见性');
+  const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
+  if (!a) throw new ValueError('文章不存在');
+  const next = String(domain || '').trim();
+  if (!ARTICLE_DOMAINS.includes(next)) throw new ValueError('无效的可见性设置');
+  const prev = normalizeArticleDomain(a.domain);
+  if (prev === next) return true;
+  db.prepare('UPDATE articles SET domain=?,updated_at=? WHERE id=?').run(next, nowStr(), a.id);
+  if (Number(a.uid) !== Number(user.uid)) {
+    const label = ARTICLE_CATEGORY_LABELS[a.category] || '文章';
+    const domainLabel = { public: '公开', link: '仅链接公开', private: '隐藏' }[next];
+    notify(a.uid, 'system', `${label}《${a.title}》可见性已修改`,
+      `管理员 ${user.username} 将文章可见性修改为「${domainLabel}」。`,
+      `/article/${a.id}`, user.uid, user.username);
+  }
+  return true;
+}
+
 export function auditArticle(user, id, approve, note = '') {
   if (!hasPerm(user, 'solution')) throw new ValueError('只有题解审核员可以操作');
   const a = db.prepare('SELECT * FROM articles WHERE id=?').get(intOr(id));
