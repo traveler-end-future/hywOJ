@@ -185,8 +185,10 @@ export function registerContestRoutes(r) {
     const pid = parseInt(ctx.body.problem_id, 10);
     if (!pid) fail('请选择要重测的赛题', 400);
     const m = await import('../core/maintenance.js');
+    const { parseO2Option } = await import('../core/judge.js');
     const label = `比赛 #${ct.id} 赛题 #${pid}（管理组）`;
-    const [okay, result] = m.startRejudgeJob('contest', ct.id, label, '', m.jobCreate('rejudge'), pid);
+    const o2 = parseO2Option(ctx.body.o2);
+    const [okay, result] = m.startRejudgeJob('contest', ct.id, label, '', m.jobCreate('rejudge'), pid, o2);
     if (!okay) fail(String(result), 400);
     return ok(result, { status: 201 });
   });

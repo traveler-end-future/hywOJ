@@ -716,14 +716,14 @@ export function listRejudgeTargets(kind, target = 0, statusFilter = '', problemI
   return db.prepare(`SELECT id FROM submissions WHERE ${where.join(' AND ')} ORDER BY id`).all(...args).map(r => r.id);
 }
 
-export function startRejudgeJob(kind, target, label, statusFilter = '', jobId = '', problemId = 0) {
+export function startRejudgeJob(kind, target, label, statusFilter = '', jobId = '', problemId = 0, o2 = null) {
   const ids = listRejudgeTargets(kind, target, statusFilter, problemId);
   if (!ids.length) return [false, '没有需要重测的提交'];
   const id = jobId || jobCreate('rejudge');
   jobProgress(id, 0, `共 ${ids.length} 条提交`);
   let done = 0;
   for (const sid of ids) {
-    try { rejudge(sid); } catch { /* one failure does not stop the queue */ }
+    try { rejudge(sid, o2 === null || o2 === undefined ? {} : { o2: !!o2 }); } catch { /* one failure does not stop the queue */ }
     done++;
     if (done % 20 === 0) jobProgress(id, Math.floor(50 * done / ids.length), `已排队 ${done}/${ids.length}`);
   }

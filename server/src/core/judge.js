@@ -352,16 +352,30 @@ export function readSubmissionCode(row) {
   try { return fs.readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-export function rejudge(sid, { full = false } = {}) {
+// 批量重测的 O2 选项：未传/空表示保留各记录原有设置；true/false 表示统一启用/关闭并写回记录。
+export function parseO2Option(v) {
+  if (v === undefined || v === null || v === '') return null;
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+
+export function rejudge(sid, { full = false, o2 } = {}) {
   const row = db.prepare('SELECT * FROM submissions WHERE id=?').get(intOr(sid));
   if (!row) throw new ValueError('提交记录不存在');
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(row.problem_id);
   const code = readSubmissionCode(row);
   if (!code) return false;
+  // O2 仅对 C++14 / ++C 生效；重测时如指定了 O2 选项，同步更新记录里的 O2 标记。
+  const allowsO2 = row.language === 'cpp14' || row.language === 'plusc';
+  const override = o2 === undefined || o2 === null ? null : !!o2;
+  const nextO2 = override === null ? (allowsO2 && Number(row.o2) ? 1 : 0) : (allowsO2 && override ? 1 : 0);
   let progressJson = '';
   try { progressJson = JSON.stringify(progressFromProblem(row.problem_id)); } catch { /* ignore */ }
-  db.prepare("UPDATE submissions SET status='PENDING',score=0,detail=? WHERE id=?").run(progressJson, row.id);
-  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full, o2: !!row.o2 });
+  if (override === null) {
+    db.prepare("UPDATE submissions SET status='PENDING',score=0,detail=? WHERE id=?").run(progressJson, row.id);
+  } else {
+    db.prepare("UPDATE submissions SET status='PENDING',score=0,detail=?,o2=? WHERE id=?").run(progressJson, nextO2, row.id);
+  }
+  enqueueJob({ sid: row.id, pid: row.problem_id, code, language: row.language, scoring: p?.scoring || 'average', uid: row.uid, username: row.username, rejudge: true, no_binary: !!full, o2: nextO2 === 1 });
   return true;
 }
 

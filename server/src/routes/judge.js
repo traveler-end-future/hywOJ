@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { submit as doSubmit, submissionView, rejudge, deleteSubmission, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge, canViewSubmissionCode } from '../core/judge.js';
+import { submit as doSubmit, submissionView, rejudge, parseO2Option, deleteSubmission, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge, canViewSubmissionCode } from '../core/judge.js';
 import { hasPerm, canManage, isSuperUser } from '../auth.js';
 import { RUN_MIN_GAP } from '../config.js';
 import {
@@ -62,15 +62,19 @@ export function registerJudgeRoutes(r) {
   r.post('/api/admin/rejudge/batch', ctx => {
     needPerm(ctx, 'rejudge');
     const ids = Array.isArray(ctx.body.ids) ? ctx.body.ids.slice(0, 200) : [];
+    const o2 = parseO2Option(ctx.body.o2);
     let n = 0;
-    for (const id of ids) if (rejudge(parseInt(id, 10))) n++;
+    for (const id of ids) {
+      if (rejudge(parseInt(id, 10), o2 === null ? {} : { o2 })) n++;
+    }
     return ok({ count: n });
   });
   // 注意：/batch 必须注册在 /:sid 之前，否则会被当成 sid 解析并报参数格式不正确。
   r.post('/api/admin/rejudge/:sid', ctx => {
     needPerm(ctx, 'rejudge');
     // full=true：不启用二分评测外推，全部测试点实测（用于复核被推断 TLE 的提交）。
-    return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full) }) });
+    const o2 = parseO2Option(ctx.body && ctx.body.o2);
+    return ok({ ok: rejudge(parseId(ctx, 'sid'), { full: !!(ctx.body && ctx.body.full), ...(o2 === null ? {} : { o2 }) }) });
   });
   r.post('/api/admin/judge/pause', ctx => { needPerm(ctx, 'rejudge'); return ok({ paused: pauseJudge(ctx.body.paused !== false) }); });
   // 按题目 / 按比赛暂停或恢复评测；暂停期间这些题目的新提交会被拒绝（不产生评测记录）。

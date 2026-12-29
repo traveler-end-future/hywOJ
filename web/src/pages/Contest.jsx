@@ -32,6 +32,7 @@ export default function Contest() {
   const [managerKey, setManagerKey] = useState('');
   const [cheatUser, setCheatUser] = useState('');
   const [rejudgePid, setRejudgePid] = useState('');
+  const [rejudgeO2, setRejudgeO2] = useState(false);
   const [rules, setRules] = useState([]);
   const [tagColors, setTagColors] = useState({});
   const [hackTargets, setHackTargets] = useState([]);
@@ -424,7 +425,12 @@ export default function Contest() {
           <option value="">选择赛题</option>
           {problems.map(p => <option key={p.id} value={p.id}>{letterOf(p.id)}. {p.title}</option>)}
         </select>
-        <button className="btn" onClick={async () => { if (!rejudgePid) return toast('请选择赛题', 'error'); try { await post(`/contests/${cid}/rejudge-problem`, { problem_id: rejudgePid }); toast('已提交重测任务', 'success'); } catch (e) { toast(e.message, 'error'); } }}>重测这道题</button>
+        <label className="row" style={{ gap: 6, alignItems: 'center', margin: 0, fontSize: 13, cursor: 'pointer' }}
+          title="勾选后本次重测启用 O2 编译，并同步更新这些记录的 O2 标记（仅 C++14 / ++C 生效）">
+          <input type="checkbox" checked={rejudgeO2} onChange={e => setRejudgeO2(e.target.checked)} />
+          <span>启用 O2</span>
+        </label>
+        <button className="btn" onClick={async () => { if (!rejudgePid) return toast('请选择赛题', 'error'); try { await post(`/contests/${cid}/rejudge-problem`, { problem_id: rejudgePid, o2: rejudgeO2 }); toast('已提交重测任务', 'success'); } catch (e) { toast(e.message, 'error'); } }}>重测这道题</button>
       </div>
       {isTeamContest
         ? <div className="rulebox" style={{ marginTop: 14 }}>团队比赛不支持记作弊 / -1 处理；如需处理队内违规，请通过团队管理或工单处理。</div>

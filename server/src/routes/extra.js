@@ -23,6 +23,7 @@ import {
 } from '../core/maintenance.js';
 import { getContest, approveContestTicket } from '../core/contests.js';
 import { auditArticle, listUserArticles } from '../core/content.js';
+import { parseO2Option } from '../core/judge.js';
 
 function superOnly(ctx) {
   if (!isSuperUser(ctx.user)) fail('只有超级管理员可以执行此操作', 403);
@@ -235,7 +236,8 @@ export function registerExtraRoutes(r) {
   r.post('/api/admin/rejudge-jobs', ctx => {
     needPerm(ctx, 'rejudge');
     const job = jobCreate('rejudge');
-    const [okay, result] = startRejudgeJob(ctx.body.kind, ctx.body.target, ctx.body.label, ctx.body.status_filter, job, ctx.body.problem_id || 0);
+    const o2 = parseO2Option(ctx.body.o2);
+    const [okay, result] = startRejudgeJob(ctx.body.kind, ctx.body.target, ctx.body.label, ctx.body.status_filter, job, ctx.body.problem_id || 0, o2);
     if (!okay) { jobFinish(job, 'error', String(result)); fail(String(result), 400); }
     return ok(result, { status: 201 });
   });

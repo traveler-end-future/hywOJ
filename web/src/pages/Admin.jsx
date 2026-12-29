@@ -143,7 +143,8 @@ export default function Admin() {
   const [shardComposer, setShardComposer] = useState(null);
   const [shardTick, setShardTick] = useState(0);
   const [job, setJob] = useState(null);
-  const [rejudgeForm, setRejudgeForm] = useState({ kind: 'all', target: '', status_filter: '' });
+  const [rejudgeForm, setRejudgeForm] = useState({ kind: 'all', target: '', status_filter: '', o2: false });
+  const [subO2, setSubO2] = useState(false);
   const [bulk, setBulk] = useState({ action: 'ban', spec: '', reason: '', confirm: '' });
   const [updateInfo, setUpdateInfo] = useState(null);
   const [updateForm, setUpdateForm] = useState({ repo: '', password: '' });
@@ -991,9 +992,14 @@ export default function Admin() {
             </select>
             {rejudgeForm.kind !== 'all' && <input className="input" placeholder="目标 ID" value={rejudgeForm.target} onChange={e => setRejudgeForm({ ...rejudgeForm, target: e.target.value })} />}
             <input className="input" placeholder="状态过滤（可选）" value={rejudgeForm.status_filter} onChange={e => setRejudgeForm({ ...rejudgeForm, status_filter: e.target.value })} />
+            <label className="row" style={{ gap: 6, alignItems: 'center', margin: 0, fontSize: 13, cursor: 'pointer' }}
+              title="勾选后本次重测启用 O2 编译，并同步把目标记录的 O2 标记改为启用；未勾选则关闭并写入记录（仅 C++14 / ++C 生效）">
+              <input type="checkbox" checked={!!rejudgeForm.o2} onChange={e => setRejudgeForm({ ...rejudgeForm, o2: e.target.checked })} />
+              <span>启用 O2</span>
+            </label>
             <button className="btn primary" onClick={async () => {
               try {
-                const res = await post('/admin/rejudge-jobs', { ...rejudgeForm, label: rejudgeForm.kind + ':' + rejudgeForm.target });
+                const res = await post('/admin/rejudge-jobs', { ...rejudgeForm, o2: !!rejudgeForm.o2, label: rejudgeForm.kind + ':' + rejudgeForm.target });
                 toast(`已排队 ${res.count} 条`, 'success'); pollJob('rejudge', res.job);
               } catch (e) { toast(e.message, 'error'); }
             }}>开始重测</button>
@@ -1007,16 +1013,21 @@ export default function Admin() {
         </Card>}
         <Card title="提交记录" extra={<div className="row wrap" style={{ gap: 6, alignItems: 'center' }}>
           <span className="meta">已选 {effectiveSubIds.length}</span>
+          {canRejudge && <label className="row" style={{ gap: 5, alignItems: 'center', margin: 0, fontSize: 13, cursor: 'pointer' }}
+            title="勾选后重测启用 O2 编译，并同步更新所选记录的 O2 标记（仅 C++14 / ++C 生效）">
+            <input type="checkbox" checked={subO2} onChange={e => setSubO2(e.target.checked)} />
+            <span>启用 O2</span>
+          </label>}
           {canRejudge && <button className="btn sm" disabled={!effectiveSubIds.length || subBatchBusy} onClick={async () => {
             if (!effectiveSubIds.length || subBatchBusy) return;
             const ids = [...effectiveSubIds];
-            const okConfirm = await appConfirm(`将 ${ids.length} 条提交加入重测队列？`, { title: '批量重测', confirmText: '开始重测' });
+            const okConfirm = await appConfirm(`将 ${ids.length} 条提交加入重测队列？${subO2 ? '将启用 O2 并更新这些记录的 O2 标记。' : '将不启用 O2 并清除这些记录的 O2 标记。'}`, { title: '批量重测', confirmText: '开始重测' });
             if (!okConfirm) return;
             setSubBatchBusy(true);
             try {
               let total = 0;
               for (let i = 0; i < ids.length; i += 200) {
-                const r = await post('/admin/rejudge/batch', { ids: ids.slice(i, i + 200) });
+                const r = await post('/admin/rejudge/batch', { ids: ids.slice(i, i + 200), o2: subO2 });
                 total += Number(r.count) || 0;
               }
               toast(`已加入重测队列 ${total} 条`, 'success');
@@ -1076,7 +1087,7 @@ export default function Admin() {
                 setSelected(v => e.target.checked ? [...new Set([...effectiveSubIds, s.id])] : effectiveSubIds.filter(x => x !== s.id));
               }} /></td>
               <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td><td><UserLink uid={s.uid} name={s.username} /></td>
-              <td>#{s.problem_id}</td><td><StatusTag value={s.status} /></td><td>{s.score}</td><td className="meta">{s.created_at}</td>
+              <td>#{s.problem_id}</td><td><StatusTag value={s.status} />{Number(s.o2) ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td><td>{s.score}</td><td className="meta">{s.created_at}</td>
             </tr>)}</tbody>
           </table></div>}
           <Pager page={sq.page} size={PAGE_SIZE} total={subs.total} onChange={page => { setSq(o => ({ ...o, page })); setTimeout(() => loadTab('submissions'), 0); }} />
