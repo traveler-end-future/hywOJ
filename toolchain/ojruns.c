@@ -11,7 +11,8 @@
  *        HYWOJ_RL_NPROC     进程数上限（按宿主 uid 统计）
  *        HYWOJ_RL_FSIZE_MB  单文件写入上限（MB）
  *   2) 装 seccomp 过滤器，拒绝 fork / vfork / clone / clone3（编译阶段用
- *      HYWOJ_NO_SECCOMP=1 跳过，因为 g++ 自己会 fork cc1plus）。
+ *      HYWOJ_NO_SECCOMP=1 跳过，因为 g++ 自己会 fork cc1plus；
+ *      通信题选手进程用 HYWOJ_ALLOW_FORK=1 跳过，洛谷式通信库需要 fork 子进程）。
  *
  * 之后程序只要尝试创建任何新进程（或线程），内核会立刻向它发 SIGSYS 把它打死，
  * 于是 OJ 侧就能拿到确定的「-SIGSYS」退出状态，记录下来并判 RE；
@@ -86,8 +87,10 @@ int main(int argc, char **argv) {
         return 126;
     }
 
-    /* 2) seccomp：编译阶段跳过（编译器需要 fork） */
-    if (!getenv("HYWOJ_NO_SECCOMP")) {
+    /* 2) seccomp：编译阶段跳过（编译器需要 fork）；通信题选手进程也跳过（通信库需要 fork） */
+    const char *allow_fork = getenv("HYWOJ_ALLOW_FORK");
+    const int fork_ok = allow_fork && *allow_fork && strcmp(allow_fork, "0") != 0;
+    if (!getenv("HYWOJ_NO_SECCOMP") && !fork_ok) {
         struct sock_filter filter[] = {
             /* 0 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
             /* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),

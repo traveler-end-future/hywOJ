@@ -167,8 +167,8 @@ export function registerUploadRoutes(r) {
         if (Buffer.byteLength(checker.source, 'utf8') > CHECKER_MAX_BYTES) fail('压缩包内的 checker.cpp 过大（最多 512KB）', 400);
       }
       if (interactiveLib.found) {
-        if (!interactiveTag) fail('压缩包内包含 interactive_lib.cpp：请先在题目编辑的标签中勾选「交互题」和「Special Judge」标签后再导入', 400);
-        if (!specialJudge) fail('压缩包内包含 interactive_lib.cpp：交互题需要同时勾选「交互题」和「Special Judge」标签后再导入', 400);
+        if (!interactiveTag) fail('压缩包内包含 interactive_lib.cpp：请先在题目编辑的标签中勾选「交互题」或「通信题」与「Special Judge」标签后再导入', 400);
+        if (!specialJudge) fail('压缩包内包含 interactive_lib.cpp：交互题/通信题需要同时勾选「Special Judge」标签后再导入', 400);
         if (!interactiveLib.source.trim()) fail('压缩包内的 interactive_lib.cpp 内容为空', 400);
         if (Buffer.byteLength(interactiveLib.source, 'utf8') > INTERACTIVE_LIB_MAX_BYTES) fail('压缩包内的 interactive_lib.cpp 过大（最多 512KB）', 400);
       }

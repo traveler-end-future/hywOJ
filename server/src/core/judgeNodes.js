@@ -268,6 +268,7 @@ async function dispatchRemote(row, job, cases, workers, controller) {
     specialJudge: !!job.specialJudge,
     checker: String(job.checker || ''),
     interactive: !!job.interactive,
+    communication: !!job.communication,
     interactiveLib: String(job.interactiveLib || ''),
     binary: job.binary && job.binary.enabled
       ? { enabled: true, threshold: Number(job.binary.threshold) || 3 }
@@ -340,16 +341,25 @@ function supportsInteractive(info) {
   return major > 3 || (major === 3 && minor >= 3);
 }
 
+// 远程评测节点是否支持通信题（judge-node 3.4.0 起，需要放行选手沙箱 fork）。
+function supportsCommunication(info) {
+  const m = /^(\d+)\.(\d+)/.exec(String(info?.version || ''));
+  if (!m) return false;
+  const major = Number(m[1]); const minor = Number(m[2]);
+  return major > 3 || (major === 3 && minor >= 4);
+}
+
 async function pickNode(excludeIds, job = null) {
   const now = Date.now();
   const rows = db.prepare('SELECT * FROM judge_nodes WHERE enabled=1 ORDER BY priority DESC, id ASC').all()
     .filter(r => !excludeIds.has(r.id) && !nodeInCooldown(r.id, now));
   if (!rows.length) return null;
   const probed = await Promise.all(rows.map(async row => ({ row, probe: await probeJudgeNode(row) })));
-  // 未升级到支持 Special Judge / 交互题的旧节点不能正确执行对应评测，跳过并回退本机。
+  // 未升级到支持 Special Judge / 交互题 / 通信题的旧节点不能正确执行对应评测，跳过并回退本机。
   const healthy = probed.filter(x => x.probe.ok
     && (!job?.specialJudge || supportsSpecialJudge(x.probe.info))
-    && (!job?.interactive || supportsInteractive(x.probe.info)));
+    && (!job?.interactive || supportsInteractive(x.probe.info))
+    && (!job?.communication || supportsCommunication(x.probe.info)));
   if (!healthy.length) return null;
   healthy.sort((a, b) => {
     const capA = Number(a.row.max_concurrent) > 0 ? Number(a.row.max_concurrent) : (intOr(a.probe.info.workers, 1) || 1);

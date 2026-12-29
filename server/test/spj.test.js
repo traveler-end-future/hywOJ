@@ -190,7 +190,7 @@ test('评测队列本机执行会启用 Special Judge（回归提交 #86）', { 
   const code = '#include <cstdio>\nint main(){int n,m,x;scanf("%d%d%d",&n,&m,&x);printf("0\\n9\\n");return 0;}';
   const sid = submit(owner, { problem_id: pid, language: 'cpp14', code });
   let row = null;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 600; i++) {
     row = db.prepare('SELECT status,score,detail FROM submissions WHERE id=?').get(sid);
     if (row.status !== 'PENDING' && row.status !== 'JUDGING') break;
     await new Promise(r => setTimeout(r, 100));

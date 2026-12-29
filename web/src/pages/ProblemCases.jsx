@@ -36,6 +36,7 @@ export default function ProblemCases() {
   const [checkerExists, setCheckerExists] = useState(false);
   const [checkerBusy, setCheckerBusy] = useState(false);
   const [interactive, setInteractive] = useState(false);
+  const [communication, setCommunication] = useState(false);
   const [libSource, setLibSource] = useState('');
   const [libExists, setLibExists] = useState(false);
   const [libBusy, setLibBusy] = useState(false);
@@ -71,6 +72,7 @@ export default function ProblemCases() {
       setDataMode(mode);
       setSpecialJudge(!!r.special_judge);
       setInteractive(!!r.interactive);
+      setCommunication(!!r.communication);
       try {
         const c = await get(`/problems/${pid}/checker`);
         setSpecialJudge(!!c.special_judge);
@@ -80,6 +82,7 @@ export default function ProblemCases() {
       try {
         const lib = await get(`/problems/${pid}/interactive-lib`);
         setInteractive(!!lib.interactive);
+        setCommunication(!!lib.communication);
         setSpecialJudge(!!lib.special_judge);
         setLibExists(!!lib.exists);
         setLibSource(lib.source || '');
@@ -223,8 +226,8 @@ export default function ProblemCases() {
   }
 
   async function saveLib() {
-    if (!interactive) { toast('请先在题目编辑的标签中勾选「交互题」标签', 'error'); return; }
-    if (!specialJudge) { toast('交互题需要同时勾选「交互题」和「Special Judge」标签', 'error'); return; }
+    if (!interactive) { toast('请先在题目编辑的标签中勾选「交互题」或「通信题」标签', 'error'); return; }
+    if (!specialJudge) { toast('交互题/通信题需要同时勾选「Special Judge」标签', 'error'); return; }
     if (!libSource.trim()) { toast('请填写 interactive_lib.cpp 源码', 'error'); return; }
     setLibBusy(true);
     try {
@@ -582,15 +585,15 @@ export default function ProblemCases() {
       </>}
     </Card>
 
-    <Card title="交互题交互库（interactive_lib.cpp）" extra={<span className={`tag ${!interactive ? 'grey' : !specialJudge ? 'orange' : libExists ? 'green' : 'orange'}`}>{!interactive ? '未启用' : !specialJudge ? '需同时勾选 Special Judge' : libExists ? '已配置' : '未配置'}</span>}>
+    <Card title="交互题 / 通信题交互库（interactive_lib.cpp）" extra={<span className={`tag ${!interactive ? 'grey' : !specialJudge ? 'orange' : libExists ? 'green' : 'orange'}`}>{!interactive ? '未启用' : !specialJudge ? '需同时勾选 Special Judge' : libExists ? '已配置' : '未配置'}</span>}>
       {!interactive ? <p className="meta" style={{ marginTop: 0 }}>
-        交互题需要先在 <Link to={`/problem/${pid}/edit`} target="_blank" rel="noreferrer">编辑题面</Link> 的标签中同时勾选「交互题」和「Special Judge」标签，才能写入 interactive_lib.cpp 与 checker.cpp。
+        交互题 / 通信题需要先在 <Link to={`/problem/${pid}/edit`} target="_blank" rel="noreferrer">编辑题面</Link> 的标签中勾选「交互题」或「通信题」，并同时勾选「Special Judge」标签，才能写入 interactive_lib.cpp 与 checker.cpp。
       </p> : !specialJudge ? <p className="meta" style={{ marginTop: 0 }}>
-        已勾选「交互题」标签，还需要同时勾选「Special Judge」标签，才能配置 checker.cpp（testlib 交互器）与 interactive_lib.cpp（选手交互库）。
+        已勾选{communication ? '「通信题」' : '「交互题」'}标签，还需要同时勾选「Special Judge」标签，才能配置 checker.cpp（testlib 交互器）与 interactive_lib.cpp（选手交互库）。
       </p> : <>
         <p className="meta" style={{ marginTop: 0 }}>
-          交互题：同时勾选「交互题」与「Special Judge」，并配置 checker.cpp（使用 testlib 的 <code>registerInteraction</code> 作为交互器）与 interactive_lib.cpp（选手交互库）。
-          评测时交互库会预包含在选手源码之前一起编译，交互器与选手程序通过标准输入输出实时交互；交互题仅支持 C++14 提交。
+          {communication ? '通信题' : '交互题'}：同时勾选{communication ? '「通信题」' : '「交互题」'}与「Special Judge」，并配置 checker.cpp（使用 testlib 的 <code>registerInteraction</code> 作为交互器）与 interactive_lib.cpp（选手交互库）。
+          评测时交互库会预包含在选手源码之前一起编译，交互器与选手程序通过标准输入输出实时交互；{communication ? '通信题允许选手进程内 fork 子进程（兼容洛谷式通信库），测试点按先后顺序单核评测；' : ''}仅支持 C++14 提交。
         </p>
         <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginBottom: 10 }}>
           <input type="file" accept=".cpp,.cc,.cxx,.txt" onChange={readLibFile} />
@@ -613,7 +616,7 @@ export default function ProblemCases() {
         按同名配对测试点，例如 <code>1.in</code> 与 <code>1.out</code> 或 <code>sample.in</code> 与 <code>sample.ans</code>；
         输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留。
         {specialJudge ? ' 压缩包内的 checker.cpp 会被自动识别并保存（也可只上传包含 checker.cpp 的压缩包来单独更新校验器）。' : ' 压缩包内若包含 checker.cpp，需先在编辑题面勾选「Special Judge」标签才能导入。'}
-        {interactive && specialJudge ? ' 压缩包内的 interactive_lib.cpp 也会被自动识别并保存。' : interactive ? ' 已勾选「交互题」但未勾选「Special Judge」，ZIP 内的 interactive_lib.cpp 需两标签同时勾选后才能导入。' : ''}
+        {interactive && specialJudge ? ' 压缩包内的 interactive_lib.cpp 也会被自动识别并保存。' : interactive ? ' 已勾选「交互题」或「通信题」但未勾选「Special Judge」，ZIP 内的 interactive_lib.cpp 需两标签同时勾选后才能导入。' : ''}
       </p>
       <div className="row wrap" style={{ gap: 8 }}>
         <input type="file" accept=".zip" onChange={e => setZipFile(e.target.files?.[0] || null)} />

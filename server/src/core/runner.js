@@ -132,7 +132,8 @@ export async function compileChecker(source, workdir, job = {}) {
     return [false, `缺少 testlib.h：${e && e.message ? e.message : e}`, null];
   }
   const outFile = path.join(workdir, 'checker');
-  const r = await awaitRun([gppPath(), '-fno-asm', '-std=c++14', '-O2', path.join(workdir, 'checker.cpp'), '-o', outFile], workdir, 20, job, true);
+  // testlib.h 体积较大，-O2 编译在低配机器上可能需要十几秒，超时留足余量。
+  const r = await awaitRun([gppPath(), '-fno-asm', '-std=c++14', '-O2', path.join(workdir, 'checker.cpp'), '-o', outFile], workdir, 60, job, true);
   if (!r.ok) return [false, decode(r.stderr).slice(0, 4000) || 'checker 编译失败', null];
   return [true, '', [outFile]];
 }
@@ -215,9 +216,10 @@ function mleText(peak, limit) {
   return `运行内存 ${peak ? (peak / MB).toFixed(1) + ' MB' : '超过限制'}，题目上限 ${(limit / MB).toFixed(1)} MB。`;
 }
 
-// 交互题单测试点：同时启动交互器（checker.cpp，registerInteraction）与选手程序，
+// 交互题 / 通信题单测试点：同时启动交互器（checker.cpp，registerInteraction）与选手程序，
 // 通过 stdin/stdout 管道双向实时交互；判定仍按 testlib 退出码（_ok / _wa / _points 等）。
-async function judgeInteractiveCase({ checkerCmd, runCmd, index, input, workdir, tl, mem, sc, sid }) {
+// 通信题（勾选「通信题」标签）额外允许选手进程 fork（洛谷通信库在 interactive_lib 内以子进程方式依次运行各角色）。
+async function judgeInteractiveCase({ checkerCmd, runCmd, index, input, workdir, tl, mem, sc, sid, communication = false }) {
   const i = index;
   const inFile = `hy_${i}.in`;
   const outFile = `/tmp/hy_${i}.out`; // 容器内 /tmp 为独立 tmpfs，可写且不与选手沙箱共享
@@ -232,7 +234,14 @@ async function judgeInteractiveCase({ checkerCmd, runCmd, index, input, workdir,
   try {
     pair = await runInteractive(
       { cmd: [checkerCmd, inFile, outFile], options: { workdir, token: String(sid || ''), guard: true, memBytes: Math.max(mem, 256 * MB) } },
-      { cmd: runCmd, options: { workdir: playDir, token: String(sid || ''), guard: true, memBytes: mem } },
+      {
+        cmd: runCmd,
+        options: {
+          workdir: playDir, token: String(sid || ''), guard: true, memBytes: mem,
+          // 通信题允许选手沙箱内创建子进程（通信库通过 fork + pipe + execve(/proc/self/exe) 运行各角色）。
+          ...(communication ? { extraEnv: { HYWOJ_ALLOW_FORK: '1' } } : {}),
+        },
+      },
       { timeout: Math.max(1, tl / 1000 * 1.5 + 0.5) },
     );
   } finally {
@@ -290,13 +299,14 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     // Special Judge：题目勾选了 Special Judge 标签（或远程载荷带 checker）时先编译 checker.cpp。
     const useSpj = !!job.specialJudge || String(job.checker || '').trim() !== '';
     const interactive = !!job.interactive;
+    const communication = !!job.communication;
     if (interactive && !useSpj) {
       return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
-        detail: '本题勾选了「交互题」标签，还需要同时勾选「Special Judge」标签并配置 checker.cpp 与 interactive_lib.cpp 才能评测。' };
+        detail: '本题是交互题/通信题（勾选了「交互题」或「通信题」标签），还需要同时勾选「Special Judge」标签并配置 checker.cpp 与 interactive_lib.cpp 才能评测。' };
     }
     if (interactive && !String(job.interactiveLib || '').trim()) {
       return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
-        detail: '本题是交互题，但尚未配置 interactive_lib.cpp，无法评测。' };
+        detail: '本题是交互题/通信题，但尚未配置 interactive_lib.cpp，无法评测。' };
     }
     let checkerCmd = null;
     if (useSpj) {
@@ -331,7 +341,10 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       }
     }
     // 单个提交内部并行跑测试点的数量；远程节点可通过 job.case_workers 避免与作业并发叠加过载。
-    const caseWorkers = Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
+    // 交互题 / 通信题固定逐测试点先后评测（单核），避免多方通信进程互相抢占资源与干扰计时。
+    const caseWorkers = interactive
+      ? 1
+      : Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
     let firstAbort = null;
     const results = new Array(cases.length);
     // 评测进度回调（主站用于把已完成的测试点实时写入提交记录）；远程节点不传该回调。
@@ -367,7 +380,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       const t0 = Date.now();
       try {
         if (interactive) {
-          const ir = await judgeInteractiveCase({ checkerCmd, runCmd, index: i, input, workdir, tl, mem, sc, sid });
+          const ir = await judgeInteractiveCase({ checkerCmd, runCmd, index: i, input, workdir, tl, mem, sc, sid, communication });
           if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return null; }
           return ir;
         }

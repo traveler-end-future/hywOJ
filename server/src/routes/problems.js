@@ -8,7 +8,7 @@ import {
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
   caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg, batchSetCaseSubtask,
   isSpecialJudgeProblem, checkerExists, readChecker, saveChecker, deleteChecker,
-  isInteractiveTag, isInteractiveProblem, interactiveLibExists, readInteractiveLib, saveInteractiveLib, deleteInteractiveLib,
+  isInteractiveTag, isCommunicationTag, isInteractiveProblem, interactiveLibExists, readInteractiveLib, saveInteractiveLib, deleteInteractiveLib,
 } from '../core/problems.js';
 import { hasPerm } from '../auth.js';
 import { assertNoSensitive } from '../core/sensitive.js';
@@ -100,6 +100,7 @@ export function registerProblemRoutes(r) {
       data_mode: normalizeDataMode(p.data_mode), time_limit: p.time_limit, memory_limit: p.memory_limit,
       special_judge: isSpecialJudgeProblem(p),
       interactive: isInteractiveTag(p),
+      communication: isCommunicationTag(p),
     });
   });
 
@@ -125,28 +126,29 @@ export function registerProblemRoutes(r) {
     return ok({ ok: true });
   });
 
-  // 交互题交互库（interactive_lib.cpp）：需要同时勾选「交互题」与「Special Judge」标签。
+  // 交互题 / 通信题交互库（interactive_lib.cpp）：需要同时勾选「交互题」（或「通信题」）与「Special Judge」标签。
   r.get('/api/problems/:pid/interactive-lib', ctx => {
     const pid = parseId(ctx, 'pid');
     const p = requireEdit(ctx, pid);
     const exists = interactiveLibExists(pid);
     return ok({
-      interactive: isInteractiveTag(p), special_judge: isSpecialJudgeProblem(p),
+      interactive: isInteractiveTag(p), communication: isCommunicationTag(p),
+      special_judge: isSpecialJudgeProblem(p),
       ready: isInteractiveProblem(p), exists, source: exists ? readInteractiveLib(pid) : '',
     });
   });
   r.put('/api/problems/:pid/interactive-lib', ctx => {
     const pid = parseId(ctx, 'pid');
     const p = requireEdit(ctx, pid);
-    if (!isInteractiveTag(p)) fail('请先在题目编辑的标签中勾选「交互题」标签，再写入 interactive_lib.cpp', 400);
-    if (!isSpecialJudgeProblem(p)) fail('交互题需要同时勾选「交互题」和「Special Judge」标签，再写入 interactive_lib.cpp', 400);
+    if (!isInteractiveTag(p)) fail('请先在题目编辑的标签中勾选「交互题」或「通信题」标签，再写入 interactive_lib.cpp', 400);
+    if (!isSpecialJudgeProblem(p)) fail('交互题/通信题需要同时勾选「Special Judge」标签，再写入 interactive_lib.cpp', 400);
     const info = saveInteractiveLib(pid, ctx.body.source);
     return ok({ ok: true, exists: true, size: info.size });
   });
   r.del('/api/problems/:pid/interactive-lib', ctx => {
     const pid = parseId(ctx, 'pid');
     const p = requireEdit(ctx, pid);
-    if (!isInteractiveTag(p) || !isSpecialJudgeProblem(p)) fail('交互题需要同时勾选「交互题」和「Special Judge」标签，再操作 interactive_lib.cpp', 400);
+    if (!isInteractiveTag(p) || !isSpecialJudgeProblem(p)) fail('交互题/通信题需要同时勾选「交互题」（或「通信题」）和「Special Judge」标签，再操作 interactive_lib.cpp', 400);
     deleteInteractiveLib(pid);
     return ok({ ok: true });
   });

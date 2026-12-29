@@ -51,13 +51,23 @@ export function deleteChecker(pid) {
   return true;
 }
 
-// 题目是否勾选了「交互题」标签（兼容 Interactive）。
+// 题目是否勾选了「通信题」标签（兼容 Communication）。
+// 洛谷式通信题复用交互题机制：checker.cpp + interactive_lib.cpp（内置通信库，内部会 fork 子进程）。
+export function isCommunicationTag(p) {
+  const tags = typeof p === 'string' ? p : (p?.tags || '');
+  return String(tags).split(/[,，]/).map(s => s.trim())
+    .some(t => /^(?:通信题|communication|communication\s*problem)$/i.test(t));
+}
+// 题目是否勾选了「交互题」或「通信题」标签（兼容 Interactive / Communication）。
 export function isInteractiveTag(p) {
+  return isInteractiveTagOnly(p) || isCommunicationTag(p);
+}
+function isInteractiveTagOnly(p) {
   const tags = typeof p === 'string' ? p : (p?.tags || '');
   return String(tags).split(/[,，]/).map(s => s.trim())
     .some(t => /^(?:交互题|interactive)$/i.test(t));
 }
-// 交互题需要同时勾选「交互题」与「Special Judge」标签。
+// 交互题 / 通信题需要同时勾选对应标签与「Special Judge」标签。
 export function isInteractiveProblem(p) {
   return isInteractiveTag(p) && isSpecialJudgeProblem(p);
 }

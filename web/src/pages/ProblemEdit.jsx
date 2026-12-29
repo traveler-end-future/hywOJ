@@ -250,6 +250,9 @@ export default function ProblemEdit() {
             <br />
             交互题：需要同时勾选「交互题」与「Special Judge」标签，并在「测试数据」页配置 checker.cpp（testlib 交互器）与 interactive_lib.cpp（选手交互库）；
             评测时交互库预包含在选手源码之前一起编译，交互器与选手程序通过标准输入输出实时交互。交互题仅支持 C++14 提交。
+            <br />
+            通信题：勾选「通信题」与「Special Judge」标签（同样配置 checker.cpp 与 interactive_lib.cpp，可将洛谷式通信库粘贴到交互库中）；
+            选手进程允许 fork 子进程（各角色按先后顺序运行，兼容先后评测 / 单核），测试点按先后顺序逐个评测。
           </p>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={!!form.allow_solution} onChange={e => setForm(f => ({ ...f, allow_solution: e.target.checked }))} />
