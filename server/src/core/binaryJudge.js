@@ -57,7 +57,9 @@ export function resolveBinarySettings(current, patch = {}) {
 }
 
 // 测试点输入规模：用输入文本的 UTF-8 字节数作为“数据量级”的客观代理（无需人工标注）。
+// 惰性测试点对象会提供 inputBytes（stat 大小），避免为了量大小读入整个输入文件撑爆内存。
 export function caseInputSize(c) {
+  if (c && Number.isFinite(c.inputBytes) && c.inputBytes >= 0) return c.inputBytes;
   return Buffer.byteLength(String((c && c[0]) ?? ''), 'utf8');
 }
 

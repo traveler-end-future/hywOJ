@@ -168,6 +168,20 @@ export function readCase(pid, seq, ext = 'in') {
   try { return { text: fs.readFileSync(p, 'utf8'), size: fs.statSync(p).size }; } catch { return { text: '', size: 0 }; }
 }
 
+// 题目全部正式测试点（in + out）的数据量（字节），只 stat 不读取内容。
+// 用于判断能否把整题测试数据打包发给远程评测节点，避免大题目一次性读入/序列化导致主站内存溢出。
+export function caseDataBytes(pid, includeSamples = false) {
+  const { cfg } = loadCaseCfg(pid);
+  let total = 0;
+  for (const t of cfg) {
+    if (!t || (!includeSamples && t.is_sample)) continue;
+    for (const ext of ['in', 'out']) {
+      try { total += fs.statSync(path.join(problemDir(pid), 'data', `${t.seq}.${ext}`)).size; } catch { /* ignore */ }
+    }
+  }
+  return total;
+}
+
 export function getProblemLock(pid) {
   const row = db.prepare('SELECT locked,locked_by,locked_at,owner_uid,source_team_id FROM problems WHERE id=?').get(intOr(pid));
   if (!row) return { locked: false, by: 0, at: '', owner_uid: 0, source_team_id: 0 };

@@ -4,7 +4,7 @@ import { db, logSandbox } from '../db.js';
 import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
-import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker, isInteractiveTag, isCommunicationTag, readInteractiveLib } from './problems.js';
+import { readProblemText, loadCaseCfg, readCase, caseCount, caseDataBytes, problemDir, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker, isInteractiveTag, isCommunicationTag, readInteractiveLib } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
@@ -180,14 +180,34 @@ export function submit(user, data, ip = '') {
   return sid;
 }
 
+// 测试点输入输出按需读取（惰性 getter）：大题目（数十~数百 MB 数据）如果评测开始时
+// 一次性把所有测试点读成字符串保存在内存里，会直接打爆 V8 堆导致主站 OOM 重启循环。
+// 这里数组前两项是 getter，每次实际用到（单个测试点评测、二分大小计算）时才读盘，
+// 用完即可被 GC 回收；元数据（时限/内存/分值/子任务）保持普通值，调度与进度结构照常使用。
 function casesOf(pid) {
   const { cfg } = loadCaseCfg(pid);
-  return cfg.filter(t => !t.is_sample).map(t => [
-    readCase(pid, t.seq, 'in').text, readCase(pid, t.seq, 'out').text,
-    t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
-    String(t.subtask || '').trim(),
-  ]);
+  return cfg.filter(t => !t.is_sample).map(t => {
+    const c = [undefined, undefined, t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
+      String(t.subtask || '').trim()];
+    Object.defineProperty(c, 0, { enumerable: true, get() { return readCase(pid, t.seq, 'in').text; } });
+    Object.defineProperty(c, 1, { enumerable: true, get() { return readCase(pid, t.seq, 'out').text; } });
+    // 非枚举的输入字节数（stat 得到），供二分评测排序时避免为了量大小而读入整个输入文件。
+    Object.defineProperty(c, 'inputBytes', {
+      enumerable: false,
+      get() {
+        for (const ext of ['in']) {
+          try { return fs.statSync(path.join(problemDir(pid), 'data', `${t.seq}.${ext}`)).size; } catch { /* ignore */ }
+        }
+        return 0;
+      },
+    });
+    return c;
+  });
 }
+
+// 远程评测节点需要把全部测试点随请求体发送；超过该数据量的题目直接走本机逐点读取评测，
+// 避免在内存里构造几百 MB 的 JSON / gzip 缓冲。
+const REMOTE_CASES_MAX_BYTES = 8 * 1024 * 1024;
 
 // 评测进度对象（写入 submissions.detail，前端据 detail_obj.judging 识别）：
 // 先给出全部测试点与子任务结构，评测过程中再逐步补入已完成的 results；
@@ -243,6 +263,7 @@ async function runJob(job) {
   let genInfo = null;
   let prepareError = '';
   let pRow = null;
+  let casesBytes = 0;
   try {
     pRow = db.prepare('SELECT tags,data_mode,binary_judge,binary_threshold FROM problems WHERE id=?').get(job.pid);
     // 子任务配置（是否捆绑、依赖）在每次评测时读取题目当前 config.json。
@@ -255,8 +276,10 @@ async function runJob(job) {
       const built = await generateCases(job.pid, baseSeed, job);
       cases = built.cases;
       genInfo = { mode: 'generated', base_seed: baseSeed, points: built.cases.length };
-    } else if (!cases) {
-      cases = casesOf(job.pid);
+    } else {
+      // 只 stat 计算整题测试数据量，判断是否可以整包发给远程节点；不读取文件内容。
+      try { casesBytes = caseDataBytes(job.pid); } catch { casesBytes = 0; }
+      if (!cases) cases = casesOf(job.pid);
     }
   } catch (e) {
     prepareError = e instanceof Error ? e.message : String(e);
@@ -299,8 +322,9 @@ async function runJob(job) {
   const language = String(job.language || job.lang || '');
   try {
     let result = null;
-    if (hasEnabledJudgeNodes()) {
+    if (hasEnabledJudgeNodes() && casesBytes <= REMOTE_CASES_MAX_BYTES) {
       // 远程优先：发送前先探测节点健康，异常自动换下一台；全部失败返回 null 回退本机。
+      // 测试数据总量超过 REMOTE_CASES_MAX_BYTES 的题目不走远程（见 casesOf / 常量说明）。
       result = await runRemoteJob(job, cases, { isCancelled: () => cancelSet.has(job.sid) });
     }
     if (!result) {
