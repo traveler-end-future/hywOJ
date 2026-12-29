@@ -236,6 +236,148 @@ export function run(cmd, options = {}) {
   });
 }
 
+// 交互题：同时运行两个沙箱进程（交互器 checker 与选手程序），通过管道双向连接：
+//   a.stdout -> b.stdin（交互器发给选手的输入）
+//   b.stdout -> a.stdin（选手发给交互器的输出）
+// 两个进程使用各自独立的 workdir（选手侧只挂载可执行文件，看不到测试点输入文件）。
+// a/b 参数：{ cmd, options: { workdir, writable?, token?, guard?, extraEnv?, memBytes? } }。
+// 返回 { a, b, elapsed, wall, timedOut, flowExceeded, error }，a/b 各含
+// { returncode, stderr, cpu_ms, memory_peak, memory_exceeded, error, exitAt, killed, closed }。
+export function runInteractive(a, b, options = {}) {
+  const {
+    timeout = 10, maxFlow = 256 * 1024 * 1024, maxErr = 1024 * 1024,
+  } = options;
+  const start = Date.now();
+  const sides = [a, b].map(side => {
+    const o = side.options || {};
+    const memBytes = Number(o.memBytes) || 0;
+    const mergedEnv = o.guard && RUNNER ? { ...runnerEnv({ timeout, memBytes }), ...(o.extraEnv || {}) } : (o.extraEnv || {});
+    const argv = wrap(side.cmd, o.workdir, {
+      writable: !!o.writable, token: String(o.token || ''), guard: !!o.guard, extraEnv: mergedEnv,
+    });
+    return {
+      argv, workdir: o.workdir, memBytes, child: null, pid: 0,
+      res: {
+        returncode: -1, stderr: Buffer.alloc(0), cpu_ms: 0, memory_peak: 0,
+        memory_exceeded: false, error: '', exitAt: 0, killed: false, closed: false,
+      },
+    };
+  });
+  const [sa, sb] = sides;
+  const result = {
+    a: sa.res, b: sb.res, elapsed: 0, wall: 0, timedOut: false, flowExceeded: false, error: '',
+  };
+  return new Promise(resolve => {
+    let done = false;
+    let timer = null; let sampler = null; let graceTimer = null;
+    let flow = 0;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (sampler) clearInterval(sampler);
+      if (graceTimer) clearTimeout(graceTimer);
+      result.elapsed = Date.now() - start;
+      result.wall = result.elapsed;
+      resolve(result);
+    };
+    const killSide = s => {
+      if (!s || !s.pid || s.res.closed) return;
+      s.res.killed = true;
+      try { killTree(s.pid); } catch { /* ignore */ }
+    };
+    const killAll = () => { killSide(sa); killSide(sb); };
+    const onExit = idx => {
+      const s = sides[idx];
+      if (s.res.closed) return;
+      s.res.closed = true;
+      s.res.exitAt = Date.now();
+      const other = sides[1 - idx];
+      if (other.child?.stdin && !other.child.stdin.writableEnded) {
+        try { other.child.stdin.end(); } catch { /* ignore */ }
+      }
+      if (graceTimer) clearTimeout(graceTimer);
+      if (idx === 0) {
+        // 交互器已给出结论：选手即使忽略 EOF 也不应拖到整体超时，短暂等待后强制结束。
+        graceTimer = setTimeout(() => { killSide(sb); finish(); }, 400);
+      } else {
+        // 选手已退出（正常或崩溃）：等待交互器读到 EOF 给出结论。
+        graceTimer = setTimeout(() => { killSide(sa); finish(); }, 1000);
+      }
+      if (graceTimer.unref) graceTimer.unref();
+      if (sa.res.closed && sb.res.closed) finish();
+    };
+    try {
+      for (let i = 0; i < 2; i++) {
+        const s = sides[i];
+        const child = spawn(s.argv[0], s.argv.slice(1), {
+          cwd: s.workdir, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+          detached: IS_LINUX,
+          env: { ...process.env, PYTHONUNBUFFERED: '1' },
+        });
+        s.child = child; s.pid = child.pid || 0;
+        child.on('error', e => {
+          s.res.error = String(e);
+          if (!s.res.closed) { s.res.closed = true; s.res.exitAt = Date.now(); }
+          killSide(sides[1 - i]);
+          finish();
+        });
+        child.on('close', code => { s.res.returncode = code ?? -1; onExit(i); });
+        child.stdin.on('error', () => { /* broken pipe */ });
+        child.stderr.on('data', d => {
+          if (s.res.stderr.length < maxErr) s.res.stderr = Buffer.concat([s.res.stderr, d]);
+        });
+      }
+    } catch (e) {
+      result.error = String(e);
+      killAll();
+      finish();
+      return;
+    }
+    // 双向管道：任一侧关闭时 pipe 会自动结束对侧 stdin。
+    for (const [srcIdx, dstIdx] of [[0, 1], [1, 0]]) {
+      const src = sides[srcIdx].child.stdout;
+      const dst = sides[dstIdx].child.stdin;
+      src.on('error', () => {});
+      dst.on('error', () => {});
+      src.on('data', d => {
+        flow += d.length;
+        if (flow > maxFlow) {
+          result.flowExceeded = true;
+          killAll();
+          finish();
+        }
+      });
+      src.pipe(dst);
+    }
+    timer = setTimeout(() => {
+      result.timedOut = true;
+      killAll();
+      finish();
+    }, Math.max(100, timeout * 1000));
+    if (timer.unref) timer.unref();
+    if (IS_LINUX) {
+      sampler = setInterval(() => {
+        for (const s of sides) {
+          if (!s.pid || s.res.closed) continue;
+          const pids = findDescendants(s.pid);
+          let peak = 0; let cpu = 0;
+          for (const pid of pids) { peak = Math.max(peak, procPeakKb(pid)); cpu += procCpuMs(pid); }
+          s.res.memory_peak = Math.max(s.res.memory_peak, peak * 1024);
+          s.res.cpu_ms = Math.max(s.res.cpu_ms, cpu);
+          if (s.memBytes > 0 && peak * 1024 >= s.memBytes) {
+            s.res.memory_exceeded = true;
+            killAll();
+            finish();
+            return;
+          }
+        }
+      }, 8);
+      if (sampler.unref) sampler.unref();
+    }
+  });
+}
+
 export function logAnomaly(kind, job = {}, phase = 'run', detail = '', extra = {}) {
   const rec = { kind, phase, detail, sid: job.sid || 0, uid: job.uid || 0, username: job.username || '', lang: job.lang || '', ...extra };
   resultLog.push(rec);

@@ -4,7 +4,7 @@ import { db, logSandbox } from '../db.js';
 import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
-import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker } from './problems.js';
+import { readProblemText, loadCaseCfg, readCase, caseCount, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker, isInteractiveTag, readInteractiveLib } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
@@ -274,6 +274,9 @@ async function runJob(job) {
   // Special Judge：仅当题目勾选了「Special Judge」标签时启用并读取 checker.cpp。
   job.specialJudge = isSpecialJudgeProblem(pRow || {});
   job.checker = job.specialJudge ? readChecker(job.pid) : '';
+  // 交互题：勾选「交互题」标签时启用（评测还要求同时勾选 Special Judge 并配置 checker.cpp 与 interactive_lib.cpp）。
+  job.interactive = isInteractiveTag(pRow || {});
+  job.interactiveLib = job.interactive ? readInteractiveLib(job.pid) : '';
   // 评测进度：先把全部测试点结构写入 detail，评测中逐步追加已完成的测试点结果。
   // 远程评测节点一次性返回全部结果，期间保持只有结构（全部显示评测中）；本机评测逐点更新。
   const progressBase = buildProgressDetail({ cases, subtasks: job.subtasks, gen: genInfo });

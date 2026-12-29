@@ -35,6 +35,10 @@ export default function ProblemCases() {
   const [checkerSource, setCheckerSource] = useState('');
   const [checkerExists, setCheckerExists] = useState(false);
   const [checkerBusy, setCheckerBusy] = useState(false);
+  const [interactive, setInteractive] = useState(false);
+  const [libSource, setLibSource] = useState('');
+  const [libExists, setLibExists] = useState(false);
+  const [libBusy, setLibBusy] = useState(false);
 
   const [gen, setGen] = useState({ language: 'cpp14', source: '' });
   const [genSaving, setGenSaving] = useState(false);
@@ -66,12 +70,20 @@ export default function ProblemCases() {
       const mode = r.data_mode === 'generated' ? 'generated' : 'static';
       setDataMode(mode);
       setSpecialJudge(!!r.special_judge);
+      setInteractive(!!r.interactive);
       try {
         const c = await get(`/problems/${pid}/checker`);
         setSpecialJudge(!!c.special_judge);
         setCheckerExists(!!c.exists);
         setCheckerSource(c.source || '');
       } catch (e) { /* checker 配置读取失败不阻塞测试点列表 */ }
+      try {
+        const lib = await get(`/problems/${pid}/interactive-lib`);
+        setInteractive(!!lib.interactive);
+        setSpecialJudge(!!lib.special_judge);
+        setLibExists(!!lib.exists);
+        setLibSource(lib.source || '');
+      } catch (e) { /* 交互库配置读取失败不阻塞测试点列表 */ }
       if (mode === 'generated') {
         try {
           const g = await get(`/problems/${pid}/gen`);
@@ -199,10 +211,47 @@ export default function ProblemCases() {
     finally { setCheckerBusy(false); }
   }
 
+  async function readLibFile(e) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (f.size > 512 * 1024) { toast('interactive_lib.cpp 不能超过 512KB', 'error'); return; }
+    const text = decodeTextBytes(new Uint8Array(await f.arrayBuffer()));
+    setLibSource(text);
+    setLibExists(true);
+    toast('已载入 interactive_lib.cpp，点击「保存交互库」写入', 'success');
+  }
+
+  async function saveLib() {
+    if (!interactive) { toast('请先在题目编辑的标签中勾选「交互题」标签', 'error'); return; }
+    if (!specialJudge) { toast('交互题需要同时勾选「交互题」和「Special Judge」标签', 'error'); return; }
+    if (!libSource.trim()) { toast('请填写 interactive_lib.cpp 源码', 'error'); return; }
+    setLibBusy(true);
+    try {
+      await put(`/problems/${pid}/interactive-lib`, { source: libSource });
+      setLibExists(true);
+      toast('interactive_lib.cpp 已保存', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setLibBusy(false); }
+  }
+
+  async function deleteLib() {
+    const okConfirm = await appConfirm('删除题目当前的 interactive_lib.cpp？删除后交互题将无法评测，直到重新上传。', { title: '删除交互库', danger: true, confirmText: '删除' });
+    if (!okConfirm) return;
+    setLibBusy(true);
+    try {
+      await del(`/problems/${pid}/interactive-lib`);
+      setLibExists(false);
+      setLibSource('');
+      toast('已删除 interactive_lib.cpp', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setLibBusy(false); }
+  }
+
   async function importZip() {
     if (!zipFile) { toast('请先选择 ZIP 压缩包', 'error'); return; }
     const okConfirm = await appConfirm(
-      `导入「${zipFile.name}」会替换所有正式测试点（样例保留）${specialJudge ? '；若压缩包内包含 checker.cpp 会自动保存为 Special Judge 校验器' : ''}。确定继续？`,
+      `导入「${zipFile.name}」会替换所有正式测试点（样例保留）${specialJudge ? '；若压缩包内包含 checker.cpp 会自动保存为 Special Judge 校验器' : ''}${interactive && specialJudge ? '；若压缩包内包含 interactive_lib.cpp 会自动保存为交互库' : ''}。确定继续？`,
       { title: 'ZIP 批量导入', confirmText: '开始导入' },
     );
     if (!okConfirm) return;
@@ -219,8 +268,12 @@ export default function ProblemCases() {
         });
       }
       const r = await post('/upload/finish', { token: begin.token, pid: Number(pid) });
-      if (r.checker_only) toast('已自动导入 checker.cpp（压缩包内未包含测试点数据）', 'success');
-      else toast(`导入完成：${r.cases || 0} 个测试点${r.checker ? '，已自动保存 checker.cpp' : ''}`, 'success');
+      const saved = [r.checker && 'checker.cpp', r.interactive_lib && 'interactive_lib.cpp'].filter(Boolean);
+      if (!r.cases) {
+        toast(saved.length ? `已自动导入 ${saved.join(' 与 ')}（压缩包内未包含测试点数据）` : '导入完成', 'success');
+      } else {
+        toast(`导入完成：${r.cases || 0} 个测试点${saved.length ? `，已自动保存 ${saved.join('、')}` : ''}`, 'success');
+      }
       setZipFile(null);
       load();
     } catch (e) { toast(e.message, 'error'); }
@@ -529,11 +582,38 @@ export default function ProblemCases() {
       </>}
     </Card>
 
+    <Card title="交互题交互库（interactive_lib.cpp）" extra={<span className={`tag ${!interactive ? 'grey' : !specialJudge ? 'orange' : libExists ? 'green' : 'orange'}`}>{!interactive ? '未启用' : !specialJudge ? '需同时勾选 Special Judge' : libExists ? '已配置' : '未配置'}</span>}>
+      {!interactive ? <p className="meta" style={{ marginTop: 0 }}>
+        交互题需要先在 <Link to={`/problem/${pid}/edit`} target="_blank" rel="noreferrer">编辑题面</Link> 的标签中同时勾选「交互题」和「Special Judge」标签，才能写入 interactive_lib.cpp 与 checker.cpp。
+      </p> : !specialJudge ? <p className="meta" style={{ marginTop: 0 }}>
+        已勾选「交互题」标签，还需要同时勾选「Special Judge」标签，才能配置 checker.cpp（testlib 交互器）与 interactive_lib.cpp（选手交互库）。
+      </p> : <>
+        <p className="meta" style={{ marginTop: 0 }}>
+          交互题：同时勾选「交互题」与「Special Judge」，并配置 checker.cpp（使用 testlib 的 <code>registerInteraction</code> 作为交互器）与 interactive_lib.cpp（选手交互库）。
+          评测时交互库会预包含在选手源码之前一起编译，交互器与选手程序通过标准输入输出实时交互；交互题仅支持 C++14 提交。
+        </p>
+        <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginBottom: 10 }}>
+          <input type="file" accept=".cpp,.cc,.cxx,.txt" onChange={readLibFile} />
+          {libExists && <span className="meta">当前已配置 interactive_lib.cpp（{Math.max(1, Math.round(new Blob([libSource || '']).size / 1024))} KB）</span>}
+        </div>
+        <label className="field"><span>interactive_lib.cpp 源码</span>
+          <textarea className="input" value={libSource} onChange={e => setLibSource(e.target.value)}
+            style={{ ...MONO, minHeight: 220 }} spellCheck={false}
+            placeholder={'// 提供给选手代码调用的交互库（会预包含在选手源码之前）\n#include <bits/stdc++.h>\nusing namespace std;\n\nint ask(int x) {\n    cout << x << endl;\n    int r; cin >> r;\n    return r;\n}'} />
+        </label>
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+          {libExists && <button className="btn danger" disabled={libBusy} onClick={deleteLib}>删除交互库</button>}
+          <button className="btn primary" disabled={libBusy} onClick={saveLib}>{libBusy ? '保存中…' : '保存交互库'}</button>
+        </div>
+      </>}
+    </Card>
+
     {dataMode === 'static' && <Card title="ZIP 批量导入">
       <p className="meta" style={{ marginTop: 0 }}>
         按同名配对测试点，例如 <code>1.in</code> 与 <code>1.out</code> 或 <code>sample.in</code> 与 <code>sample.ans</code>；
         输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留。
         {specialJudge ? ' 压缩包内的 checker.cpp 会被自动识别并保存（也可只上传包含 checker.cpp 的压缩包来单独更新校验器）。' : ' 压缩包内若包含 checker.cpp，需先在编辑题面勾选「Special Judge」标签才能导入。'}
+        {interactive && specialJudge ? ' 压缩包内的 interactive_lib.cpp 也会被自动识别并保存。' : interactive ? ' 已勾选「交互题」但未勾选「Special Judge」，ZIP 内的 interactive_lib.cpp 需两标签同时勾选后才能导入。' : ''}
       </p>
       <div className="row wrap" style={{ gap: 8 }}>
         <input type="file" accept=".zip" onChange={e => setZipFile(e.target.files?.[0] || null)} />

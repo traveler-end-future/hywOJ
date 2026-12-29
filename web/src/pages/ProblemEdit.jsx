@@ -247,6 +247,9 @@ export default function ProblemEdit() {
           <p className="meta" style={{ marginTop: 0 }}>
             Special Judge：在标签中勾选「Special Judge」后，可在「测试数据」页写入 checker.cpp，ZIP 导入时也会自动识别并提取压缩包内的 checker.cpp；
             评测按洛谷 testlib 格式（g++ -fno-asm -std=c++14 -O2，checker &lt;输入&gt; &lt;选手输出&gt; &lt;标准答案&gt;）运行校验器。
+            <br />
+            交互题：需要同时勾选「交互题」与「Special Judge」标签，并在「测试数据」页配置 checker.cpp（testlib 交互器）与 interactive_lib.cpp（选手交互库）；
+            评测时交互库预包含在选手源码之前一起编译，交互器与选手程序通过标准输入输出实时交互。交互题仅支持 C++14 提交。
           </p>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" checked={!!form.allow_solution} onChange={e => setForm(f => ({ ...f, allow_solution: e.target.checked }))} />

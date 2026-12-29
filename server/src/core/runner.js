@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE, RUN_DIR, JUDGE_WORKERS, LANGS, MB, ALLOW_UNSANDBOXED } from '../config.js';
 import { intOr } from '../util.js';
-import { run as sandboxRun, ENABLED, IS_LINUX, sandboxReject, sessionEnd } from '../sandbox.js';
+import { run as sandboxRun, runInteractive, ENABLED, IS_LINUX, sandboxReject, sessionEnd } from '../sandbox.js';
 import { normalizeBinaryThreshold, runBinaryProbePlan } from './binaryJudge.js';
 import { buildSubtaskPlan, runWithSubtasks } from './subtasks.js';
 
@@ -172,9 +172,16 @@ export async function compile(lang, code, workdir, job = {}) {
     const [safe, reason] = checkCodeSafety(code, lang);
     if (!safe) return [false, reason, null];
   }
+  let source = String(code);
+  if (job.interactiveLib) {
+    // 交互题：交互库像洛谷一样预包含在选手源码之前，选手代码可直接调用交互库中的函数；仅支持 C++14。
+    if (lang !== 'cpp14') return [false, '交互题仅支持使用 C++14 语言提交', null];
+    fs.writeFileSync(path.join(workdir, 'interactive_lib.cpp'), String(job.interactiveLib), 'utf8');
+    source = '#include "interactive_lib.cpp"\n' + source;
+  }
   const ext = LANGS[lang]?.ext || 'txt';
   const file = path.join(workdir, `main.${ext}`);
-  fs.writeFileSync(file, String(code), 'utf8');
+  fs.writeFileSync(file, source, 'utf8');
   const cpp = gppPath();
   const py = process.env.HYWOJ_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const cqq = process.env.HYWOJ_CQQ || path.join(BASE, 'toolchain', process.platform === 'win32' ? '++g.exe' : '++g');
@@ -208,6 +215,68 @@ function mleText(peak, limit) {
   return `运行内存 ${peak ? (peak / MB).toFixed(1) + ' MB' : '超过限制'}，题目上限 ${(limit / MB).toFixed(1)} MB。`;
 }
 
+// 交互题单测试点：同时启动交互器（checker.cpp，registerInteraction）与选手程序，
+// 通过 stdin/stdout 管道双向实时交互；判定仍按 testlib 退出码（_ok / _wa / _points 等）。
+async function judgeInteractiveCase({ checkerCmd, runCmd, index, input, workdir, tl, mem, sc, sid }) {
+  const i = index;
+  const inFile = `hy_${i}.in`;
+  const outFile = `/tmp/hy_${i}.out`; // 容器内 /tmp 为独立 tmpfs，可写且不与选手沙箱共享
+  const base = { case: i + 1, runtime: 0, memory: 0, limit_ms: tl, limit_mem: mem, interactive: true, spj: true };
+  try {
+    fs.writeFileSync(path.join(workdir, inFile), input, 'utf8');
+  } catch (e) {
+    return { ...base, status: 'RE', score: 0, detail: `交互题输入文件写入失败：${e && e.message ? e.message : e}` };
+  }
+  const playDir = path.dirname(runCmd[0]);
+  let pair;
+  try {
+    pair = await runInteractive(
+      { cmd: [checkerCmd, inFile, outFile], options: { workdir, token: String(sid || ''), guard: true, memBytes: Math.max(mem, 256 * MB) } },
+      { cmd: runCmd, options: { workdir: playDir, token: String(sid || ''), guard: true, memBytes: mem } },
+      { timeout: Math.max(1, tl / 1000 * 1.5 + 0.5) },
+    );
+  } finally {
+    try { fs.unlinkSync(path.join(workdir, inFile)); } catch { /* ignore */ }
+  }
+  const cr = pair.a; const pr = pair.b;
+  base.runtime = Math.max(0, Math.round(pair.wall || pair.elapsed || 0));
+  base.memory = pr.memory_peak || 0;
+  if (pair.error) return { ...base, status: 'RE', score: 0, detail: `交互评测启动失败：${pair.error}` };
+  if (pair.timedOut) return { ...base, status: 'TLE', score: 0 };
+  if (pair.flowExceeded) return { ...base, status: 'OLE', score: 0, detail: '交互输入输出总量超过上限，判为 OLE。' };
+  if (cr.error) return { ...base, status: 'RE', score: 0, detail: `交互器启动失败：${cr.error}` };
+  if (cr.memory_exceeded) return { ...base, status: 'RE', score: 0, detail: '交互器内存超限，请检查题目 checker.cpp 配置。' };
+  if (pr.memory_exceeded || (pr.returncode !== 0 && pr.memory_peak > 0 && pr.memory_peak >= mem * 0.85)) {
+    return { ...base, status: 'MLE', score: 0, detail: mleText(pr.memory_peak || 0, mem) };
+  }
+  if ((Number(pr.cpu_ms) || 0) > tl) return { ...base, status: 'TLE', score: 0 };
+  // 选手先于交互器异常退出（崩溃/非零退出）时判 RE；若交互器已先给出判定再关闭管道导致选手非零退出，则按交互器判定。
+  const playerEndedFirst = !!pr.exitAt && (!cr.exitAt || pr.exitAt < cr.exitAt);
+  if (playerEndedFirst && pr.returncode !== 0 && !pr.killed) {
+    const err = decode(pr.stderr).trim().slice(0, 800);
+    const note = rcNote(pr.returncode);
+    return { ...base, status: 'RE', score: 0, stderr: note ? `${err}\n${note}`.trim() : err, returncode: pr.returncode };
+  }
+  const verdict = parseTestlibExit(cr.returncode, decode(cr.stderr));
+  if (verdict.status === 'AC') {
+    return { ...base, status: 'AC', score: sc, ...(verdict.message ? { detail: verdict.message.slice(0, 300) } : {}) };
+  }
+  if (verdict.status === 'PC') {
+    const ratio = Number(verdict.ratio) || 0;
+    const earned = sc > 0 ? Math.round(sc * ratio) : 0;
+    return { ...base, status: 'PC', score: earned, ratio,
+      detail: verdict.message ? verdict.message.slice(0, 300) : `交互器给出部分分 ${Math.round(ratio * 100)}%` };
+  }
+  if (verdict.status === 'WA') {
+    const prefix = verdict.format ? '交互输出格式错误' : '答案错误';
+    return { ...base, status: 'WA', score: 0, detail: verdict.message ? `${prefix}：${verdict.message}`.slice(0, 300) : `交互器判定为${prefix}` };
+  }
+  if (verdict.checkerFail) {
+    return { ...base, status: 'RE', score: 0, detail: `交互器异常（_fail）：${(verdict.message || '无错误信息').slice(0, 300)}` };
+  }
+  return { ...base, status: 'RE', score: 0, detail: `交互器异常退出（退出码 ${cr.returncode}）：${(verdict.message || '无错误信息').slice(0, 300)}` };
+}
+
 export async function judgeCode(code, lang, cases, scoring = 'average', job = {}) {
   const sid = intOr(job.sid);
   if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
@@ -220,6 +289,15 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
   try {
     // Special Judge：题目勾选了 Special Judge 标签（或远程载荷带 checker）时先编译 checker.cpp。
     const useSpj = !!job.specialJudge || String(job.checker || '').trim() !== '';
+    const interactive = !!job.interactive;
+    if (interactive && !useSpj) {
+      return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
+        detail: '本题勾选了「交互题」标签，还需要同时勾选「Special Judge」标签并配置 checker.cpp 与 interactive_lib.cpp 才能评测。' };
+    }
+    if (interactive && !String(job.interactiveLib || '').trim()) {
+      return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
+        detail: '本题是交互题，但尚未配置 interactive_lib.cpp，无法评测。' };
+    }
     let checkerCmd = null;
     if (useSpj) {
       const src = String(job.checker || '');
@@ -234,9 +312,24 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       checkerCmd = ccmd?.[0] || null;
       if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
     }
-    const [ok, msg, runCmd] = await compile(lang, code, workdir, { ...job, onlineJudge: true });
+    const [ok, msg, runCmdRaw] = await compile(lang, code, workdir, { ...job, onlineJudge: true });
     if (!ok) return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'CE', score: 0, runtime: 0, detail: String(msg).split(workdir).join('') };
     if (sid && cancelSet.has(sid)) return { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
+    let runCmd = runCmdRaw;
+    if (interactive) {
+      // 交互题：选手程序放入独立的只读沙箱目录，仅挂载可执行文件，看不到 checker 与测试点输入文件。
+      const playDir = path.join(workdir, 'play');
+      try {
+        fs.mkdirSync(playDir, { recursive: true });
+        const playerBin = path.join(playDir, 'main');
+        fs.copyFileSync(runCmd[0], playerBin);
+        fs.chmodSync(playerBin, 0o755);
+        runCmd = [playerBin, ...runCmd.slice(1)];
+      } catch (e) {
+        return { status: sid && cancelSet.has(sid) ? 'CANCELLED' : 'RE', score: 0, runtime: 0,
+          detail: `交互题运行环境准备失败：${e && e.message ? e.message : e}` };
+      }
+    }
     // 单个提交内部并行跑测试点的数量；远程节点可通过 job.case_workers 避免与作业并发叠加过载。
     const caseWorkers = Math.min(intOr(job.case_workers) || JUDGE_WORKERS, Math.max(1, cases.length));
     let firstAbort = null;
@@ -260,7 +353,7 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     // 子任务规则（捆绑/依赖跳过）与二分外推互相冲突，此处以子任务规则优先。
     const subtaskPlan = buildSubtaskPlan(cases, job.subtasks);
     let binary = null;
-    if (job.binary && job.binary.enabled && !subtaskPlan.active) {
+    if (job.binary && job.binary.enabled && !subtaskPlan.active && !interactive) {
       const th = normalizeBinaryThreshold(job.binary.threshold);
       if (th !== null) binary = { threshold: th };
     }
@@ -273,6 +366,11 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
       const wall = Math.max(0.5, tl / 1000 * (probe && binary ? Math.max(1.5, binary.threshold) : 1.5) + 0.5);
       const t0 = Date.now();
       try {
+        if (interactive) {
+          const ir = await judgeInteractiveCase({ checkerCmd, runCmd, index: i, input, workdir, tl, mem, sc, sid });
+          if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return null; }
+          return ir;
+        }
         const r = await sandboxRun(runCmd, { workdir, stdinData: input, timeout: wall, memBytes: mem, token: String(sid || ''), guard: true });
         if (sid && cancelSet.has(sid)) { firstAbort = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' }; return null; }
         // wall 超时是正常的 TLE 判定来源，不是沙箱异常；其余异常才中止。

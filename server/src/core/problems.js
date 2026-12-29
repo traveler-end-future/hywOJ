@@ -51,6 +51,40 @@ export function deleteChecker(pid) {
   return true;
 }
 
+// 题目是否勾选了「交互题」标签（兼容 Interactive）。
+export function isInteractiveTag(p) {
+  const tags = typeof p === 'string' ? p : (p?.tags || '');
+  return String(tags).split(/[,，]/).map(s => s.trim())
+    .some(t => /^(?:交互题|interactive)$/i.test(t));
+}
+// 交互题需要同时勾选「交互题」与「Special Judge」标签。
+export function isInteractiveProblem(p) {
+  return isInteractiveTag(p) && isSpecialJudgeProblem(p);
+}
+
+export const INTERACTIVE_LIB_MAX_BYTES = 512 * 1024;
+export function interactiveLibPath(pid) { return path.join(problemDir(pid), 'interactive_lib.cpp'); }
+export function interactiveLibExists(pid) {
+  try { return fs.statSync(interactiveLibPath(pid)).isFile(); } catch { return false; }
+}
+export function readInteractiveLib(pid) {
+  try { return fs.readFileSync(interactiveLibPath(pid), 'utf8'); } catch { return ''; }
+}
+export function saveInteractiveLib(pid, source) {
+  const s = String(source ?? '');
+  if (!s.trim()) throw new ValueError('interactive_lib.cpp 源码不能为空');
+  const size = Buffer.byteLength(s, 'utf8');
+  if (size > INTERACTIVE_LIB_MAX_BYTES) throw new ValueError('interactive_lib.cpp 过大（最多 512KB）');
+  const file = interactiveLibPath(pid);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, s, 'utf8');
+  return { size };
+}
+export function deleteInteractiveLib(pid) {
+  try { fs.rmSync(interactiveLibPath(pid), { force: true }); } catch { /* ignore */ }
+  return true;
+}
+
 export function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }

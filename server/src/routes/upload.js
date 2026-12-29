@@ -4,7 +4,7 @@ import AdmZip from 'adm-zip';
 import { ok, fail, needLogin, parseId } from './router.js';
 import { UPLOAD_DIR, MAX_UPLOAD_BYTES, IMPORT_MAX_UPLOAD_BYTES, PROBLEMS_DIR, MB } from '../config.js';
 import { randomToken, nowStr } from '../util.js';
-import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES } from '../core/problems.js';
+import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES, isInteractiveTag, saveInteractiveLib, INTERACTIVE_LIB_MAX_BYTES } from '../core/problems.js';
 import { decodeTextBytes } from '../core/textEncoding.js';
 import { db } from '../db.js';
 import { hasPerm } from '../auth.js';
@@ -38,18 +38,28 @@ export function naturalCompare(a, b) {
 //   foo.in + foo.out / foo.ans -> 一个测试点
 // 同时兼容旧的 1.in / 1.out 数字命名。输出 .out 优先于 .ans；
 // 找不到输出时留空，和旧导入行为一致。只取文件名，忽略目录层级。
-// 在压缩包内自动寻找 checker.cpp（不区分目录层级与文件名大小写），返回源码文本。
-export function extractCheckerSource(entries) {
+// 在压缩包内按文件名（不区分目录层级与大小写）查找源码文件并返回源码文本。
+function extractSourceByNames(entries, matchName) {
   for (const e of entries || []) {
     if (!e || e.isDirectory) continue;
     const name = path.posix.basename(String(e.entryName || '').replace(/\\/g, '/'));
-    if (name.toLowerCase() !== 'checker.cpp') continue;
+    if (!matchName(name.toLowerCase())) continue;
     const data = e.data ?? e.getData?.();
     if (!data) continue;
     // 兼容 UTF-8 / UTF-16 / GBK(GB18030) 中文注释，避免上传后乱码。
     return { found: true, source: decodeTextBytes(Buffer.from(data)).replace(/^\uFEFF/, '') };
   }
   return { found: false, source: '' };
+}
+
+// 在压缩包内自动寻找 checker.cpp。
+export function extractCheckerSource(entries) {
+  return extractSourceByNames(entries, name => name === 'checker.cpp');
+}
+
+// 在压缩包内自动寻找交互库 interactive_lib.cpp（兼容 .cc / .cxx）。
+export function extractInteractiveLibSource(entries) {
+  return extractSourceByNames(entries, name => name === 'interactive_lib.cpp' || name === 'interactive_lib.cc' || name === 'interactive_lib.cxx');
 }
 
 export function parseCaseFiles(entries) {
@@ -148,17 +158,30 @@ export function registerUploadRoutes(r) {
       catch { fail('压缩包格式错误或已损坏', 400); }
       const pairs = parseCaseFiles(entries);
       const checker = extractCheckerSource(entries);
+      const interactiveLib = extractInteractiveLibSource(entries);
       const specialJudge = isSpecialJudgeProblem(p);
+      const interactiveTag = isInteractiveTag(p);
       if (checker.found) {
         if (!specialJudge) fail('压缩包内包含 checker.cpp：请先在题目编辑的标签中勾选「Special Judge」标签后再导入', 400);
         if (!checker.source.trim()) fail('压缩包内的 checker.cpp 内容为空', 400);
         if (Buffer.byteLength(checker.source, 'utf8') > CHECKER_MAX_BYTES) fail('压缩包内的 checker.cpp 过大（最多 512KB）', 400);
       }
-      if (!pairs.length && !checker.found) fail('压缩包内没有找到测试点数据（需包含 .in/.out 或 .in/.ans 文件）', 400);
-      // 仅包含 checker.cpp 时只更新校验器，不清空现有测试数据。
+      if (interactiveLib.found) {
+        if (!interactiveTag) fail('压缩包内包含 interactive_lib.cpp：请先在题目编辑的标签中勾选「交互题」和「Special Judge」标签后再导入', 400);
+        if (!specialJudge) fail('压缩包内包含 interactive_lib.cpp：交互题需要同时勾选「交互题」和「Special Judge」标签后再导入', 400);
+        if (!interactiveLib.source.trim()) fail('压缩包内的 interactive_lib.cpp 内容为空', 400);
+        if (Buffer.byteLength(interactiveLib.source, 'utf8') > INTERACTIVE_LIB_MAX_BYTES) fail('压缩包内的 interactive_lib.cpp 过大（最多 512KB）', 400);
+      }
+      if (!pairs.length && !checker.found && !interactiveLib.found) fail('压缩包内没有找到测试点数据（需包含 .in/.out 或 .in/.ans 文件）', 400);
+      // 仅包含 checker.cpp / interactive_lib.cpp 时只更新对应文件，不清空现有测试数据。
       if (!pairs.length) {
-        saveChecker(pid, checker.source);
-        result = { cases: 0, checker: true, checker_only: true };
+        if (checker.found) saveChecker(pid, checker.source);
+        if (interactiveLib.found) saveInteractiveLib(pid, interactiveLib.source);
+        result = {
+          cases: 0, checker: checker.found, interactive_lib: interactiveLib.found,
+          checker_only: checker.found && !interactiveLib.found,
+          lib_only: interactiveLib.found && !checker.found,
+        };
       } else {
         const dir = path.join(problemDir(pid), 'data');
         fs.mkdirSync(dir, { recursive: true });
@@ -178,7 +201,8 @@ export function registerUploadRoutes(r) {
         // 导入会替换全部正式测试点，旧子任务配置随之失效。
         clearSubtaskCfg(pid);
         if (checker.found) saveChecker(pid, checker.source);
-        result = { cases: pairs.length, checker: checker.found };
+        if (interactiveLib.found) saveInteractiveLib(pid, interactiveLib.source);
+        result = { cases: pairs.length, checker: checker.found, interactive_lib: interactiveLib.found };
       }
     } else if (kind === 'attach') {
       const pid = parseInt(ctx.body.pid, 10);
