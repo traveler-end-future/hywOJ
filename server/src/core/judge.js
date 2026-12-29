@@ -306,7 +306,13 @@ async function runJob(job) {
       const release = await acquireLocalSlot();
       try {
         result = await judgeCode(job.code, language, cases, job.scoring || 'average',
-          { sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge, binary: job.binary, subtasks: job.subtasks, o2: !!job.o2, onProgress: writeProgress });
+          {
+            sid: job.sid, uid: job.uid, username: job.username, lang: language, rejudge: job.rejudge,
+            binary: job.binary, subtasks: job.subtasks, o2: !!job.o2,
+            specialJudge: !!job.specialJudge, checker: job.checker || '',
+            interactive: !!job.interactive, interactiveLib: job.interactiveLib || '',
+            onProgress: writeProgress,
+          });
       } finally { release(); }
     }
     if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {

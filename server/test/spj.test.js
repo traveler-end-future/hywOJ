@@ -6,9 +6,11 @@ import { Router } from '../src/routes/router.js';
 import { registerProblemRoutes } from '../src/routes/problems.js';
 import {
   createProblem, updateProblem, deleteProblem, problemDir,
-  isSpecialJudgeProblem, saveChecker, readChecker, checkerExists, deleteChecker, CHECKER_MAX_BYTES,
+  isSpecialJudgeProblem, saveChecker, readChecker, checkerExists, deleteChecker, addCase, CHECKER_MAX_BYTES,
 } from '../src/core/problems.js';
 import { parseTestlibExit } from '../src/core/runner.js';
+import { submit } from '../src/core/judge.js';
+import { ENABLED, IS_LINUX } from '../src/sandbox.js';
 import { parseCaseFiles, extractCheckerSource } from '../src/routes/upload.js';
 
 initDb();
@@ -17,6 +19,7 @@ const router = new Router();
 registerProblemRoutes(router);
 const tag = `spjtest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const created = [];
+const SANDBOX_OK = !IS_LINUX || ENABLED;
 
 function makeUser(name) {
   const info = db.prepare(`INSERT INTO users(username,nickname,salt,password_hash,perm_mask,is_admin)
@@ -38,6 +41,7 @@ test.after(() => {
     } catch { /* ignore */ }
     try { fs.rmSync(problemDir(pid), { recursive: true, force: true }); } catch { /* ignore */ }
   }
+  db.prepare('DELETE FROM submissions WHERE username LIKE ?').run(`${tag}_%`);
   db.prepare('DELETE FROM users WHERE username LIKE ?').run(`${tag}_%`);
 });
 
@@ -160,4 +164,38 @@ test('checker.cpp 读写与 Special Judge 标签门控', () => {
   assert.equal(readChecker(pid), '');
   // 直接函数删除不抛错
   deleteChecker(pid);
+});
+
+// 回归：runJob 本机回退必须把 Special Judge 的 checker 传给 judgeCode，
+// 否则会退化成普通逐行比对（提交 #86 在题目 #26 被误判 WA 即由此导致）。
+test('评测队列本机执行会启用 Special Judge（回归提交 #86）', { skip: !SANDBOX_OK }, async () => {
+  const owner = makeUser('run');
+  const pid = createProblem(owner, { title: `${tag} run`, description: 'desc', tags: 'Special Judge' });
+  created.push(pid);
+  addCase(pid, '1 1\n9\n', '0\n', { time_limit: 1000, memory_limit: 256 * 1024 * 1024, subtask: '1' });
+  const checker = [
+    '#include "testlib.h"',
+    'int main(int argc, char* argv[]) {',
+    '  registerTestlibCmd(argc, argv);',
+    '  inf.readInt(); inf.readInt(); inf.readToken();',
+    '  long long a = ans.readLong();',
+    '  long long b = ouf.readLong();',
+    '  ouf.readToken();',
+    '  if (a == b) quitf(_ok, "cost ok");',
+    '  quitf(_wa, "cost mismatch");',
+    '}',
+  ].join('\n');
+  saveChecker(pid, checker);
+  // 只输出代价与矩阵，与标准答案文件（仅一行代价）逐字不同，但应被 checker 判 AC。
+  const code = '#include <cstdio>\nint main(){int n,m,x;scanf("%d%d%d",&n,&m,&x);printf("0\\n9\\n");return 0;}';
+  const sid = submit(owner, { problem_id: pid, language: 'cpp14', code });
+  let row = null;
+  for (let i = 0; i < 240; i++) {
+    row = db.prepare('SELECT status,score,detail FROM submissions WHERE id=?').get(sid);
+    if (row.status !== 'PENDING' && row.status !== 'JUDGING') break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.equal(row.status, 'AC');
+  assert.equal(row.score, 100);
+  assert.match(String(row.detail), /"special_judge":true/);
 });
