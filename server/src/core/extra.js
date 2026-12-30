@@ -298,10 +298,34 @@ export function calcGuzhi(uid, save = true) {
   const achievement = 0;
   const items = { credit, community, contest, practice, achievement };
   for (const k of Object.keys(items)) items[k] = Math.max(0, Math.min(100, Math.round(items[k])));
-  const total = Object.values(items).reduce((a, b) => a + b, 0);
-  const detail = { uid, items, total, level: guzhiLevel(total), updated_at: nowStr() };
+  const computedTotal = Object.values(items).reduce((a, b) => a + b, 0);
+  // 超级管理员可手动设定用户咕值（guzhi_override >= 0）：此时展示/排名使用手动值，
+  // 自动计算值仍保留在 detail.computed_total 中；清除手动值（-1）后恢复自动计算。
+  const manualRaw = Number(u.guzhi_override);
+  const manual = Number.isFinite(manualRaw) && manualRaw >= 0;
+  const total = manual ? Math.round(manualRaw) : computedTotal;
+  const detail = { uid, items, total, ...(manual ? { manual: true, computed_total: computedTotal } : {}), level: guzhiLevel(total), updated_at: nowStr() };
   if (save) db.prepare('UPDATE users SET guzhi=?,guzhi_detail=?,guzhi_updated=? WHERE uid=?').run(total, JSON.stringify(detail), detail.updated_at, uid);
   return detail;
+}
+
+// 超级管理员手动修改某用户的咕值：value 为空 / null 表示恢复自动计算；否则为 0~500 的整数。
+export function setManualGuzhi(actorUid, targetUid, rawValue) {
+  const actor = userRow(actorUid);
+  if (!actor) throw new ValueError('操作者账号不存在');
+  if (!isSuperUser(actor)) throw new ValueError('只有超级管理员可以手动修改用户咕值');
+  const target = userRow(targetUid);
+  if (!target) throw new ValueError('用户不存在');
+  if (rawValue === null || rawValue === undefined || String(rawValue).trim() === '') {
+    db.prepare('UPDATE users SET guzhi_override=-1 WHERE uid=?').run(Number(target.uid));
+    return calcGuzhi(Number(target.uid), true);
+  }
+  const val = Number(rawValue);
+  if (!Number.isInteger(val) || val < 0 || val > 500) {
+    throw new ValueError('咕值需为 0~500 的整数（留空恢复自动计算）');
+  }
+  db.prepare('UPDATE users SET guzhi_override=? WHERE uid=?').run(val, Number(target.uid));
+  return calcGuzhi(Number(target.uid), true);
 }
 
 export function ensureGuzhi(uid, force = false) {

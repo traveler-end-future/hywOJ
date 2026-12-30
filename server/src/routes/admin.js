@@ -6,10 +6,10 @@ import { nowStr, fileStamp, intOr, ValueError, hashPassword } from '../util.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { hasPerm, userRow, manageGuard, PERMISSIONS, SUPER_ONLY_PERMS, setPermMask, permMask, getPermInfo, isSuperUser, userLevel } from '../auth.js';
 import { maskFromInput, ALL_PERM_MASK, SUPER_ONLY_MASK, PERM_BITS } from '../permissions.js';
-import { listUsers, publicUser } from '../core/users.js';
+import { listUsers, publicUser, adminSetUserTag } from '../core/users.js';
 import { issueShard, changeUserPerms, recordShard } from '../core/shards.js';
 import { autoSettleRatings } from '../core/contests.js';
-import { ipStats, recalcAllGuzhi } from '../core/extra.js';
+import { ipStats, recalcAllGuzhi, setManualGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
 import { adminBulkDelete, listAdminArticles, setArticleDomain } from '../core/content.js';
@@ -188,6 +188,27 @@ export function registerAdminRoutes(r) {
     const u = userRow(parseId(ctx, 'uid'));
     if (!u) fail('用户不存在', 404);
     return ok(getPermInfo(u));
+  });
+
+  // 管理员手动修改用户的专属标签（需「工单 & 用户管理」权限；遵循管理链限制）。
+  r.post('/api/admin/users/:uid/tag', ctx => {
+    needPerm(ctx, 'ticket');
+    const uid = parseId(ctx, 'uid');
+    try {
+      const user = adminSetUserTag(ctx.user.uid, uid, ctx.body?.tag);
+      return ok({ ok: true, user });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
+  });
+
+  // 超级管理员手动修改某用户的咕值（0~500 整数；留空 / null 恢复自动计算）。
+  r.post('/api/admin/users/:uid/guzhi', ctx => {
+    const actor = needLogin(ctx);
+    if (!isSuperUser(actor)) fail('只有超级管理员可以手动修改用户咕值', 403);
+    const uid = parseId(ctx, 'uid');
+    try {
+      const guzhi = setManualGuzhi(actor.uid, uid, ctx.body?.guzhi);
+      return ok({ ok: true, guzhi });
+    } catch (e) { if (e instanceof ValueError) fail(e.message, 400); throw e; }
   });
 
   r.post('/api/admin/users/:uid/perms', ctx => {

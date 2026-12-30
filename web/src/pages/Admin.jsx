@@ -855,11 +855,13 @@ export default function Admin() {
         </Card>
         <Card title="用户管理" extra={<input className="input" style={{ width: 220 }} placeholder="搜索用户" value={uq.q} onChange={e => setUq(o => ({ ...o, q: e.target.value, page: 1 }))} onKeyDown={e => e.key === 'Enter' && loadTab('users')} />}>
           {!loaded.users ? <Loading /> : <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>UID</th><th>用户名</th><th>身份</th><th>Rating</th><th>最后登录 IP</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>UID</th><th>用户名</th><th>标签</th><th>身份</th><th>Rating</th><th>咕值</th><th>最后登录 IP</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>{users.users?.map(u => <tr key={u.uid}>
               <td className="num">{u.uid}</td><td><UserLink uid={u.uid} name={u.username} /></td>
+              <td>{u.tag ? <UserTag value={u.tag} tone={u.name_class} /> : <span className="meta">—</span>}</td>
               <td className="meta">{{ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' }[u.level]}</td>
               <td className="num">{u.rating}</td>
+              <td className="num">{u.guzhi ?? 0}{u.guzhi_manual ? <span className="tag orange" style={{ marginLeft: 5 }}>手改</span> : null}</td>
               <td className="num">{u.last_ip || '—'}{u.last_ip_lan ? <span className="tag grey" style={{ marginLeft: 5 }}>内网</span> : null}</td>
               <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}{u.is_cheater && <span className="tag red" style={{ marginLeft: 5 }}>作弊</span>}</td>
               <td><div className="row wrap">
@@ -883,6 +885,24 @@ export default function Admin() {
                   if (!name) return;
                   call(() => post(`/admin/users/${u.uid}/rename`, { username: name }), '已改名');
                 }}>改名</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={async () => {
+                  const val = await appPrompt('修改用户标签', {
+                    text: `为 ${u.username} 设置专属标签（留空清除；最多 4 个汉字或 6 个英文字母）`,
+                    value: u.tag || '', placeholder: '标签（留空清除）', confirmText: '保存',
+                  });
+                  if (val === null) return;
+                  call(() => post(`/admin/users/${u.uid}/tag`, { tag: val.trim() }), val.trim() ? '标签已更新' : '标签已清除');
+                }}>标签</button>}
+                {me?.level === 'super' && <button className="btn sm" onClick={async () => {
+                  const val = await appPrompt('修改用户咕值', {
+                    text: `为 ${u.username} 手动设定咕值（0~500 整数，留空恢复自动计算；当前咕值 ${u.guzhi ?? 0}${u.guzhi_manual ? '，手动设定' : ''}）`,
+                    value: u.guzhi_manual ? String(u.guzhi ?? 0) : '', placeholder: '0~500（留空=恢复自动计算）', confirmText: '保存',
+                  });
+                  if (val === null) return;
+                  const s = val.trim();
+                  if (s && !/^\d+$/.test(s)) return toast('请输入 0~500 的整数，或留空恢复自动计算', 'error');
+                  call(() => post(`/admin/users/${u.uid}/guzhi`, { guzhi: s === '' ? null : Number(s) }), s === '' ? '已恢复自动计算咕值' : '咕值已修改');
+                }}>改咕值</button>}
                 {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
                   type: 'ban', action: u.is_banned ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
                 })}>{u.is_banned ? '解封' : '封禁'}</button>}

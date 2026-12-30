@@ -74,21 +74,7 @@ export function parseUidText(text) {
   return ids.slice(0, 100);
 }
 
-function defaultTitle(s) {
-  const meta = shardTypeMeta(s.type);
-  const n = s.items?.length || 0;
-  if (s.action === 'rotate') return `管理轮换 · ${n} 名用户`;
-  if (s.action === 'remove') {
-    if (s.type === 'perm_revoke' || s.type === 'perm_add') return `撤销 ${n} 名用户的管理权限`;
-    if (s.type === 'admin_rotate') return `卸任 ${n} 名用户的管理职务`;
-    return `解除对 ${n} 名用户的${meta.label}`;
-  }
-  if (s.type === 'perm_add') return `将 ${n} 名用户设为管理员 / 添加权限`;
-  if (s.type === 'admin_rotate') return `将 ${n} 名用户设为管理 / 轮换权限`;
-  return `${meta.label} ${n} 名用户`;
-}
-
-// 陶片卡片：左侧类型色图标，右侧标题/原因/当事人/公示人时间。
+// 陶片卡片：左侧类型色图标，右侧类型/原因/当事人/公示人时间。
 export function ShardCard({ s }) {
   const meta = shardTypeMeta(s.type);
   const remove = s.action === 'remove' || s.type === 'perm_revoke';
@@ -104,7 +90,6 @@ export function ShardCard({ s }) {
       <div className="tp-body">
         <header className="tp-head">
           <span className={`tag ${meta.tone}`}>{meta.label}{actionText && !['perm_add', 'perm_revoke'].includes(s.type) ? `·${actionText}` : ''}</span>
-          <h3 className="tp-title" title={s.title || defaultTitle(s)}>{s.title || defaultTitle(s)}</h3>
           <span className="tp-id">#{s.id}</span>
           <span className="tp-time"><i className="fa-regular fa-clock" />{String(s.created_at || '').slice(0, 16)}</span>
         </header>
@@ -162,15 +147,14 @@ export function ShardBoard() {
   );
 }
 
-// 陶片撰写弹窗：类型 / 动作 / 标题 / 必填原因 / 多名 UID / 天数 / 权限项。
-// initial: { type, action, uids, lockType, title, days }
+// 陶片撰写弹窗：类型 / 动作 / 必填原因 / 多名 UID / 天数 / 权限项。
+// initial: { type, action, uids, lockType, days }
 export function ShardComposer({ initial = null, onClose, onSaved }) {
   const { me, toast } = useApp();
   const initType = initial?.type || 'ban';
   const initAction = initial?.action || defaultAction(initType);
   const [type, setType] = useState(initType);
   const [action, setAction] = useState(initAction);
-  const [title, setTitle] = useState(initial?.title || '');
   const [reason, setReason] = useState(initial?.reason || '');
   const [days, setDays] = useState(initial?.days ?? 7);
   const [uidText, setUidText] = useState((initial?.uids || []).join(', '));
@@ -223,7 +207,7 @@ export function ShardComposer({ initial = null, onClose, onSaved }) {
     }
     setSubmitting(true);
     try {
-      const body = { type, action, title: title.trim(), reason: reason.trim(), uids };
+      const body = { type, action, reason: reason.trim(), uids };
       if (type === 'mute' && action === 'add') body.days = muteDays;
       if (isAdminType) body.perms = perms;
       const d = await post('/admin/shards/issue', body);
@@ -286,12 +270,6 @@ export function ShardComposer({ initial = null, onClose, onSaved }) {
           </div>
           {permMissing && <div className="shard-warn"><i className="fa-solid fa-triangle-exclamation" />请至少选择一项权限</div>}
         </div>}
-
-        <label className="field" style={{ display: 'block', marginTop: 12 }}>
-          <span className="shard-label">陶片标题（可选，留空自动生成）</span>
-          <input className="input" maxLength={80} value={title} onChange={e => setTitle(e.target.value)}
-            placeholder="例如：《一抓一大把》——同因多人可共用一张陶片" />
-        </label>
 
         <label className="field" style={{ display: 'block', marginTop: 12 }}>
           <span className="shard-label">处置原因 <i className="req">*</i>

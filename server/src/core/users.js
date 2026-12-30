@@ -78,6 +78,7 @@ export function publicUser(u) {
     pm_off: !!Number(u.pm_off || 0),
     rating: u.rating ?? 1500, rating_max: u.rating_max ?? 1500,
     guzhi: u.guzhi ?? 0, name_class: userNameClass(u),
+    guzhi_manual: Number(u.guzhi_override) >= 0,
     tag: userTag(u), hide_purple: !!Number(u.hide_purple || 0),
     created_at: u.created_at, home_text: u.home_text || '',
     level: userLevel(u),
@@ -149,6 +150,20 @@ export function setHidePurple(uid, on) {
   const val = userLevel(u) !== 'user' && (on === true || on === 1 || on === '1') ? 1 : 0;
   db.prepare('UPDATE users SET hide_purple=? WHERE uid=?').run(val, uid);
   return publicUser(userRow(uid));
+}
+
+// 管理员（需「工单 & 用户管理」权限，由路由校验）手动修改指定用户的专属标签；留空清除。
+// 仍走 manageGuard：普通管理员只能修改级别低于自己的用户，超管不受限制。
+export function adminSetUserTag(actorUid, targetUid, rawTag) {
+  const actor = userRow(actorUid);
+  if (!actor) throw new ValueError('操作者账号不存在');
+  const target = userRow(targetUid);
+  if (!target) throw new ValueError('用户不存在');
+  const [ok, msg] = manageGuard(actorUid, Number(targetUid), '该用户');
+  if (!ok) throw new ValueError(msg);
+  const tag = normalizeUserTag(rawTag);
+  db.prepare('UPDATE users SET tag=? WHERE uid=?').run(tag, Number(targetUid));
+  return publicUser(userRow(targetUid));
 }
 
 export function changePassword(uid, oldPw, newPw) {

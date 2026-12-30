@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
-import { Card, Empty, Loading, UserLink, LoadError, DifficultyTag, TagPill, StatusTag } from '../components/Common.jsx';
+import { Card, Empty, Loading, Modal, UserLink, LoadError, DifficultyTag, TagPill, StatusTag } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appPrompt } from '../alert.js';
 
@@ -28,6 +28,8 @@ export default function Contest() {
   const [vpMode, setVpMode] = useState(false);
   const [mgrData, setMgrData] = useState(null);
   const [signupCode, setSignupCode] = useState('');
+  const [signupsModal, setSignupsModal] = useState(null);
+  const [signupFilter, setSignupFilter] = useState('');
   const [mgrInviteCode, setMgrInviteCode] = useState('');
   const [managerKey, setManagerKey] = useState('');
   const [cheatUser, setCheatUser] = useState('');
@@ -103,6 +105,19 @@ export default function Contest() {
       toast(r.message || '已更新', 'success');
       load();
     } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function openSignups() {
+    setSignupFilter('');
+    setSignupsModal({ loading: true, signups: [], count: data?.signup?.count ?? 0 });
+    try {
+      const r = await get(`/contests/${cid}/signups`);
+      const list = r.signups || [];
+      setSignupsModal({ loading: false, signups: list, count: Number(r.count ?? list.length) });
+    } catch (e) {
+      setSignupsModal(null);
+      toast(e.message, 'error');
+    }
   }
 
   async function signupAction(action, body = {}) {
@@ -227,7 +242,8 @@ export default function Contest() {
         </div>}
       </Card>
 
-      <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>} className="lg-card lg-signup-card">
+      <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>} className="lg-card lg-signup-card"
+        extra={canManage && <button className="btn sm" onClick={openSignups}><i className="fa-solid fa-users" aria-hidden="true" /> 查看报名情况（{data.signup?.count ?? 0}）</button>}>
         <div className="meta" style={{ marginBottom: 10 }}>{data.signup?.flexible ? '已参加' : '已报名'} <b>{data.signup?.count ?? 0}</b> 人</div>
         {!me ? <div className="meta">{data.signup?.flexible ? '登录后可以参加比赛。' : '登录后可以报名参赛。'}</div>
           : data.signup?.is_manager
@@ -400,6 +416,7 @@ export default function Contest() {
       <div className="meta" style={{ marginBottom: 10 }}>管理组成员<b>不能报名参赛</b>，但可查看选手提交与完整排行榜、按赛题重测{isTeamContest ? '。团队比赛不能标记作弊。' : '，并把作弊选手本场总分改为 -1（自动棕名、排到最底）。'}</div>
       {data.editable && <div className="row wrap" style={{ marginBottom: 12 }}>
         <a className="btn sm primary" href={`/contest/${cid}/edit`} target="_blank" rel="noreferrer">编辑比赛</a>
+        <button className="btn sm" onClick={openSignups}><i className="fa-solid fa-users" aria-hidden="true" /> 查看报名情况（{data.signup?.count ?? 0}）</button>
       </div>}
       <table className="tbl"><thead><tr><th>成员</th><th>加入时间</th><th>操作</th></tr></thead><tbody>
         {(mgrData?.managers || []).map(m => <tr key={m.uid}>
@@ -452,5 +469,31 @@ export default function Contest() {
           </div>
         </>}
     </Card>}
+
+    {signupsModal && <Modal title={`${data.signup?.flexible ? '参加' : '报名'}情况（${signupsModal.count} 人）`} onClose={() => setSignupsModal(null)} width={720}>
+      <div className="row wrap" style={{ marginBottom: 10 }}>
+        <input className="input" style={{ maxWidth: 240 }} placeholder="按 UID / 用户名筛选"
+          value={signupFilter} onChange={e => setSignupFilter(e.target.value)} />
+        <span className="meta">
+          共 <b>{signupsModal.count}</b> 人{signupsModal.signups.length < signupsModal.count ? `（仅显示前 ${signupsModal.signups.length} 条）` : ''}
+        </span>
+      </div>
+      {signupsModal.loading ? <Loading /> : (() => {
+        const q = signupFilter.trim().toLowerCase();
+        const rows = signupsModal.signups.filter(s => !q
+          || String(s.uid) === q
+          || String(s.username || '').toLowerCase().includes(q));
+        return rows.length ? <div className="table-wrap"><table className="tbl">
+          <thead><tr><th style={{ width: 56 }}>#</th><th>用户</th><th className="hide-sm">UID</th><th className="hide-sm">Rating</th><th>报名时间</th></tr></thead>
+          <tbody>{rows.map((s, i) => <tr key={s.uid}>
+            <td className="num meta">{i + 1}</td>
+            <td><UserLink uid={s.uid} name={s.username || `UID ${s.uid}`} /></td>
+            <td className="num hide-sm">{s.uid}</td>
+            <td className="num hide-sm">{s.rating ?? '—'}</td>
+            <td className="meta">{s.created_at}</td>
+          </tr>)}</tbody>
+        </table></div> : <Empty text={q ? '没有匹配的报名用户' : '还没有人报名'} />;
+      })()}
+    </Modal>}
   </div>;
 }

@@ -124,6 +124,13 @@ export function sendMessage(fromUid, toUid, content, fromName = '') {
   if (!db.prepare('SELECT 1 FROM users WHERE uid=?').get(b)) throw new ValueError('用户不存在');
   if (isBlocked(b, a)) throw new ValueError('对方已把你拉黑，消息未发送');
   if (pmOffOf(b) && !canBypassPmOff(a)) throw new ValueError(ERR_PM_OFF);
+  // 限流：同一发送者 60 秒内最多发送 10 条私信（按已写入的私信记录统计，重启后仍生效）。
+  const sinceDt = new Date(Date.now() - 60 * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  const since = `${sinceDt.getFullYear()}-${pad(sinceDt.getMonth() + 1)}-${pad(sinceDt.getDate())} `
+    + `${pad(sinceDt.getHours())}:${pad(sinceDt.getMinutes())}:${pad(sinceDt.getSeconds())}`;
+  const recentSent = db.prepare('SELECT COUNT(*) n FROM private_messages WHERE sender_uid=? AND created_at>=?').get(a, since).n;
+  if (recentSent >= 10) throw new ValueError('发送过于频繁：一分钟内最多发送 10 条私信，请稍后再试');
   const c = ensureConversation(a, b);
   const ts = nowStr();
   const info = db.prepare('INSERT INTO private_messages(conversation_id,sender_uid,receiver_uid,content,is_read,created_at) VALUES(?,?,?,?,0,?)')

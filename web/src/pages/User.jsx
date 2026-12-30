@@ -321,6 +321,9 @@ export default function UserPage({ settings = false }) {
     {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无咕值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
       <Card title="用户咕值" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
         <div className={`gz-total ${guzhi.level?.class || ''}`}>{guzhi.total ?? 0} <span className="gz-legend">/ 500 · {guzhi.level?.name || '灰名'}</span></div>
+        {guzhi.manual && <p className="meta" style={{ marginTop: 4, marginBottom: 0 }}>
+          该咕值由超级管理员手动设定（自动计算值为 {guzhi.computed_total ?? '—'}）。
+        </p>}
         <p className="meta" style={{ marginBottom: 0 }}>用户名颜色由总分决定：<span className="gz-gray">灰名 0~99</span> ·
           <span className="gz-blue">蓝名 100~119</span> · <span className="gz-green">绿名 120~169</span> ·
           <span className="gz-orange">橙名 170~229</span> · <span className="gz-red">红名 230~500</span>；
