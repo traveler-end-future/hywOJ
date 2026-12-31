@@ -149,7 +149,10 @@ const tagListeners = new Set();
 export function preloadTags() {
   if (!tagsPromise) {
     tagsPromise = fetch('/api/tags', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json() : { tags: [] })
+      .then(r => {
+        if (!r.ok) throw new Error(`tags request failed: ${r.status}`);
+        return r.json();
+      })
       .then(d => {
         tagMap = new Map((d.tags || []).map(t => [String(t.name), t]));
       })
@@ -214,7 +217,7 @@ function collectQuickLinks(text, enabled) {
 }
 
 export function Markdown({ text = '', className = '', mentions = false, quickLinks = true }) {
-  const [, bumpTags] = useState(0);
+  const [tagsVersion, bumpTags] = useState(0);
   const [users, setUsers] = useState(() => {
     if (!mentions) return null;
     const m = new Map();
@@ -317,7 +320,7 @@ export function Markdown({ text = '', className = '', mentions = false, quickLin
     out = out.replace(/<table(\s[^>]*)?>/g, (m, attrs) => `<div class="md-table-wrap"><table${attrs || ''}>`)
       .replace(/<\/table>/g, '</table></div>');
     return out;
-  }, [text, mentions, quickLinks, users, links]);
+  }, [text, mentions, quickLinks, users, links, tagsVersion]);
 
   return <div className={`md ${className}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
