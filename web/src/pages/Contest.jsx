@@ -5,16 +5,17 @@ import { useApp } from '../context.jsx';
 import { Card, Empty, Loading, Modal, UserLink, LoadError, DifficultyTag, TagPill, StatusTag } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appPrompt } from '../alert.js';
+import { parseProblemTags } from '../tagUtils.js';
 
 const RULE_LABELS = {
   ioi: 'IOI', oi: 'OI', icpc: 'ICPC', leduo: '乐多', atcoder: 'AtCoder',
   codeforces: 'Codeforces', ioi_strict: 'IOI（严格）',
 };
 
-// 标签串（逗号分隔）→ 徽章列表；颜色取标签库，未知标签用默认灰蓝。
+// 标签串（逗号分隔）→ 徽章列表；按 算法→来源→特殊 排序，颜色取标签库，未知标签用默认灰蓝。
 function tagList(tags, colors) {
-  return String(tags || '').split(/[,，]/).map(t => t.trim()).filter(Boolean)
-    .map(t => <TagPill key={t} name={t} color={colors[t]} />);
+  return parseProblemTags(tags, name => colors[name])
+    .map(t => <TagPill key={t.name} name={t.name} color={t.color} />);
 }
 
 export default function Contest() {

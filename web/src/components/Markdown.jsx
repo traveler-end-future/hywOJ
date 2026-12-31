@@ -197,10 +197,8 @@ function tagBadge(raw) {
   // 严格匹配（包括空格），预设库里没有就不渲染。
   const t = tagMap.get(String(raw));
   if (!t) return '';
-  const color = t.color || '#64748b';
-  const bg = hexToRgba(color, 0.15) || 'rgba(100,116,139,.15)';
-  const bd = hexToRgba(color, 0.34) || 'rgba(100,116,139,.34)';
-  return `<span class="tag md-tag" style="color:${color};background-color:${bg};border-color:${bd}">${t.name}</span>`;
+  const color = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(t.color || '')) ? t.color : '#64748b';
+  return `<span class="tag tinted md-tag" style="--tag-color:${color}">${escapeHtml(t.name)}</span>`;
 }
 
 function collectQuickLinks(text, enabled) {

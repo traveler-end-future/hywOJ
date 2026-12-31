@@ -10,6 +10,7 @@ import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, LoadError, useConfirm, DifficultyTag, TagPill, UserLink, StatusTag, statusCode, STATUS_LABELS_CN } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
+import { readShowAlgoTags, writeShowAlgoTags, parseProblemTags, selectVisibleProblemTags } from '../tagUtils.js';
 
 const TEMPLATES = {
   cpp14: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    \n    return 0;\n}',
@@ -32,6 +33,8 @@ export default function Problem() {
   const [p, setP] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [tagColors, setTagColors] = useState({});
+  const [showAlgo, setShowAlgo] = useState(() => readShowAlgoTags());
+  const toggleShowAlgo = () => setShowAlgo(v => { const next = !v; writeShowAlgoTags(next); return next; });
   const [myLists, setMyLists] = useState([]);
   const [listPick, setListPick] = useState('');
   const [lang, setLang] = useState('cpp14');
@@ -186,7 +189,8 @@ export default function Problem() {
     catch (e) { toast('复制失败，请手动选择文本', 'error'); }
   };
 
-  const tags = (p.tags || '').split(/[,，]/).map(t => t.trim()).filter(Boolean);
+  const tags = parseProblemTags(p.tags, name => tagColors[name]);
+  const visibleTags = selectVisibleProblemTags(p.tags, name => tagColors[name], { showAlgorithm: showAlgo, hideSourceForAlgorithm: false });
 
   async function addToList() {
     if (!listPick) return;
@@ -290,9 +294,16 @@ export default function Problem() {
         </div>
       </Card>
 
-      {!p.contest_hidden && tags.length > 0 && <Card title="标签" tight>
+      {!p.contest_hidden && tags.length > 0 && <Card title="标签" tight extra={
+        <button type="button" className="btn sm primary tag-algo-toggle" onClick={toggleShowAlgo}
+          title={showAlgo ? '点击隐藏算法标签（来源标签与特殊标签仍会展示）' : '点击显示算法标签（不会隐藏来源标签）'}>
+          {showAlgo ? '隐藏算法标签' : '显示算法标签'}
+        </button>
+      }>
         <div className="row wrap" style={{ gap: 6 }}>
-          {tags.map(t => <TagPill key={t} name={t} color={tagColors[t]} />)}
+          {visibleTags.length
+            ? visibleTags.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)
+            : <span className="meta">未显示算法标签</span>}
         </div>
       </Card>}
 

@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, Empty, LoadError, DifficultyTag, TagPill, UserLink } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appConfirm } from '../alert.js';
+import { parseProblemTags } from '../tagUtils.js';
 
 const LIST_TABS = [['desc', '题单简介'], ['problems', '题目列表']];
 
@@ -202,9 +203,12 @@ export default function List() {
               {it.note && <div className="meta" style={{ marginTop: 2 }}>{it.note}</div>}
             </td>
             <td data-label="难度">{it.contest_hidden ? <span className="meta">赛时隐藏</span> : <DifficultyTag value={it.difficulty} />}</td>
-            <td data-label="标签" className="hide-sm">{it.contest_hidden ? <span className="meta">—</span> : (it.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
-              <TagPill key={t} name={t} color={tagColors[t]} />
-            ))}</td>
+            <td data-label="标签" className="hide-sm">{it.contest_hidden ? <span className="meta">—</span> : (() => {
+              const ordered = parseProblemTags(it.tags, name => tagColors[name]);
+              return ordered.length
+                ? ordered.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)
+                : <span className="meta">—</span>;
+            })()}</td>
             <td data-label="出题人" className="meta hide-sm">{it.owner_name || (it.owner_uid ? `UID ${it.owner_uid}` : '—')}</td>
             {canManage && <td data-label="操作"><div className="row wrap lg-row-actions">
               <button className="btn sm" disabled={i === 0} onClick={() => move(i, -1)} title="上移">↑</button>

@@ -1235,8 +1235,8 @@ pre { tab-size: 4; -moz-tab-size: 4; }
 .diff-7 { --diff-color: #8e24aa; }  /* 省选/NOI- 紫 */
 .diff-8 { --diff-color: #212121; }  /* NOI/IOI/CTS 黑 */
 .diff-9 { --diff-color: #212121; }  /* IOI+ 黑 */
-/* Markdown 内联标签徽章（颜色由行内 style 决定） */
-.md .md-tag { border: 1px solid transparent; font-weight: 600; }
+/* Markdown 内联标签徽章与普通 TagPill 统一使用实心标签样式（颜色由 --tag-color 决定） */
+.md .md-tag { font-weight: 600; }
 
 /* ---------- 私信气泡 ---------- */
 .msg-list { max-height: 460px; max-height: 60dvh; overflow-y: auto; padding-right: 6px; overscroll-behavior: contain; }

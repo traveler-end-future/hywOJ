@@ -4,6 +4,7 @@ import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, Pager, Empty, Loading, DifficultyTag, TagPill } from '../components/Common.jsx';
 import { DIFFICULTY_LEVELS } from '../difficulty.js';
+import { readShowAlgoTags, writeShowAlgoTags, selectVisibleProblemTags } from '../tagUtils.js';
 
 // The server fixes the page size; the client never sends size as a query param.
 const PAGE_SIZE = 30;
@@ -16,6 +17,8 @@ export default function Problems() {
   const [data, setData] = useState({ problems: [], total: 0 });
   const [tags, setTags] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showAlgo, setShowAlgo] = useState(() => readShowAlgoTags());
+  const toggleShowAlgo = () => setShowAlgo(v => { const next = !v; writeShowAlgoTags(next); return next; });
 
   const scope = sp.get('scope') || '';
   const page = Number(sp.get('page') || 1) || 1;
@@ -63,7 +66,13 @@ export default function Problems() {
     ...(isAdmin ? [['all', '全部']] : []),
   ];
 
-  return <Card title="题库" extra={<span className="meta prob-count">共 {data.total || 0} 道题</span>}>
+  return <Card title="题库" extra={<div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+    <span className="meta prob-count">共 {data.total || 0} 道题</span>
+    <button type="button" className="btn sm primary tag-algo-toggle" onClick={toggleShowAlgo}
+      title={showAlgo ? '点击隐藏算法标签，改显示来源标签' : '点击显示算法标签（会隐藏来源标签）'}>
+      {showAlgo ? '隐藏算法标签' : '显示算法标签'}
+    </button>
+  </div>}>
     <div className="tabs" style={{ marginBottom: 14 }}>
       {tabs.map(([k, label]) => <button key={k || 'all'} type="button"
         className={`tab ${scope === k ? 'sel' : ''}`} onClick={() => go({ scope: k })}>{label}</button>)}
@@ -112,9 +121,12 @@ export default function Problems() {
             <td className="num meta">P{p.id}</td>
             <td><Link to={`/problem/${p.id}`} style={{ fontWeight: 600 }}>{p.title}</Link></td>
             <td>{p.contest_hidden ? <span className="meta">赛时隐藏</span> : <DifficultyTag value={p.difficulty} />}</td>
-            <td>{p.contest_hidden ? <span className="meta">—</span> : (p.tags || '').split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3).map(t => (
-              <TagPill key={t} name={t} color={tagColor.get(t)} />
-            ))}</td>
+            <td>{p.contest_hidden ? <span className="meta">—</span> : (() => {
+              const visible = selectVisibleProblemTags(p.tags, name => tagColor.get(name), { showAlgorithm: showAlgo, hideSourceForAlgorithm: true });
+              return visible.length
+                ? visible.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)
+                : <span className="meta">—</span>;
+            })()}</td>
             <td className="meta hide-sm">
               {Number(p.source_team_id) > 0
                 ? <><Link to={`/team/${p.source_team_id}`}>{p.source_team_name || `团队 #${p.source_team_id}`}</Link>{p.owner_name ? <span> · {p.owner_name}</span> : null}</>
