@@ -483,6 +483,19 @@ table.tbl tr:last-child td { border-bottom: none; }
 table.tbl tbody tr { transition: background .15s; }
 table.tbl tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
 table.tbl .num { font-variant-numeric: tabular-nums; }
+/* 题库表：固定列宽，避免切换算法标签时重排其他列；标签过多时在单元格内换行 */
+table.tbl.problems-tbl { table-layout: fixed; }
+.problems-tbl .prob-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.problems-tbl .prob-tags .tag { margin: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.problems-tbl td { overflow-wrap: anywhere; }
+/* 行内链接样式的文字按钮（如「显示算法标签」），无边框无底色 */
+.link-btn {
+  background: none; border: 0; padding: 0; margin: 0 0 0 6px;
+  color: var(--link); font: inherit; line-height: inherit; cursor: pointer;
+  white-space: nowrap; vertical-align: baseline;
+}
+.link-btn:hover { color: var(--link-hover); text-decoration: underline; }
+.link-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
 
 /* ---------- 标签 ---------- */
 .tag {
@@ -1496,6 +1509,7 @@ html[data-radius="sharp"] :is(.avatar, .avatar img, .pv, .notif-dot) { border-ra
 @media (max-width: 640px) {
   .hide-sm { display: none !important; }
   table.tbl th, table.tbl td { padding: 8px 8px; }
+  table.tbl.problems-tbl { table-layout: auto; }
 
   /* 窄屏卡片式表格：每行一条记录，字段名在左、值在右 */
   .tbl-cards { display: block; width: 100%; }

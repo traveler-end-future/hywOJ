@@ -294,12 +294,13 @@ export default function Problem() {
         </div>
       </Card>
 
-      {!p.contest_hidden && tags.length > 0 && <Card title="标签" tight extra={
-        <button type="button" className="btn sm primary tag-algo-toggle" onClick={toggleShowAlgo}
+      {!p.contest_hidden && tags.length > 0 && <Card title={<>
+        标签
+        <button type="button" className="link-btn tag-algo-toggle" onClick={toggleShowAlgo}
           title={showAlgo ? '点击隐藏算法标签（来源标签与特殊标签仍会展示）' : '点击显示算法标签（不会隐藏来源标签）'}>
           {showAlgo ? '隐藏算法标签' : '显示算法标签'}
         </button>
-      }>
+      </>} tight>
         <div className="row wrap" style={{ gap: 6 }}>
           {visibleTags.length
             ? visibleTags.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)

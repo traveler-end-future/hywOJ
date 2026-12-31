@@ -66,13 +66,7 @@ export default function Problems() {
     ...(isAdmin ? [['all', '全部']] : []),
   ];
 
-  return <Card title="题库" extra={<div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-    <span className="meta prob-count">共 {data.total || 0} 道题</span>
-    <button type="button" className="btn sm primary tag-algo-toggle" onClick={toggleShowAlgo}
-      title={showAlgo ? '点击隐藏算法标签，改显示来源标签' : '点击显示算法标签（会隐藏来源标签）'}>
-      {showAlgo ? '隐藏算法标签' : '显示算法标签'}
-    </button>
-  </div>}>
+  return <Card title="题库" extra={<span className="meta prob-count">共 {data.total || 0} 道题</span>}>
     <div className="tabs" style={{ marginBottom: 14 }}>
       {tabs.map(([k, label]) => <button key={k || 'all'} type="button"
         className={`tab ${scope === k ? 'sel' : ''}`} onClick={() => go({ scope: k })}>{label}</button>)}
@@ -107,11 +101,18 @@ export default function Problems() {
 
     {loading ? <Loading />
       : data.problems?.length ? <>
-        <div className="table-wrap"><table className="tbl">
+        <div className="table-wrap"><table className="tbl problems-tbl">
           <thead><tr>
-            <th className="pv-cell">通过</th><th style={{ width: 70 }}>编号</th><th>题目</th>
-            <th style={{ width: 130 }}>难度</th><th>标签</th><th className="hide-sm">来源 / 出题人</th>
-            {isAdmin && <th className="hide-sm">域</th>}<th className="pv-cell hide-sm">题解</th>
+            <th className="pv-cell">通过</th><th style={{ width: 76 }}>编号</th><th>题目</th>
+            <th style={{ width: 132 }}>难度</th>
+            <th style={{ width: '24%' }}>标签
+              <button type="button" className="link-btn tag-algo-toggle" onClick={toggleShowAlgo}
+                title={showAlgo ? '点击隐藏算法标签，改显示来源标签' : '点击显示算法标签（会隐藏来源标签）'}>
+                {showAlgo ? '隐藏算法标签' : '显示算法标签'}
+              </button>
+            </th>
+            <th className="hide-sm" style={{ width: '18%' }}>来源 / 出题人</th>
+            {isAdmin && <th className="hide-sm" style={{ width: 78 }}>域</th>}<th className="pv-cell hide-sm">题解</th>
           </tr></thead>
           <tbody>{data.problems.map(p => <tr key={p.id}>
             <td className="pv-cell">{p.mark === 'ac'
@@ -124,7 +125,7 @@ export default function Problems() {
             <td>{p.contest_hidden ? <span className="meta">—</span> : (() => {
               const visible = selectVisibleProblemTags(p.tags, name => tagColor.get(name), { showAlgorithm: showAlgo, hideSourceForAlgorithm: true });
               return visible.length
-                ? visible.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)
+                ? <div className="prob-tags">{visible.map(t => <TagPill key={t.name} name={t.name} color={t.color} />)}</div>
                 : <span className="meta">—</span>;
             })()}</td>
             <td className="meta hide-sm">
