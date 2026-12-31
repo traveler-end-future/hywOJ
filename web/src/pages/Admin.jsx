@@ -5,14 +5,14 @@ import { useApp } from '../context.jsx';
 import { Card, Modal, Pager, Empty, Loading, LoadError, StatusTag, UserLink, UserTag, DifficultyTag } from '../components/Common.jsx';
 import { ticketKindLabel, ticketStatusInfo, ticketDomainLabel, ticketDomainClass } from '../tickets.js';
 import PaintAdminTools from './PaintAdmin.jsx';
-import { ShardAdminPanel, ShardComposer } from '../components/Shard.jsx';
+import { ShardComposer } from '../components/Shard.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
 import { ARTICLE_CAT_LABEL, ARTICLE_CATS, AUDIT_LABELS } from '../articleMeta.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
-  ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['perms', '权限分配'], ['submissions', '提交与重测'],
+  ['tickets', '工单管理'], ['users', '用户管理'], ['owner', '内容归属'], ['ip', '登录 IP'], ['submissions', '提交与重测'],
   ['discuss', '讨论管理'], ['audits', '题解审核'], ['sandbox', '评测与沙箱'], ['security', '安全'],
   ['snapshots', '数据快照'], ['update', '更新服务'], ['paint', '冬日绘版'], ['links', '友情链接'],
   ['docs', '文档管理'], ['site', '站点文案'], ['sensitive', '敏感词过滤'], ['settings', '站点设置'],
@@ -33,7 +33,6 @@ const TAB_PERMS = {
   users: ['ticket'],
   owner: ['superadmin'],
   ip: ['ticket'],
-  perms: ['grant'],
   submissions: ['submit', 'rejudge'],
   discuss: ['discuss'],
   audits: ['solution'],
@@ -66,14 +65,14 @@ export default function Admin() {
   const { me, toast, setSite } = useApp();
   // Keep the active tab in ?tab= so a refresh or shared link restores it.
   const [sp, setSp] = useSearchParams();
-  // 旧链接 ?tab=cap 已并入「安全」，旧「陶片放逐」管理项已并入「用户管理」
+  // 旧链接 ?tab=cap 已并入「安全」，旧「陶片放逐」「权限分配」管理项已移除
   const rawTab = sp.get('tab');
-  const initTab = rawTab === 'cap' ? 'security' : rawTab === 'judgement' ? 'users' : (rawTab || 'overview');
+  const initTab = rawTab === 'cap' ? 'security' : rawTab === 'judgement' || rawTab === 'perms' ? 'users' : (rawTab || 'overview');
   const [tab, setTabState] = useState(initTab);
   const setTab = k => { setTabState(k); setSp(k === 'overview' ? {} : { tab: k }, { replace: true }); };
   useEffect(() => {
     if (rawTab === 'cap') setSp({ tab: 'security' }, { replace: true });
-    else if (rawTab === 'judgement') setSp({ tab: 'users' }, { replace: true });
+    else if (rawTab === 'judgement' || rawTab === 'perms') setSp({ tab: 'users' }, { replace: true });
   }, []);
   const [loaded, setLoaded] = useState({});
   // Per-tab load failures (e.g. 403) must surface as an error state; leaving
@@ -81,7 +80,6 @@ export default function Admin() {
   const [loadErrors, setLoadErrors] = useState({});
   const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState({ users: [], total: 0 });
-  const [punishRows, setPunishRows] = useState([]);
   const [guzhiRecalc, setGuzhiRecalc] = useState(null);
   const [guzhiBusy, setGuzhiBusy] = useState(false);
   const [uq, setUq] = useState({ q: '', page: 1 });
@@ -108,8 +106,6 @@ export default function Admin() {
   const [tkStatus, setTkStatus] = useState('');
   const [tkDomain, setTkDomain] = useState('');
   const [tkPage, setTkPage] = useState(1);
-  const [permQ, setPermQ] = useState('');
-  const [permUsers, setPermUsers] = useState({ users: [], total: 0 });
   const [ipBans, setIpBans] = useState([]);
   const [ipStats, setIpStats] = useState({ rows: [], bans: [] });
   const [uidBans, setUidBans] = useState([]);
@@ -141,7 +137,6 @@ export default function Admin() {
   const [permOrigMask, setPermOrigMask] = useState(0);
   const [permReason, setPermReason] = useState('');
   const [shardComposer, setShardComposer] = useState(null);
-  const [shardTick, setShardTick] = useState(0);
   const [job, setJob] = useState(null);
   const [rejudgeForm, setRejudgeForm] = useState({ kind: 'all', target: '', status_filter: '', o2: false });
   const [subO2, setSubO2] = useState(false);
@@ -195,7 +190,6 @@ export default function Admin() {
       if (t === 'overview') setOverview(await get('/admin/overview'));
       if (t === 'users') {
         setUsers(await get(`/admin/users?q=${encodeURIComponent(uq.q)}&page=${uq.page}`));
-        try { setPunishRows((await get('/admin/punishments?limit=30')).rows || []); } catch { /* 记录读取失败不阻塞用户列表 */ }
         try { setGuzhiRecalc(await get('/admin/guzhi-recalc')); } catch { /* ignore */ }
       }
       if (t === 'owner') setOwnerData(await get(`/admin/ownership?kind=${encodeURIComponent(ownerQuery.kind)}&q=${encodeURIComponent(ownerQuery.q)}&page=${ownerQuery.page}&size=20${ownerQuery.domain ? `&domain=${encodeURIComponent(ownerQuery.domain)}` : ''}`));
@@ -225,7 +219,6 @@ export default function Admin() {
       if (t === 'lists') setAllLists((await get(`/admin/problem-lists${listDomain ? `?domain=${encodeURIComponent(listDomain)}` : ''}`)).lists || []);
       if (t === 'contests') setCtList(await get(`/contests?page=1&size=100${contestDomain ? `&domain=${encodeURIComponent(contestDomain)}` : ''}`));
       if (t === 'tickets') await loadTickets();
-      if (t === 'perms') setPermUsers(await get(`/admin/users?q=${encodeURIComponent(permQ)}&page=1&size=50`));
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
       if (t === 'security') {
         setIpBans((await get('/admin/ip-bans')).bans || []);
@@ -697,29 +690,6 @@ export default function Admin() {
         </>}
       </Card>}
 
-      {tab === 'perms' && <Card title="权限分配" extra={<input className="input" style={{ width: 220 }} placeholder="搜索用户名 / UID"
-        value={permQ} onChange={e => setPermQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && loadTab('perms')} />}>
-        <p className="meta">逐人分配管理权限：点「权限」勾选项目后保存。带锁的项目只有超管能改；超管本身拥有全部权限。</p>
-        <div className="table-wrap"><table className="tbl">
-          <thead><tr><th style={{ width: 70 }}>UID</th><th>用户名</th><th style={{ width: 110 }}>身份</th>
-            <th style={{ width: 90 }}>Rating</th><th style={{ width: 100 }}>操作</th></tr></thead>
-          <tbody>{permUsers.users?.map(u => <tr key={u.uid}>
-            <td className="num">{u.uid}</td>
-            <td><UserLink uid={u.uid} name={u.username} /></td>
-            <td className="meta">{({ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' })[u.level] || u.level}</td>
-            <td className="num">{u.rating}</td>
-            <td><button className="btn sm" onClick={async () => {
-              setPermUser(u); setPermReason(''); setPermOrigMask(0);
-              try {
-                const info = await get(`/admin/users/${u.uid}/perms`);
-                setPermInfo(info); setPermOrigMask(info.stored_mask ?? info.mask);
-              } catch (e) { toast(e.message, 'error'); }
-            }}>权限</button></td>
-          </tr>)}</tbody>
-        </table></div>
-        {!permUsers.users?.length && <div className="empty">没有匹配的用户</div>}
-      </Card>}
-
       {tab === 'security' && <>
         <Card title="IP 封禁" extra={<button className="btn sm" onClick={() => loadTab('security')}>刷新</button>}>
           <div className="row wrap" style={{ marginBottom: 10 }}>
@@ -856,16 +826,16 @@ export default function Admin() {
         <Card title="用户管理" extra={<input className="input" style={{ width: 220 }} placeholder="搜索用户" value={uq.q} onChange={e => setUq(o => ({ ...o, q: e.target.value, page: 1 }))} onKeyDown={e => e.key === 'Enter' && loadTab('users')} />}>
           {!loaded.users ? <Loading /> : <div className="table-wrap"><table className="tbl admin-users-table">
             <colgroup>
-              <col style={{ width: '7%' }} /><col style={{ width: '21%' }} /><col style={{ width: '12%' }} />
-              <col style={{ width: '25%' }} /><col style={{ width: '10%' }} /><col />
+              <col style={{ width: '6%' }} /><col style={{ width: '16%' }} /><col style={{ width: '10%' }} />
+              <col style={{ width: '22%' }} /><col style={{ width: '8%' }} /><col /><col />
             </colgroup>
-            <thead><tr><th>UID</th><th>用户名</th><th>身份</th><th>最后登录 IP</th><th>状态</th><th>操作</th></tr></thead>
+            <thead><tr><th>UID</th><th>用户名</th><th>身份</th><th>最后登录 IP</th><th>状态</th><th>权限</th><th>操作</th></tr></thead>
             <tbody>{users.users?.map(u => <tr key={u.uid}>
               <td className="num">{u.uid}</td><td><UserLink uid={u.uid} name={u.username} /></td>
               <td className="meta">{{ super: '超管', senior: '高级管理', admin: '管理员', user: '普通用户' }[u.level]}</td>
               <td className="meta user-ip">{u.last_ip || '—'}{u.last_ip_lan ? <span className="tag grey" style={{ marginLeft: 5 }}>内网</span> : null}</td>
               <td>{u.is_banned ? <span className="tag red">封禁</span> : u.is_muted ? <span className="tag orange">禁言</span> : <span className="tag green">正常</span>}{u.is_cheater && <span className="tag red" style={{ marginLeft: 5 }}>作弊</span>}</td>
-              <td><div className="row wrap">
+              <td><div className="row wrap admin-user-actions">
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   setPermUser(u); setPermReason(''); setPermOrigMask(0);
                   try {
@@ -881,6 +851,22 @@ export default function Admin() {
                   type: 'admin_rotate', action: 'add', uids: [u.uid], lockType: true,
                   title: `管理轮换 · ${u.username}`,
                 })}>管理轮换</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
+                  type: 'ban', action: u.is_banned ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
+                })}>{u.is_banned ? '解封' : '封禁'}</button>}
+                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
+                  type: 'mute', action: u.is_muted ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
+                  days: 7,
+                })}>{u.is_muted ? '解除禁言' : '禁言'}</button>}
+                {u.uid !== 1 && (u.is_cheater
+                  ? <button className="btn sm success" onClick={() => setShardComposer({
+                    type: 'brown', action: 'remove', uids: [u.uid], lockType: true, lockAction: true,
+                  })}>撤销处罚</button>
+                  : <button className="btn sm danger" onClick={() => setShardComposer({
+                    type: 'brown', action: 'add', uids: [u.uid], lockType: true, lockAction: true,
+                  })}>处罚</button>)}
+              </div></td>
+              <td><div className="row wrap admin-user-actions">
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   const name = await appPrompt('修改用户名', { text: `将 ${u.username} 的新用户名`, value: u.username, confirmText: '改名' });
                   if (!name) return;
@@ -904,13 +890,6 @@ export default function Admin() {
                   if (s && !/^\d+$/.test(s)) return toast('请输入 0~500 的整数，或留空恢复自动计算', 'error');
                   call(() => post(`/admin/users/${u.uid}/guzhi`, { guzhi: s === '' ? null : Number(s) }), s === '' ? '已恢复自动计算咕值' : '咕值已修改');
                 }}>改咕值</button>}
-                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
-                  type: 'ban', action: u.is_banned ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
-                })}>{u.is_banned ? '解封' : '封禁'}</button>}
-                {u.uid !== 1 && <button className="btn sm" onClick={() => setShardComposer({
-                  type: 'mute', action: u.is_muted ? 'remove' : 'add', uids: [u.uid], lockType: true, lockAction: true,
-                  days: 7,
-                })}>{u.is_muted ? '解除禁言' : '禁言'}</button>}
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   const pw = await appPrompt('重置密码', {
                     text: `为 ${u.username} 设置新密码（6~64 位）；重置后其所有登录会话会失效`,
@@ -920,31 +899,10 @@ export default function Admin() {
                   if (pw.length < 6 || pw.length > 64) return toast('密码长度需 6~64 位', 'error');
                   call(() => post(`/admin/users/${u.uid}/reset-password`, { password: pw }), '密码已重置');
                 }}>重置密码</button>}
-                {u.uid !== 1 && (u.is_cheater
-                  ? <button className="btn sm success" onClick={() => setShardComposer({
-                    type: 'brown', action: 'remove', uids: [u.uid], lockType: true, lockAction: true,
-                  })}>撤销处罚</button>
-                  : <button className="btn sm danger" onClick={() => setShardComposer({
-                    type: 'brown', action: 'add', uids: [u.uid], lockType: true, lockAction: true,
-                  })}>处罚</button>)}
               </div></td>
             </tr>)}</tbody>
           </table></div>}
           <Pager page={uq.page} size={PAGE_SIZE} total={users.total} onChange={page => { setUq(o => ({ ...o, page })); loadTab('users'); }} />
-        </Card>
-        <ShardAdminPanel tick={shardTick} onCreate={() => setShardComposer({ type: 'ban', action: 'add' })} />
-        <Card title="最近处罚记录" extra={<span className="meta">最近 {punishRows.length} 条</span>}>
-          {!punishRows.length ? <Empty text="暂无处罚记录" /> : <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>信用变化</th><th>原因</th><th>操作人</th></tr></thead>
-            <tbody>{punishRows.map(r => <tr key={r.id}>
-              <td className="meta">{r.created_at}</td>
-              <td><UserLink uid={r.uid} name={r.username || `UID ${r.uid}`} /></td>
-              <td>{r.action === 'revoke' ? <span className="tag green">撤销处罚</span> : <span className="tag red">处罚</span>}</td>
-              <td className="num">{r.credit_before} → {r.credit_after}</td>
-              <td>{r.reason || <span className="meta">—</span>}</td>
-              <td>{r.by_username || (r.by_uid ? `UID ${r.by_uid}` : '系统')}</td>
-            </tr>)}</tbody>
-          </table></div>}
         </Card>
         <Card title="批量 UID 操作">
           <div className="row wrap">
@@ -1212,10 +1170,12 @@ export default function Admin() {
                   <td className="meta"><UserLink uid={a.uid} name={a.username} /></td>
                   <td><span className={`tag ${a.audit_status === 'approved' ? 'green' : a.audit_status === 'pending' ? 'orange' : a.audit_status === 'rejected' ? 'red' : 'grey'}`}>{AUDIT_LABELS[a.audit_status || ''] || '未审核'}</span></td>
                   <td><select className="select" style={{ width: 96, padding: '4px 6px' }} value={a.domain || 'public'}
-                    title="修改文章可见性（不重置审核状态）"
+                    title="修改文章可见性（不重置审核状态；已驳回文章对外不可见）"
                     onChange={e => call(() => put(`/admin/articles/${a.id}/domain`, { domain: e.target.value }), '可见性已更新')}>
                     <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
-                  </select></td>
+                  </select>
+                    {a.audit_status === 'rejected' && <div className="meta" style={{ marginTop: 2 }}>已驳回，对外不可见</div>}
+                  </td>
                   <td className="meta">{a.updated_at || a.created_at}</td>
                   <td><div className="row wrap" style={{ gap: 4 }}>
                     <a className="btn sm" href={`/article/${a.id}`} target="_blank" rel="noreferrer">打开</a>
@@ -1746,7 +1706,7 @@ export default function Admin() {
       key={`${shardComposer.type}-${shardComposer.action}-${(shardComposer.uids || []).join(',')}`}
       initial={shardComposer}
       onClose={() => setShardComposer(null)}
-      onSaved={() => { setShardComposer(null); setShardTick(x => x + 1); loadTab(tab); }}
+      onSaved={() => { setShardComposer(null); loadTab(tab); }}
     />}
   </div>;
 }

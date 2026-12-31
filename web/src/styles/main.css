@@ -503,7 +503,7 @@ table.tbl.problems-tbl { table-layout: fixed; }
   white-space: normal; overflow-wrap: anywhere; word-break: break-all;
   line-height: 1.4;
 }
-.admin-users-table td:last-child .row { gap: 6px; }
+.admin-users-table .admin-user-actions { gap: 6px; }
 
 /* ---------- 标签 ---------- */
 .tag {

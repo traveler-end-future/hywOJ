@@ -114,7 +114,7 @@ export default function Article() {
           <span className="meta" style={{ marginLeft: 8 }}>分享链接：<code>/article/{a.id}</code></span>
         </>}
         {status === 'pending' && <>审核中：请等待管理员在审核工单里处理，结果会通知你。{owner && ' 如需修改请直接编辑并重新申请审核。'}</>}
-        {status === 'rejected' && <>已驳回{a.audit_note ? `：${a.audit_note}` : ''}。可修改内容后重新申请审核。</>}
+        {status === 'rejected' && <>已驳回{a.audit_note ? `：${a.audit_note}` : ''}。当前对外不可见（仅作者与审核员可查看），可修改内容后重新申请审核。</>}
         {status === '' && <>未审核：<b>不会</b>出现在{a.category === 'solution' ? '题解区' : '专栏区'}，但可以凭链接直接分享阅读。{(owner || canEdit) && ' 想被推荐展示请点击右上角「申请审核」。'}</>}
       </div>
       <Markdown text={a.content} />
