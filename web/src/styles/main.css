@@ -496,6 +496,11 @@ table.tbl.problems-tbl { table-layout: fixed; }
 }
 .link-btn:hover { color: var(--link-hover); text-decoration: underline; }
 .link-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; border-radius: 3px; }
+/* 用户管理：IPv6 等长地址在列内折成 2~3 行显示，避免挤占最后的操作按钮列 */
+.admin-users-table .user-ip {
+  white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+  line-height: 1.4; min-width: 140px; max-width: 200px;
+}
 
 /* ---------- 标签 ---------- */
 .tag {
