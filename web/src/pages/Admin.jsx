@@ -855,6 +855,10 @@ export default function Admin() {
         </Card>
         <Card title="用户管理" extra={<input className="input" style={{ width: 220 }} placeholder="搜索用户" value={uq.q} onChange={e => setUq(o => ({ ...o, q: e.target.value, page: 1 }))} onKeyDown={e => e.key === 'Enter' && loadTab('users')} />}>
           {!loaded.users ? <Loading /> : <div className="table-wrap"><table className="tbl admin-users-table">
+            <colgroup>
+              <col style={{ width: '7%' }} /><col style={{ width: '21%' }} /><col style={{ width: '12%' }} />
+              <col style={{ width: '25%' }} /><col style={{ width: '10%' }} /><col />
+            </colgroup>
             <thead><tr><th>UID</th><th>用户名</th><th>身份</th><th>最后登录 IP</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>{users.users?.map(u => <tr key={u.uid}>
               <td className="num">{u.uid}</td><td><UserLink uid={u.uid} name={u.username} /></td>
