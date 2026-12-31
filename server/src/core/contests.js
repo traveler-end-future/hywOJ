@@ -650,6 +650,32 @@ export function standings(ct, user, { forceFull = false, vpMode = false, vpUid =
   return { rule: s.rule, pids: s.pids, letters: Object.fromEntries(s.pids.map((p, i) => [p, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)])), scores: s.scores, rows: out, mode, hidden, note, frozen: mode === 'frozen', phase: contestPhase(ct, now), settings: s, hack_enabled: s.hack_enabled };
 }
 
+// 比赛列表排序：进行中最前（结束早的在前）、待开始居中（开始早的在前）、已结束最后（结束晚的在前）。
+const CONTEST_PHASE_ORDER = { running: 0, before: 1, ended: 2 };
+function contestSortTime(ct, field) {
+  const d = parseDt(ct[field]);
+  return d ? d.getTime() : 0;
+}
+export function sortContestsForList(rows, now = nowStr()) {
+  const phaseOf = new Map(rows.map(c => [c, contestPhase(c, now)]));
+  return rows.slice().sort((a, b) => {
+    const pa = phaseOf.get(a), pb = phaseOf.get(b);
+    const oa = CONTEST_PHASE_ORDER[pa] ?? 3, ob = CONTEST_PHASE_ORDER[pb] ?? 3;
+    if (oa !== ob) return oa - ob;
+    if (pa === 'running') {
+      const d = contestSortTime(a, 'end_time') - contestSortTime(b, 'end_time');
+      if (d) return d;
+    } else if (pa === 'before') {
+      const d = contestSortTime(a, 'start_time') - contestSortTime(b, 'start_time');
+      if (d) return d;
+    } else if (pa === 'ended') {
+      const d = contestSortTime(b, 'end_time') - contestSortTime(a, 'end_time');
+      if (d) return d;
+    }
+    return intOr(b.id) - intOr(a.id);
+  });
+}
+
 export function listContests(user, { page = 1, size = 20, publicOnly = false, domain = '' } = {}) {
   const p = Math.max(1, Math.floor(intOr(page, 1))); const s = Math.min(100, Math.max(1, intOr(size, 20)));
   let rows = db.prepare(`SELECT c.*, u.username AS owner_name, st.name AS source_team_name
@@ -664,7 +690,9 @@ export function listContests(user, { page = 1, size = 20, publicOnly = false, do
   if (!publicOnly && canPublishContest(user) && ['public', 'link', 'private'].includes(wantDomain)) {
     rows = rows.filter(c => (c.domain || 'public') === wantDomain);
   }
-  return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c) })) };
+  const now = nowStr();
+  rows = sortContestsForList(rows, now);
+  return { total: rows.length, page: p, size: s, contests: rows.slice((p - 1) * s, p * s).map(c => publicContest({ ...c, phase: contestPhase(c, now) })) };
 }
 
 export function getContest(user, cid) {
