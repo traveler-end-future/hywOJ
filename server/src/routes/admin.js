@@ -448,6 +448,20 @@ export function registerAdminRoutes(r) {
     if (r.code !== 0) fail('快照创建失败：' + (r.err || '').slice(0, 500), 500);
     return ok({ name: name + '.zip' }, { status: 201 });
   });
+  r.post('/api/admin/snapshots/delete', ctx => {
+    needPerm(ctx, 'backup');
+    const raw = Array.isArray(ctx.body?.names) ? ctx.body.names : (ctx.body?.name ? [ctx.body.name] : []);
+    const names = [...new Set(raw.map(n => path.basename(String(n || ''))).filter(Boolean))];
+    if (!names.length) fail('请选择要删除的快照', 400);
+    const deleted = [];
+    for (const name of names) {
+      if (!/\.(zip|tar\.gz)$/i.test(name)) continue;
+      const fp = path.join(SNAPSHOT_DIR, name);
+      if (fs.existsSync(fp)) { fs.unlinkSync(fp); deleted.push(name); }
+    }
+    if (!deleted.length) fail('快照不存在', 404);
+    return ok({ deleted });
+  });
   r.get('/api/admin/snapshots/:name', ctx => {
     needPerm(ctx, 'backup');
     const name = path.basename(String(ctx.params.name));

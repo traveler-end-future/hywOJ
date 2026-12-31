@@ -20,6 +20,14 @@ const TABS = [
 
 // 管理列表的「查看域」筛选选项：全部 / 公开 / 仅链接 / 隐藏。
 const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏']];
+
+// ISO 时间（快照文件 mtime 等）转本地可读格式：YYYY-MM-DD HH:mm:ss。
+function fmtDateTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso || '');
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 const OWNER_DOMAIN_KINDS = ['problem', 'contest', 'article', 'problem_list', 'ticket'];
 
 // 每个管理项需要的权限（空数组 = 任意管理成员可看；superadmin = 仅超管）。
@@ -128,6 +136,7 @@ export default function Admin() {
   const [capForm, setCapForm] = useState({ endpoint: '', site_key: '', secret: '' });
   const [capCheck, setCapCheck] = useState(null);
   const [snapshots, setSnapshots] = useState([]);
+  const [snapSel, setSnapSel] = useState([]);
   const [settings, setSettings] = useState({});
   const [sensitiveWords, setSensitiveWords] = useState([]);
   const [sensitiveInput, setSensitiveInput] = useState('');
@@ -209,7 +218,11 @@ export default function Admin() {
         try { setJudgePaused(await get('/admin/judge/paused')); } catch { /* ignore */ }
         try { setJudgeQ(await get('/admin/judge/status')); } catch { /* ignore */ }
       }
-      if (t === 'snapshots') setSnapshots((await get('/admin/snapshots')).snapshots || []);
+      if (t === 'snapshots') {
+        const list = (await get('/admin/snapshots')).snapshots || [];
+        setSnapshots(list);
+        setSnapSel(prev => prev.filter(n => list.some(s => s.name === n)));
+      }
       if (t === 'update') setUpdateInfo(await get('/admin/update-info'));
       if (t === 'paint') {
         setPaintKeys((await get('/admin/paint/keys')).keys || []);
@@ -498,7 +511,7 @@ export default function Admin() {
         </div>}>
         <div className="table-wrap"><table className="tbl">
           <thead><tr><th style={{ width: 64 }}>编号</th><th>标题</th><th style={{ width: 130 }}>难度</th>
-            <th>出题人</th><th style={{ width: 84 }}>可见性</th><th style={{ width: 70 }}>锁</th><th>操作</th></tr></thead>
+            <th>出题人</th><th style={{ width: 84 }}>可见性</th><th>操作</th></tr></thead>
           <tbody>{probs.problems?.map(p => <tr key={p.id}>
             <td className="num meta">P{p.id}</td>
             <td><Link to={`/problem/${p.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{p.title}</Link></td>
@@ -506,10 +519,9 @@ export default function Admin() {
             <td className="meta">{p.owner_name || `UID ${p.owner_uid}`}</td>
             <td><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
               {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span></td>
-            <td>{p.locked ? <span className="tag red">已锁</span> : <span className="meta">—</span>}</td>
             <td><div className="row wrap">
               <a className="btn sm" href={`/problem/${p.id}/edit`} target="_blank" rel="noreferrer">编辑</a>
-              <a className="btn sm" href={`/problem/${p.id}/cases`} target="_blank" rel="noreferrer">测试数据</a>
+              <a className="btn sm" href={`/problem/${p.id}/cases`} target="_blank" rel="noreferrer">数据</a>
               <select className="select" style={{ width: 96, padding: '4px 6px' }} value={p.domain}
                 onChange={e => call(() => put(`/problems/${p.id}`, { domain: e.target.value }), '可见性已更新')}>
                 <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
@@ -1156,28 +1168,26 @@ export default function Admin() {
                 <thead><tr>{canBulkArticle && <th style={{ width: 34 }}><input type="checkbox"
                   checked={artList.articles.length > 0 && artList.articles.every(a => artSel.includes(a.id))}
                   onChange={e => setArtSel(e.target.checked ? artList.articles.map(a => a.id) : [])} /></th>}
-                  <th style={{ width: 60 }}>ID</th><th>标题</th><th style={{ width: 90 }}>分类</th>
-                  <th style={{ width: 112 }}>作者</th><th style={{ width: 78 }}>审核</th><th style={{ width: 104 }}>可见性</th>
-                  <th style={{ width: 148 }}>时间</th><th style={{ width: 190 }}>操作</th></tr></thead>
+                  <th style={{ width: 60 }}>ID</th><th style={{ minWidth: 220 }}>标题</th><th style={{ width: 90 }}>分类</th>
+                  <th style={{ width: 112 }}>作者</th><th style={{ width: 78 }}>审核</th>
+                  <th style={{ width: 260 }}>操作</th></tr></thead>
                 <tbody>{artList.articles.map(a => <tr key={a.id}>
                   {canBulkArticle && <td><input type="checkbox" checked={artSel.includes(a.id)}
                     onChange={e => setArtSel(prev => e.target.checked ? [...new Set([...prev, a.id])] : prev.filter(x => x !== a.id))} /></td>}
                   <td className="num meta">#{a.id}</td>
-                  <td><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{a.title}</Link>
+                  <td style={{ minWidth: 220 }}><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{a.title}</Link>
                     {a.problem_id > 0 && <span className="meta"> · P{a.problem_id}</span>}
-                    {a.likes > 0 && <span className="meta"> · 赞 {a.likes}</span>}</td>
+                    {a.likes > 0 && <span className="meta"> · 赞 {a.likes}</span>}
+                    {a.audit_status === 'rejected' && <div className="meta">已驳回，对外不可见</div>}</td>
                   <td className="meta">{ARTICLE_CAT_LABEL[a.category] || a.category}</td>
                   <td className="meta"><UserLink uid={a.uid} name={a.username} /></td>
                   <td><span className={`tag ${a.audit_status === 'approved' ? 'green' : a.audit_status === 'pending' ? 'orange' : a.audit_status === 'rejected' ? 'red' : 'grey'}`}>{AUDIT_LABELS[a.audit_status || ''] || '未审核'}</span></td>
-                  <td><select className="select" style={{ width: 96, padding: '4px 6px' }} value={a.domain || 'public'}
-                    title="修改文章可见性（不重置审核状态；已驳回文章对外不可见）"
-                    onChange={e => call(() => put(`/admin/articles/${a.id}/domain`, { domain: e.target.value }), '可见性已更新')}>
-                    <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
-                  </select>
-                    {a.audit_status === 'rejected' && <div className="meta" style={{ marginTop: 2 }}>已驳回，对外不可见</div>}
-                  </td>
-                  <td className="meta">{a.updated_at || a.created_at}</td>
-                  <td><div className="row wrap" style={{ gap: 4 }}>
+                  <td><div className="row wrap" style={{ gap: 4, alignItems: 'center' }}>
+                    <select className="select" style={{ width: 90, padding: '3px 6px' }} value={a.domain || 'public'}
+                      title="修改文章可见性（不重置审核状态；已驳回文章对外不可见）"
+                      onChange={e => call(() => put(`/admin/articles/${a.id}/domain`, { domain: e.target.value }), '可见性已更新')}>
+                      <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
+                    </select>
                     <a className="btn sm" href={`/article/${a.id}`} target="_blank" rel="noreferrer">打开</a>
                     <a className="btn sm" href={`/article/${a.id}/edit`} target="_blank" rel="noreferrer">编辑</a>
                     {a.audit_status === 'pending' && <>
@@ -1331,16 +1341,52 @@ export default function Admin() {
       </div>}
 
       {tab === 'snapshots' && <>
-        <Card title="数据快照" extra={<button className="btn primary sm" onClick={async () => {
-          try { const r = await post('/admin/snapshot-jobs', {}); toast('快照任务已启动', 'success'); pollJob('snapshot', r.job); }
-          catch (e) { toast(e.message, 'error'); }
-        }}>创建新快照</button>}>
+        <Card title="数据快照" extra={<div className="row wrap" style={{ gap: 6 }}>
+          {snapSel.length > 0 && <button className="btn danger sm" onClick={async () => {
+            const names = [...snapSel];
+            if (!(await appConfirm(`确定删除选中的 ${names.length} 个快照文件？删除后不可恢复。`, { title: '删除快照', danger: true, confirmText: '删除' }))) return;
+            try {
+              const r = await post('/admin/snapshots/delete', { names });
+              toast(`已删除 ${r.deleted?.length || 0} 个快照`, 'success');
+              setSnapSel([]);
+              if (names.includes(serverSnap)) setServerSnap('');
+              setSnapshots((await get('/admin/snapshots')).snapshots || []);
+            } catch (e) { toast(e.message, 'error'); }
+          }}>删除选中（{snapSel.length}）</button>}
+          <button className="btn primary sm" onClick={async () => {
+            try { const r = await post('/admin/snapshot-jobs', {}); toast('快照任务已启动', 'success'); pollJob('snapshot', r.job); }
+            catch (e) { toast(e.message, 'error'); }
+          }}>创建新快照</button>
+        </div>}>
           {job && <div className="rulebox">{job.text}（{job.pct}%）</div>}
           {!loaded.snapshots ? <Loading /> : snapshots.length ? <div className="table-wrap"><table className="tbl">
-            <thead><tr><th>文件名</th><th>大小</th><th>创建时间</th><th>操作</th></tr></thead>
-            <tbody>{snapshots.map(s => <tr key={s.name}><td>{s.name}</td><td className="meta">{Math.round(s.size / 1048576)} MB</td><td className="meta">{s.created_at}</td>
-              <td><a className="btn sm" href={`/api/admin/snapshots/${encodeURIComponent(s.name)}`}>下载</a>
-                <button className="btn sm" onClick={() => setServerSnap(s.name)}>选为导入源</button></td></tr>)}</tbody>
+            <thead><tr>
+              <th style={{ width: 34 }}><input type="checkbox"
+                checked={snapshots.length > 0 && snapshots.every(s => snapSel.includes(s.name))}
+                onChange={e => setSnapSel(e.target.checked ? snapshots.map(s => s.name) : [])} /></th>
+              <th>文件名</th><th style={{ width: 90 }}>大小</th><th style={{ width: 170 }}>创建时间</th><th style={{ width: 210 }}>操作</th>
+            </tr></thead>
+            <tbody>{snapshots.map(s => <tr key={s.name}>
+              <td><input type="checkbox" checked={snapSel.includes(s.name)}
+                onChange={e => setSnapSel(prev => e.target.checked ? [...new Set([...prev, s.name])] : prev.filter(n => n !== s.name))} /></td>
+              <td>{s.name}</td>
+              <td className="meta">{Math.round(s.size / 1048576)} MB</td>
+              <td className="meta">{fmtDateTime(s.created_at)}</td>
+              <td><div className="row wrap" style={{ gap: 4 }}>
+                <a className="btn sm" href={`/api/admin/snapshots/${encodeURIComponent(s.name)}`}>下载</a>
+                <button className="btn sm" onClick={() => setServerSnap(s.name)}>选为导入源</button>
+                <button className="btn sm danger" onClick={async () => {
+                  if (!(await appConfirm(`确定删除快照 ${s.name}？删除后不可恢复。`, { title: '删除快照', danger: true, confirmText: '删除' }))) return;
+                  try {
+                    const r = await post('/admin/snapshots/delete', { names: [s.name] });
+                    toast(`已删除 ${r.deleted?.length || 0} 个快照`, 'success');
+                    setSnapSel(prev => prev.filter(n => n !== s.name));
+                    if (serverSnap === s.name) setServerSnap('');
+                    setSnapshots((await get('/admin/snapshots')).snapshots || []);
+                  } catch (e) { toast(e.message, 'error'); }
+                }}>删除</button>
+              </div></td>
+            </tr>)}</tbody>
           </table></div> : <Empty text="暂无快照" />}
         </Card>
         <Card title="导入本地快照（整体覆写）">
