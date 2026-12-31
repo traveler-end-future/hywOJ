@@ -234,7 +234,7 @@ export default function Contest() {
     {tab === 'desc' && <div className="lg-contest-desc-layout">
       <Card title="比赛简介" className="lg-card">
         {ct.description?.trim()
-          ? <Markdown text={ct.description} />
+          ? <Markdown text={ct.description} mentions quickLinks />
           : <Empty text="暂无比赛简介" />}
         {ruleInfo?.desc && <div className="rulebox" style={{ marginTop: 14 }}>
           <b>赛制：{ruleInfo.label}</b>
