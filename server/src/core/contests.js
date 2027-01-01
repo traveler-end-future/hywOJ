@@ -474,28 +474,60 @@ export function effectiveScore(sub, full) {
   if (sub.status === 'AC') return full;
   if (sub.status === 'CE') return 0;
   let score = 0;
+  let fromDetail = false;
+  let average = false;
+  let legacyFullScale = false;
   try {
     const d = JSON.parse(sub.detail || '{}');
-    if (Number.isFinite(d.score)) score = Number(d.score);
-    else if (Array.isArray(d.cases)) score = d.cases.reduce((s, c) => s + (Number(c.score) || 0), 0);
+    // average 题（无测试点分值，按 AC/PC 占比得 0~100 分）的 submissions.score 是满分制，需要按 full 缩放。
+    average = d.scoring === 'average' || (Array.isArray(d.results) && Number(d.max_score) === 0);
+    if (Number.isFinite(d.score)) { score = Number(d.score); fromDetail = true; legacyFullScale = true; }
+    else if (Array.isArray(d.cases)) {
+      score = d.cases.reduce((s, c) => s + (Number(c.score) || 0), 0);
+      fromDetail = score > 0;
+      legacyFullScale = score > 0 && score <= 100;
+    } else if (Array.isArray(d.results)) {
+      score = d.results.reduce((s, c) => s + (Number(c.score) || 0), 0);
+      fromDetail = score > 0;
+    }
   } catch { /* ignore */ }
-  if (score > 0 && score <= 100 && full !== 100) score = Math.round(score * full / 100);
+  // 兜底：评测结果早已写入 submissions.score（含 average 计分），detail 无分值时直接采用。
+  if (!fromDetail) score = Number(sub.score) || 0;
+  // 只有满分制（0~100）的分数才按题分 full 缩放；sum 题分数就是题面分，直接截到 full。
+  if ((average || legacyFullScale) && score > 0 && score <= 100 && full !== 100) score = Math.round(score * full / 100);
   return Math.max(0, Math.min(full, Math.round(score)));
+}
+
+// 无测试点级分值的提交（average 无分值题 / 仅有 results[] 的现行 detail）：
+// 同一历史提交无法按测试点拆开累计，strict 规则退化为取各提交满分制得分中的最高值。
+function hasPerCaseScores(sub) {
+  let d = {};
+  try { d = JSON.parse(sub.detail || '{}'); } catch { /* ignore */ }
+  const cases = Array.isArray(d.cases) ? d.cases : (Array.isArray(d.results) ? d.results : []);
+  return cases.some(c => Number(c && c.score) > 0);
 }
 
 export function strictBest(subs, full) {
   const perCase = new Map();
+  let bestNoCase = 0;
+  let anyCases = false;
   for (const sub of subs) {
+    if (!hasPerCaseScores(sub)) {
+      bestNoCase = Math.max(bestNoCase, effectiveScore(sub, full));
+      continue;
+    }
+    anyCases = true;
     let d = {};
     try { d = JSON.parse(sub.detail || '{}'); } catch { /* ignore */ }
-    const cases = Array.isArray(d.cases) ? d.cases : [];
+    const cases = Array.isArray(d.cases) ? d.cases : d.results;
     cases.forEach((c, i) => { perCase.set(i, Math.max(perCase.get(i) || 0, Number(c.score) || 0)); });
     if (sub.status === 'AC') cases.forEach((_, i) => perCase.set(i, full / Math.max(1, cases.length)));
   }
-  if (!perCase.size) return 0;
-  let sum = 0; let i = 0;
-  for (const v of perCase.values()) { sum += Math.min(full / perCase.size, v); i++; }
-  return Math.min(full, Math.round(sum));
+  let sum = 0;
+  if (anyCases) {
+    for (const v of perCase.values()) sum += Math.min(full / perCase.size, v);
+  }
+  return Math.min(full, Math.round(Math.max(sum, bestNoCase)));
 }
 
 export function standings(ct, user, { forceFull = false, vpMode = false, vpUid = 0 } = {}) {

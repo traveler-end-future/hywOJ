@@ -527,7 +527,9 @@ export async function judgeCode(code, lang, cases, scoring = 'average', job = {}
     const firstFail = clean.find(x => x.status !== 'AC' && x.status !== 'SKIP' && x.status !== 'PC');
     const hasPc = clean.some(x => x.status === 'PC');
     const status = firstFail ? firstFail.status : (hasPc ? 'PC' : (clean.some(x => x.status === 'SKIP') ? 'WA' : 'AC'));
-    const detailObj = { results: clean, max_score: maxScore };
+    const averageMode = scoring === 'average' && maxScore === 0;
+    const detailObj = { results: clean, max_score: maxScore, score: totalScore };
+    if (averageMode) detailObj.scoring = 'average';
     if (useSpj) detailObj.special_judge = true;
     if (subtaskSummary) detailObj.subtasks = subtaskSummary;
     if (binary && (probeCount > 0 || inferredCount > 0)) {
