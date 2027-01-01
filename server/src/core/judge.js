@@ -257,7 +257,13 @@ export function pump() {
 }
 
 async function runJob(job) {
-  if (cancelSet.has(job.sid)) return;
+  // 仅在本次任务执行期间才把 sid 视为可取消：用局部标记记录取消状态，避免把
+  // 之前中止遗留的 cancelSet 标记当成当前任务已取消，导致任务直接返回、状态永远停在 PENDING。
+  const cancelSid = job.sid;
+  if (cancelSid && cancelSet.has(cancelSid)) {
+    // 防御：上一个任务异常退出时可能留下 cancelSet 标记，此时直接清理后继续执行。
+    cancelSet.delete(cancelSid);
+  }
   db.prepare("UPDATE submissions SET status='JUDGING' WHERE id=?").run(job.sid);
   let cases = job.cases;
   let genInfo = null;
@@ -325,7 +331,7 @@ async function runJob(job) {
     if (hasEnabledJudgeNodes() && casesBytes <= REMOTE_CASES_MAX_BYTES) {
       // 远程优先：发送前先探测节点健康，异常自动换下一台；全部失败返回 null 回退本机。
       // 测试数据总量超过 REMOTE_CASES_MAX_BYTES 的题目不走远程（见 casesOf / 常量说明）。
-      result = await runRemoteJob(job, cases, { isCancelled: () => cancelSet.has(job.sid) });
+      result = await runRemoteJob(job, cases, { isCancelled: () => cancelSet.has(cancelSid) });
     }
     if (!result) {
       const release = await acquireLocalSlot();
@@ -341,7 +347,7 @@ async function runJob(job) {
           });
       } finally { release(); }
     }
-    if (cancelSet.has(job.sid) && result.status !== 'CANCELLED') {
+    if (cancelSid && cancelSet.has(cancelSid) && result.status !== 'CANCELLED') {
       result = { status: 'CANCELLED', score: 0, runtime: 0, detail: '本次评测已被管理员中止。' };
     }
     if (genInfo && result && typeof result.detail === 'string') {
@@ -368,7 +374,7 @@ async function runJob(job) {
   } catch (e) {
     db.prepare("UPDATE submissions SET status='RE',score=0,detail=? WHERE id=?").run(String(e), job.sid);
   } finally {
-    if (job.sid) cancelSet.delete(job.sid);
+    if (cancelSid) cancelSet.delete(cancelSid);
   }
 }
 
@@ -390,6 +396,9 @@ export function rejudge(sid, { full = false, o2 } = {}) {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(row.problem_id);
   const code = readSubmissionCode(row);
   if (!code) return false;
+  // 重新排队前清除该提交可能残留的取消标记：否则新任务会被当成已取消而直接返回，
+  // 状态永远停在 PENDING 且不再参与后续评测。
+  cancelSet.delete(row.id);
   // O2 仅对 C++14 / ++C 生效；重测时如指定了 O2 选项，同步更新记录里的 O2 标记。
   const allowsO2 = row.language === 'cpp14' || row.language === 'plusc';
   const override = o2 === undefined || o2 === null ? null : !!o2;
@@ -482,19 +491,30 @@ export function judgeQueueStatus() {
 
 export function pauseJudge(on) { paused.value = !!on; if (!paused.value) setImmediate(pump); return paused.value; }
 export function stopAllJudges() {
-  for (const sid of queue.map(j => j.sid)) cancelSet.add(sid);
+  // 所有入队 + 正在执行的任务一并取消：只处理 queue 会漏掉正在执行的任务，
+  // 且会把 sid 永久残留在 cancelSet 里，导致之后重测的新任务被误判为已取消。
+  const queuedIds = new Set(queue.map(j => j.sid).filter(Boolean));
+  const runningIds = new Set(Array.from(runningJobs.keys()).map(j => j.sid).filter(Boolean));
+  const ids = new Set([...queuedIds, ...runningIds]);
   queue.length = 0;
-  for (const sid of cancelSet) {
+  const stmt = db.prepare("UPDATE submissions SET status='CANCELLED',detail='本次评测已被管理员中止。' WHERE id=? AND status IN ('PENDING','JUDGING')");
+  for (const sid of ids) {
+    if (runningIds.has(sid)) cancelSet.add(sid); // 仅正在执行的任务需要取消标记；runJob 结束时会删除
     cancelRemoteJob(sid);
-    db.prepare("UPDATE submissions SET status='CANCELLED',detail='本次评测已被管理员中止。' WHERE id=? AND status IN ('PENDING','JUDGING')").run(sid);
+    stmt.run(sid);
   }
-  return cancelSet.size;
+  // 排队中的任务已被清出队列、没有 runJob 去清理标记，确保它们不在 cancelSet 里。
+  for (const sid of queuedIds) if (!runningIds.has(sid)) cancelSet.delete(sid);
+  return ids.size;
 }
 export function cancelJudge(sid) {
   const id = intOr(sid);
-  cancelSet.add(id);
+  const isRunning = Array.from(runningJobs.keys()).some(j => j.sid === id);
+  if (isRunning) cancelSet.add(id);
   cancelRemoteJob(id);
   db.prepare("UPDATE submissions SET status='CANCELLED',detail='本次评测已被管理员中止。' WHERE id=? AND status IN ('PENDING','JUDGING')").run(id);
+  // 没有运行中的任务消费的取消标记直接清掉，避免残留影响后续重测。
+  if (!isRunning) cancelSet.delete(id);
   return true;
 }
 
