@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Pager, Empty, Loading, UserLink, UserAvatar } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 const BOARDS = [
   { key: '', label: '全部讨论', icon: 'fa-solid fa-comments', desc: '查看所有板块的最新讨论' },
@@ -87,7 +88,7 @@ export default function Discuss() {
                     <span className={`lg-board-badge board-${p.board || 'academic'}`}>{BOARD_LABELS[p.board] || '讨论'}</span>
                     {p.board === 'problem' && p.problem_id ? <Link to={`/problem/${p.problem_id}`} className="lg-problem-link">#{p.problem_id}</Link> : null}
                     <span><UserLink uid={p.uid} name={p.username} plain /></span>
-                    <span className="meta">{p.created_at}</span>
+                    <span className="meta">{fmtTime(p.created_at)}</span>
                   </div>
                 </div>
                 <div className="lg-post-replies" title={`${p.replies} 条回复`}>

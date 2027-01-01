@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get } from '../api.js';
 import { Card, Empty, Loading, Modal, UserLink } from '../components/Common.jsx';
 import { useApp } from '../context.jsx';
+import { fmtTime } from '../time.js';
 
 export default function Ranking() {
   const { me } = useApp();
@@ -61,14 +62,14 @@ export default function Ranking() {
 
     {me && guzhi && <Card title="我的咕值">
       <div className="row wrap">{Object.entries(guzhi.items || {}).map(([k, v]) => <span key={k} className="tag">{k}: {v}</span>)}</div>
-      <div className="meta" style={{ marginTop: 8 }}>总分 {guzhi.total} · {guzhi.level?.name} · 更新于 {guzhi.updated_at}</div>
+      <div className="meta" style={{ marginTop: 8 }}>总分 {guzhi.total} · {guzhi.level?.name} · 更新于 {fmtTime(guzhi.updated_at)}</div>
     </Card>}
 
     {history !== null && <Modal title="Rating 历史" onClose={() => setHistory(null)}>
       {history.length ? <div className="table-wrap"><table className="tbl">
         <thead><tr><th>时间</th><th>比赛</th><th>排名</th><th>变化</th><th className="hide-sm">新分</th></tr></thead>
         <tbody>{history.map(h => <tr key={h.id}>
-          <td className="meta">{h.created_at}</td><td>{h.contest_title || `#${h.contest_id}`}</td>
+          <td className="meta">{fmtTime(h.created_at)}</td><td>{h.contest_title || `#${h.contest_id}`}</td>
           <td className="num">{h.rank}</td>
           <td className="num" style={{ color: h.delta >= 0 ? 'var(--success)' : 'var(--danger)' }}>{h.delta >= 0 ? '+' : ''}{h.delta}</td>
           <td className="num hide-sm">{h.new_rating}</td>

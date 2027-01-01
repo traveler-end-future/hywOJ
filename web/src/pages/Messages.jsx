@@ -4,15 +4,14 @@ import { get, post, del } from '../api.js';
 import { onSocketMessage, onSocketReady } from '../ws.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, Loading, UserLink, UserName, Pager, Avatar, Modal } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 // Page size for a conversation is fixed by the server; never sent as a query.
 const CHAT_PAGE_SIZE = 50;
 
-// Show the same timestamp format as the server for optimistic bubbles.
+// Show the same timestamp format as the server for optimistic bubbles（显示统一两位年份）。
 function nowLabel() {
-  const d = new Date();
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return fmtTime(new Date());
 }
 
 export default function Messages() {
@@ -256,7 +255,7 @@ export default function Messages() {
         <div ref={listRef} className="msg-list">
           {chatLoading ? <Loading /> : chat.messages?.length ? chat.messages.map(m => <div key={m.id} style={{ display: 'flex', justifyContent: Number(m.sender_uid) === Number(me.uid) ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
             <div className={`msg-bubble${Number(m.sender_uid) === Number(me.uid) ? ' mine' : ''}`} style={{ maxWidth: '72%', padding: '8px 13px' }}>
-              <div>{m.content}</div><div className="msg-time">{m.created_at}</div>
+              <div>{m.content}</div><div className="msg-time">{fmtTime(m.created_at)}</div>
             </div>
           </div>) : <Empty text="还没有消息，发一条打个招呼吧" />}
         </div>

@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, Pager, Empty, Loading, UserLink, LoadError } from '../components/Common.jsx';
 import { ArticleExcerpt } from '../components/Markdown.jsx';
 import { ARTICLE_CATS, ARTICLE_CAT_LABEL } from '../articleMeta.js';
+import { fmtTime } from '../time.js';
 
 export default function Articles() {
   const { me } = useApp();
@@ -45,7 +46,7 @@ export default function Articles() {
             <Link to={`/article/${a.id}`} style={{ fontSize: 16, fontWeight: 700 }}>{a.title}</Link>
             <span className="tag grey">{ARTICLE_CAT_LABEL[a.category] || a.category}</span>
           </div>
-          <div className="meta" style={{ margin: '6px 0' }}><UserLink uid={a.uid} name={a.username} /> · {a.created_at} · {a.likes || 0} 赞</div>
+          <div className="meta" style={{ margin: '6px 0' }}><UserLink uid={a.uid} name={a.username} /> · {fmtTime(a.created_at)} · {a.likes || 0} 赞</div>
           <ArticleExcerpt id={a.id} text={a.preview || ''} preview />
         </div>)}
       </div>

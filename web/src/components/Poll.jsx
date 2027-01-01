@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { post } from '../api.js';
 import { useApp } from '../context.jsx';
+import { fmtTime } from '../time.js';
 
 // 讨论区投票帖里的投票器：选项、票数、结束/重开。
 // 投票数据来自 GET /api/discussions/:id 的 poll 字段。
@@ -50,7 +51,7 @@ export default function PollWidget({ poll: initial, onReload }) {
       {poll.voters} 人参与 · {poll.total_votes} 票
       {' '}<span className={`tag ${poll.open ? 'green' : 'grey'}`}>{poll.open ? '进行中' : '已结束'}</span>
       {poll.multi ? <span className="tag blue" style={{ marginLeft: 6 }}>多选</span> : null}
-      {poll.ends_at ? <span style={{ marginLeft: 8 }}>截止 {poll.ends_at}</span> : null}
+      {poll.ends_at ? <span style={{ marginLeft: 8 }}>截止 {fmtTime(poll.ends_at)}</span> : null}
     </div>
     <div className="poll-options">
       {poll.options.map(o => {

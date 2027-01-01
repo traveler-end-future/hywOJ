@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Empty, Loading, Modal, Pager, UserLink } from './Common.jsx';
+import { fmtMinute } from '../time.js';
 
 // 陶片类型元数据：与后端 core/shards.js 的 SHARD_TYPES 保持一致。
 export const SHARD_TYPES = [
@@ -91,7 +92,7 @@ export function ShardCard({ s }) {
         <header className="tp-head">
           <span className={`tag ${meta.tone}`}>{meta.label}{actionText && !['perm_add', 'perm_revoke'].includes(s.type) ? `·${actionText}` : ''}</span>
           <span className="tp-id">#{s.id}</span>
-          <span className="tp-time"><i className="fa-regular fa-clock" />{String(s.created_at || '').slice(0, 16)}</span>
+          <span className="tp-time"><i className="fa-regular fa-clock" />{fmtMinute(s.created_at)}</span>
         </header>
         {s.reason ? <p className="tp-reason">{s.reason}</p> : <p className="tp-reason tp-reason-empty">（未填写原因）</p>}
         {items.length > 0 && <div className="tp-users">

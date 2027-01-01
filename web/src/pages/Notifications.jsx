@@ -4,6 +4,7 @@ import { get, post } from '../api.js';
 import { onSocketMessage, onSocketReady } from '../ws.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, Pager, UserLink } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 const KINDS = {
   system: ['系统', 'fa-bullhorn'],
@@ -113,7 +114,7 @@ export default function Notifications() {
                 <span className="notif-meta">
                   <span className="tag grey">{label}</span>
                   {n.actor_name && <span onClick={e => e.stopPropagation()}><UserLink uid={n.actor_uid} name={n.actor_name} /></span>}
-                  <span className="meta">{n.created_at}</span>
+                  <span className="meta">{fmtTime(n.created_at)}</span>
                 </span>
               </span>
               {n.link && <i className="fa-solid fa-chevron-right notif-go" aria-hidden="true" />}

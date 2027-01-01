@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, UserLink, MdEditor, Pager, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appConfirm } from '../alert.js';
+import { fmtTime } from '../time.js';
 
 // 团队讨论详情：展示与交互沿用全站讨论页（Markdown、@ 提及、回复、删除、置顶）。
 export default function TeamDiscussion() {
@@ -56,7 +57,7 @@ export default function TeamDiscussion() {
     <Card title={p.title} extra={<div className="row">
       <span className="tag">团队讨论</span>
       {p.pinned ? <span className="tag green">置顶</span> : null}
-      <span className="meta"><UserLink uid={p.uid} name={p.username} /> · {p.created_at}</span>
+      <span className="meta"><UserLink uid={p.uid} name={p.username} /> · {fmtTime(p.created_at)}</span>
       {canManage && <button className="btn sm" onClick={() => togglePin(!p.pinned)}>{p.pinned ? '取消置顶' : '置顶'}</button>}
       {canDel && <button className="btn sm danger" onClick={async () => {
         if (await appConfirm('确定删除？', { title: '删除讨论', danger: true, confirmText: '删除' })) {
@@ -73,7 +74,7 @@ export default function TeamDiscussion() {
     <Card title={`回复（${data.total || data.replies.length}）`}>
       {data.replies.map(r => <div key={r.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--border)' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span><UserLink uid={r.uid} name={r.username} /> <span className="meta">{r.created_at}</span></span>
+          <span><UserLink uid={r.uid} name={r.username} /> <span className="meta">{fmtTime(r.created_at)}</span></span>
           {me && (Number(me.uid) === Number(r.uid) || canManage) &&
             <button className="btn sm ghost" onClick={async () => {
               if (await appConfirm('删除该回复？', { title: '删除回复', danger: true, confirmText: '删除' })) {

@@ -6,6 +6,7 @@ import { Card, Empty, LoadError, DifficultyTag, TagPill, UserLink } from '../com
 import { Markdown } from '../components/Markdown.jsx';
 import { appConfirm } from '../alert.js';
 import { parseProblemTags } from '../tagUtils.js';
+import { fmtTime } from '../time.js';
 
 const LIST_TABS = [['desc', '题单简介'], ['problems', '题目列表']];
 
@@ -116,7 +117,7 @@ export default function List() {
           <span><i className="fa-regular fa-user" aria-hidden="true" /> 题单主人 <UserLink uid={list.owner_uid} name={list.owner_name} plain /></span>
           {Number(list.source_team_id) > 0 && <span><i className="fa-solid fa-users" aria-hidden="true" /> 来源 <Link to={`/team/${list.source_team_id}`}>{list.source_team_name || `团队 #${list.source_team_id}`}</Link></span>}
           <span><i className="fa-solid fa-book-open" aria-hidden="true" /> {items.length} 道题</span>
-          <span><i className="fa-regular fa-clock" aria-hidden="true" /> 更新于 {list.updated_at || list.created_at}</span>
+          <span><i className="fa-regular fa-clock" aria-hidden="true" /> 更新于 {fmtTime(list.updated_at || list.created_at)}</span>
         </div>
       </div>
       <div className="lg-list-detail-side">
@@ -151,7 +152,7 @@ export default function List() {
         </div>
         <div className="grid" style={{ gap: 12 }}>
           <div><div className="meta">创建者</div><UserLink uid={list.owner_uid} name={list.owner_name} /></div>
-          <div><div className="meta">创建 / 更新时间</div><span className="meta">{list.created_at || '—'} / {list.updated_at || '—'}</span></div>
+          <div><div className="meta">创建 / 更新时间</div><span className="meta">{list.created_at ? fmtTime(list.created_at) : '—'} / {list.updated_at ? fmtTime(list.updated_at) : '—'}</span></div>
           <div><button className="btn primary sm" onClick={() => setTab('problems')}>查看题目列表 <i className="fa-solid fa-arrow-right" aria-hidden="true" /></button></div>
         </div>
       </Card>

@@ -494,7 +494,16 @@ export function getTicket(user, id, { page = 1, size = 50 } = {}) {
   const replies = db.prepare('SELECT * FROM ticket_replies WHERE ticket_id=? ORDER BY id LIMIT ? OFFSET ?').all(t.id, s, (p - 1) * s);
   const children = db.prepare('SELECT id,title,status FROM tickets WHERE parent_id=? ORDER BY id').all(t.id);
   const parent = intOr(t.parent_id) ? db.prepare('SELECT id,title,status FROM tickets WHERE id=?').get(t.parent_id) : null;
-  return { ticket: t, replies, children, parent, total, page: p, size: s };
+  // 申请进入主题库的工单：附带全部关联题目的摘要（id、标题、可见性），供详情页展示与审批。
+  let problems = [];
+  if (t.kind === 'publish') {
+    const pidList = ticketProblemIds(t);
+    problems = pidList.map(pid => {
+      const row = db.prepare('SELECT id,title,domain FROM problems WHERE id=?').get(pid);
+      return row ? { id: row.id, title: row.title || '', domain: row.domain || 'public' } : { id: pid, title: '', domain: '' };
+    });
+  }
+  return { ticket: t, replies, children, parent, total, page: p, size: s, problems };
 }
 
 // The author may edit title/content of their own ticket once per calendar day.
@@ -517,6 +526,36 @@ export function updateTicketByAuthor(user, id, data) {
     .run(title, content, nowStr(), nowStr(), t.id, user.uid);
   if (!info.changes) throw new ValueError('每张工单每天只能修改一次，请明天再来');
   return true;
+}
+
+// 「申请进入主题库」工单可关联多道题目：tickets.problem_ids 存逗号分隔的题目编号，
+// problem_id 保留第一题以兼容旧的单题逻辑与列表展示；旧工单只有 problem_ids 为空串。
+export function ticketProblemIds(t) {
+  if (!t) return [];
+  const raw = Array.isArray(t.problem_ids) ? t.problem_ids : String(t.problem_ids || '').split(/[\s,，;；]+/);
+  const out = [];
+  for (const part of raw) {
+    const n = intOr(part);
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  if (!out.length) {
+    const single = intOr(t.problem_id);
+    if (single > 0) out.push(single);
+  }
+  return out.slice(0, 300);
+}
+
+// 解析工单表单传入的题目列表（支持数组或逗号/空格/换行分隔的字符串）。
+export function parseTicketProblemIds(input) {
+  const raw = Array.isArray(input) ? input : String(input == null ? '' : input).split(/[\s,，;；、]+/);
+  const out = [];
+  for (const part of raw) {
+    const s = String(part == null ? '' : part).trim().replace(/^#/, '');
+    if (!s) continue;
+    const n = intOr(s);
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
 }
 
 export function createTicket(user, data) {
@@ -556,13 +595,31 @@ export function createTicket(user, data) {
     if (pending) throw new ValueError('你已有待处理的标签申请工单，请处理完成后再提交');
   }
   let problemId = kind === 'contest' ? 0 : intOr(data.problem_id);
+  let problemIds = [];
   if (kind === 'publish') {
-    const prob = problemId > 0 ? db.prepare('SELECT id,owner_uid,domain FROM problems WHERE id=?').get(problemId) : null;
-    if (!prob) throw new ValueError('题目不存在');
-    if (Number(prob.owner_uid) !== Number(user.uid) && !hasPerm(user, 'problem')) throw new ValueError('只能为自己的题目申请进入主题库');
-    if ((prob.domain || 'public') === 'public') throw new ValueError('这道题已经在主题库中');
-    const exist = db.prepare("SELECT id FROM tickets WHERE kind='publish' AND problem_id=? AND status IN ('open','processing') ORDER BY id DESC LIMIT 1").get(problemId);
-    if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
+    // 支持一次关联多题（套题 / 赛题批量推送）；未传列表时退化为表单里的单个 problem_id。
+    const requested = parseTicketProblemIds([
+      ...parseTicketProblemIds(data.problem_ids),
+      ...(intOr(data.problem_id) > 0 ? [intOr(data.problem_id)] : []),
+    ]);
+    if (!requested.length) throw new ValueError('题目不存在');
+    if (requested.length > 200) throw new ValueError('单张工单最多关联 200 道题目');
+    // 同一题目在任意待审的申请工单里已有关联（含多题工单的 problem_ids）。
+    const pendingRows = db.prepare("SELECT id,problem_id,problem_ids FROM tickets WHERE kind='publish' AND status IN ('open','processing') ORDER BY id DESC").all();
+    const pendingByProblem = new Map();
+    for (const row of pendingRows) {
+      for (const pid of ticketProblemIds(row)) if (!pendingByProblem.has(pid)) pendingByProblem.set(pid, row.id);
+    }
+    for (const pid of requested) {
+      const prob = db.prepare('SELECT id,owner_uid,domain FROM problems WHERE id=?').get(pid);
+      if (!prob) throw new ValueError(`题目 #${pid} 不存在`);
+      if (Number(prob.owner_uid) !== Number(user.uid) && !hasPerm(user, 'problem')) throw new ValueError('只能为自己的题目申请进入主题库');
+      if ((prob.domain || 'public') === 'public') throw new ValueError(requested.length > 1 ? `题目 #${pid} 已经在主题库中` : '这道题已经在主题库中');
+      const existId = pendingByProblem.get(pid);
+      if (existId) throw new ValueError(requested.length > 1 ? `题目 #${pid} 已经在工单 #${existId} 里等着审核了，请耐心等待` : `已经在工单 #${existId} 里等着审核了，请耐心等待`);
+    }
+    problemIds = requested;
+    problemId = requested[0] || 0;
   }
   const muteDays = 0;
   // 专栏/题解审核工单只能由文章作者本人提交，且不能重复提交待处理工单；
@@ -577,10 +634,11 @@ export function createTicket(user, data) {
     if (exist) throw new ValueError(`已经在工单 #${exist.id} 里等着审核了，请耐心等待`);
   }
   const domain = ticketDomainForKind(kind, data.domain);
-  const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id,domain) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+  const info = db.prepare('INSERT INTO tickets(uid,username,kind,problem_id,contest_id,title,content,status,created_at,updated_at,perm_items,improve_item,tag_item,article_id,mute_days,parent_id,domain,problem_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .run(user.uid, user.username, kind, problemId,
       kind === 'contest' ? intOr(data.contest_id || data.problem_id) : intOr(data.contest_id), title, content, 'open', nowStr(), nowStr(),
-      permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id), domain);
+      permItems, String(data.improve_item || '').slice(0, 100), tagItem, articleId, muteDays, intOr(data.parent_id), domain,
+      problemIds.length > 1 ? problemIds.join(',') : '');
   notify(1, 'ticket', '新工单', title, `/ticket/${info.lastInsertRowid}`, user.uid, user.username);
   notifyMentions(content, 'ticket', `工单提及：${title}`, `/ticket/${info.lastInsertRowid}`, user);
   return Number(info.lastInsertRowid);

@@ -6,6 +6,7 @@ import { Card, Empty, Loading, Modal, UserLink, LoadError, DifficultyTag, TagPil
 import { Markdown } from '../components/Markdown.jsx';
 import { appPrompt } from '../alert.js';
 import { parseProblemTags } from '../tagUtils.js';
+import { fmtTime } from '../time.js';
 
 const RULE_LABELS = {
   ioi: 'IOI', oi: 'OI', icpc: 'ICPC', leduo: '乐多', atcoder: 'AtCoder',
@@ -217,7 +218,7 @@ export default function Contest() {
         </div>
       </div>
       <div className="lg-contest-hero-meta">
-        <span><i className="fa-regular fa-clock" aria-hidden="true" /> {ct.start_time} ~ {ct.end_time}</span>
+        <span><i className="fa-regular fa-clock" aria-hidden="true" /> {fmtTime(ct.start_time)} ~ {fmtTime(ct.end_time)}</span>
         <span><i className="fa-regular fa-user" aria-hidden="true" /> 出题人 <UserLink uid={ct.owner_uid} name={data.owner_name || `UID ${ct.owner_uid}`} plain /></span>
         {Number(ct.source_team_id) > 0 && <span><i className="fa-solid fa-users" aria-hidden="true" /> 来源 <Link to={`/team/${ct.source_team_id}`}>{ct.source_team_name || `团队 #${ct.source_team_id}`}</Link></span>}
         <span><i className="fa-solid fa-list-check" aria-hidden="true" /> {problems.length} 道题</span>
@@ -252,7 +253,7 @@ export default function Contest() {
             : data.signup?.signed
               ? data.signup?.flexible
                 ? <div>
-                    <div className="okbox">你已参加本场灵活参赛：<b>{data.signup.joined_at}</b> 开始，个人截止 <b>{data.signup.deadline}</b>。</div>
+                    <div className="okbox">你已参加本场灵活参赛：<b>{fmtTime(data.signup.joined_at)}</b> 开始，个人截止 <b>{fmtTime(data.signup.deadline)}</b>。</div>
                     <div className="meta" style={{ marginTop: 8 }}>
                       {data.signup.time_left_ms > 0
                         ? <>从参加时刻起连续计时 {data.signup.flexible_minutes} 分钟{data.signup.deadline === ct.end_time ? '（因比赛结束时间限制，最晚到比赛结束）' : ''}，剩余约 {Math.ceil(data.signup.time_left_ms / 60000)} 分钟。</>
@@ -333,7 +334,7 @@ export default function Contest() {
 
       {data.vp ? <Card title="Virtual Participation" tight className="lg-card">
         <div className="row wrap">
-          <span className="meta">VP 已开始于 {data.vp.start_at}，结束于 {data.vp.end_at}。</span>
+          <span className="meta">VP 已开始于 {fmtTime(data.vp.start_at)}，结束于 {fmtTime(data.vp.end_at)}。</span>
           <button className="btn sm" onClick={() => vpAction('stop')}>结束 VP</button>
         </div>
       </Card> : (me && phase !== 'before' && <Card title="Virtual Participation" tight className="lg-card">
@@ -365,7 +366,7 @@ export default function Contest() {
           <div key={t.id} className="card tight" style={{ marginBottom: 10 }}>
             <div className="row wrap" style={{ justifyContent: 'space-between' }}>
               <b>提交 #{t.id} · 题目 {letterOf(t.problem_id)} (#{t.problem_id}) · <UserLink uid={t.uid} name={t.username} /></b>
-              <span className="meta">{t.created_at} · <Link to={`/submission/${t.id}`}>查看代码 →</Link></span>
+              <span className="meta">{fmtTime(t.created_at)} · <Link to={`/submission/${t.id}`}>查看代码 →</Link></span>
             </div>
             {me && Number(me.uid) !== Number(t.uid) && data.hack.available && <>
               <label className="field" style={{ marginTop: 8 }}><span>Hack 输入（stdin）</span>
@@ -387,7 +388,7 @@ export default function Contest() {
             <td>{letterOf(h.problem_id)} (#{h.problem_id})</td>
             <td><span className={`tag ${h.verdict === 'success' ? 'green' : 'red'}`}>{h.verdict === 'success' ? '成功' : '失败'}</span></td>
             <td className="num">{h.delta > 0 ? `+${h.delta}` : h.delta}</td>
-            <td className="meta">{h.created_at}</td>
+            <td className="meta">{fmtTime(h.created_at)}</td>
           </tr>)}</tbody>
         </table></div> : <Empty text="暂无 Hack 记录" />}
       </Card>
@@ -403,7 +404,7 @@ export default function Contest() {
           <td><StatusTag value={s.status} /></td>
           <td className="num hide-sm">{s.score}</td>
           <td className="meta hide-sm">{s.language}</td>
-          <td className="meta hide-sm">{s.created_at}</td>
+          <td className="meta hide-sm">{fmtTime(s.created_at)}</td>
         </tr>)}</tbody>
       </table></div> : <Empty text="本场比赛暂无提交" />}
       {subData && subData.total > 20 && <div className="row wrap" style={{ marginTop: 10, justifyContent: 'center' }}>
@@ -422,7 +423,7 @@ export default function Contest() {
       <table className="tbl"><thead><tr><th>成员</th><th>加入时间</th><th>操作</th></tr></thead><tbody>
         {(mgrData?.managers || []).map(m => <tr key={m.uid}>
           <td><UserLink uid={m.uid} name={m.username || `UID ${m.uid}`} /></td>
-          <td className="meta">{m.created_at}</td>
+          <td className="meta">{fmtTime(m.created_at)}</td>
           <td>{data.signup?.can_manage && <button className="btn sm danger" onClick={async () => { try { await del(`/contests/${cid}/managers/${m.uid}`); toast('已移除', 'success'); reloadMgr(); } catch (e) { toast(e.message, 'error'); } }}>移除</button>}</td>
         </tr>)}
         {!mgrData?.managers?.length && <tr><td colSpan={3} className="meta">还没有成员（举办者本身有全部权限）</td></tr>}
@@ -491,7 +492,7 @@ export default function Contest() {
             <td><UserLink uid={s.uid} name={s.username || `UID ${s.uid}`} /></td>
             <td className="num hide-sm">{s.uid}</td>
             <td className="num hide-sm">{s.rating ?? '—'}</td>
-            <td className="meta">{s.created_at}</td>
+            <td className="meta">{fmtTime(s.created_at)}</td>
           </tr>)}</tbody>
         </table></div> : <Empty text={q ? '没有匹配的报名用户' : '还没有人报名'} />;
       })()}

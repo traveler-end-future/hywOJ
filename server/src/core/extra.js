@@ -7,7 +7,7 @@ import { nowStr, intOr, ValueError, verifyPassword } from '../util.js';
 import { userRow, hasPerm, manageGuard, notify, permMask, isSuperUser, canManage, setPermMask, isPrivateIp } from '../auth.js';
 import { PERM_BITS, ALL_PERM_MASK } from '../permissions.js';
 import { validateUsername, validatePassword, banUser, muteUser, normalizeUserTag } from './users.js';
-import { createTicket } from './content.js';
+import { createTicket, ticketProblemIds } from './content.js';
 import { assertNoSensitive } from './sensitive.js';
 import { settleEndedGuzhiContests } from './contests.js';
 import { resolveSourceTeam, canManageTeam } from './teamSource.js';
@@ -492,19 +492,34 @@ export function approveTagTicket(tid, actor) {
   return [true, msg];
 }
 
+// 审批通过「申请进入主题库」工单：支持多题，一次把工单关联的所有题目都置为公开。
+// 权限：超管 / 题目管理 / 题目作者本人；多题工单中若有无法处理的题目，只处理有权限的题目，
+// 并把无法处理的原因留在回复里，工单保持处理中等待后续处理。
 export function approvePublishTicket(tid, actor) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(tid));
   if (!t || t.kind !== 'publish') return [false, '工单不存在或不是「申请进入主题库」工单'];
   if (!['open', 'processing'].includes(t.status)) return [false, '该工单已经处理完毕'];
-  const pid = intOr(t.problem_id);
-  const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
-  if (!p) return [false, '相关题目不存在'];
-  if (!(isSuperUser(actor) || hasPerm(actor, 'problem') || Number(actor.uid) === Number(p.owner_uid))) return [false, '没有权限操作该题'];
-  db.prepare("UPDATE problems SET domain='public' WHERE id=?").run(pid);
-  const msg = `已通过申请，题目 #${pid} 已进入主题库。`;
-  db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)').run(tid, actor.uid, actor.username, msg, nowStr());
-  db.prepare("UPDATE tickets SET status='done',updated_at=? WHERE id=?").run(nowStr(), tid);
-  return [true, msg];
+  const ids = ticketProblemIds(t);
+  if (!ids.length) return [false, '工单未指定题目'];
+  const done = [], fails = [];
+  for (const pid of ids) {
+    const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
+    if (!p) { fails.push(`题目 #${pid} 不存在`); continue; }
+    if (!(isSuperUser(actor) || hasPerm(actor, 'problem') || Number(actor.uid) === Number(p.owner_uid))) {
+      fails.push(`没有权限操作题目 #${pid}`); continue;
+    }
+    if ((p.domain || 'public') !== 'public') db.prepare("UPDATE problems SET domain='public' WHERE id=?").run(pid);
+    done.push(pid);
+  }
+  if (!done.length) return [false, fails.join('；') || '没有可处理的题目'];
+  const listText = done.map(pid => `#${pid}`).join('、');
+  const msg = done.length > 1
+    ? `已通过申请，题目 ${listText} 共 ${done.length} 道已进入主题库。`
+    : `已通过申请，题目 ${listText} 已进入主题库。`;
+  const full = fails.length ? `${msg} 未处理：${fails.join('；')}。` : msg;
+  db.prepare('INSERT INTO ticket_replies(ticket_id,uid,username,is_admin,content,created_at) VALUES(?,?,?,1,?,?)').run(tid, actor.uid, actor.username, full, nowStr());
+  db.prepare("UPDATE tickets SET status=?,updated_at=? WHERE id=?").run(fails.length ? 'processing' : 'done', nowStr(), tid);
+  return [true, full];
 }
 
 // ---------- Problem set items ----------

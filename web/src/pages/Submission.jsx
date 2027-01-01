@@ -11,6 +11,7 @@ import { appConfirm } from '../alert.js';
 import { useTheme } from '../theme/ThemeContext.jsx';
 import { tomorrow, tomorrowDark } from '../theme/codeEditor.js';
 import { mergeProgressResults } from '../submissionProgress.js';
+import { fmtTime } from '../time.js';
 
 const LANG_LABELS = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
 
@@ -237,7 +238,7 @@ export default function Submission() {
         <div className="lg-sub-metric"><span>得分</span><b>{s.score}</b></div>
         <div className="lg-sub-metric"><span>最长用时</span><b>{s.runtime}<small>ms</small></b></div>
         <div className="lg-sub-metric"><span>语言</span><b className="lg-metric-sm">{LANG_LABELS[s.language] || s.language}</b></div>
-        <div className="lg-sub-metric"><span>提交时间</span><b className="lg-metric-sm">{s.created_at}</b></div>
+        <div className="lg-sub-metric"><span>提交时间</span><b className="lg-metric-sm">{fmtTime(s.created_at)}</b></div>
       </div>
       <div className="lg-sub-actions">
         {me && Number(me.uid) === Number(s.uid) && s.contest_id > 0 && s.status === 'AC' && !s.locked && !s.hacked && <button className="btn sm" onClick={async () => {

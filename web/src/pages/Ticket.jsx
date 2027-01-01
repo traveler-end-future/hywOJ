@@ -4,8 +4,9 @@ import { get, post, del } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, UserLink, MdEditor, Pager, LoadError } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
-import { ticketKindLabel, ticketStatusInfo, TICKET_STATUS, permissionLabel, ticketDomainLabel, ticketDomainClass } from '../tickets.js';
+import { ticketKindLabel, ticketStatusInfo, TICKET_STATUS, permissionLabel, ticketDomainLabel, ticketDomainClass, ticketProblemIds } from '../tickets.js';
 import { appConfirm, appPrompt } from '../alert.js';
+import { fmtTime } from '../time.js';
 
 export default function Ticket() {
   const { id } = useParams();
@@ -60,6 +61,7 @@ export default function Ticket() {
   if (['permission', 'perm'].includes(t.kind) && t.perm_items) {
     try { const arr = JSON.parse(t.perm_items); if (Array.isArray(arr)) requestedPerms = arr; } catch { /* ignore legacy */ }
   }
+  const publishProblems = t.kind === 'publish' ? (Array.isArray(data.problems) ? data.problems : ticketProblemIds(t).map(pid => ({ id: pid }))) : [];
   return <div>
     <Card title={`工单 #${t.id} · ${t.title}`} extra={<div className="row wrap">
       <span className={`tag ${ticketStatusInfo(t.status).cls}`}>{ticketStatusInfo(t.status).label}</span>
@@ -84,10 +86,13 @@ export default function Ticket() {
         try { const r = await post(`/tickets/${id}/approve-tag`, {}); toast(r.message, 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
       }}>通过标签申请</button>}
-      {t.kind === 'publish' && me?.perms?.problem && <button className="btn sm primary" onClick={async () => {
+      {t.kind === 'publish' && (me?.perms?.problem || me?.level === 'super') && ['open', 'processing'].includes(t.status) && <button className="btn sm primary" onClick={async () => {
+        const pids = ticketProblemIds(t);
+        const tip = pids.length > 1 ? `该工单关联 ${pids.length} 道题目，全部进入主题库？` : `确认让题目 #${pids[0] || ''} 进入主题库？`;
+        if (!(await appConfirm(tip, { title: '通过公开申请', confirmText: '通过' }))) return;
         try { const r = await post(`/tickets/${id}/approve-publish`, {}); toast(r.message, 'success'); load(); }
         catch (e) { toast(e.message, 'error'); }
-      }}>通过公开申请</button>}
+      }}>{ticketProblemIds(t).length > 1 ? `通过公开申请（${ticketProblemIds(t).length} 题）` : '通过公开申请'}</button>}
       {(Number(me?.uid) === Number(t.uid) || canManageTicket) && <button className="btn sm danger" onClick={async () => {
         if (!(await appConfirm(`删除工单 #${t.id}？工单回复会一并删除。`, { title: '删除工单', danger: true, confirmText: '删除' }))) return;
         try { await del(`/tickets/${id}`); toast('工单已删除', 'success'); nav('/tickets'); }
@@ -123,12 +128,20 @@ export default function Ticket() {
           placeholder="处理备注（可选，状态改为完成/驳回/已关闭时会作为管理员回复写入）"
           value={note} onChange={e => setNote(e.target.value)} />
       </div>}
-      <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {t.created_at} · 类型 {ticketKindLabel(t.kind)} · 可见性 <span className={`tag ${ticketDomainClass(t.domain)}`}>{ticketDomainLabel(t.domain)}</span>
-        {t.author_edited_at && <> · 发布者修改于 {t.author_edited_at}</>}
+      <div className="meta" style={{ marginBottom: 12 }}><UserLink uid={t.uid} name={t.username} /> · {fmtTime(t.created_at)} · 类型 {ticketKindLabel(t.kind)} · 可见性 <span className={`tag ${ticketDomainClass(t.domain)}`}>{ticketDomainLabel(t.domain)}</span>
+        {t.author_edited_at && <> · 发布者修改于 {fmtTime(t.author_edited_at)}</>}
         {data.can_author_edit === false && Number(me?.uid) === Number(t.uid) && <> · 本工单今天已修改过，明天可再次修改</>}
       </div>
       {t.kind === 'tag' && t.tag_item && <div className="rulebox" style={{ marginBottom: 10 }}>
         申请的标签：<span className="uc-tag" style={{ marginLeft: 0 }}>{t.tag_item}</span>
+      </div>}
+      {t.kind === 'publish' && publishProblems.length > 0 && <div className="rulebox" style={{ marginBottom: 10 }}>
+        <div style={{ marginBottom: publishProblems.length > 1 ? 6 : 0 }}>关联题目（{publishProblems.length}）：
+          {publishProblems.length === 1 && <Link to={`/problem/${publishProblems[0].id}`}>#{publishProblems[0].id}{publishProblems[0].title ? ` ${publishProblems[0].title}` : ''}</Link>}
+        </div>
+        {publishProblems.length > 1 && <div className="row wrap" style={{ gap: 6 }}>
+          {publishProblems.map(p => <Link key={p.id} className="tag blue" to={`/problem/${p.id}`}>#{p.id}{p.title ? ` ${p.title}` : ''}{p.domain && p.domain !== 'public' ? '（未公开）' : ''}</Link>)}
+        </div>}
       </div>}
       {requestedPerms.length > 0 && <div className="rulebox" style={{ marginBottom: 10 }}>
         申请权限：{requestedPerms.map((it, i) => <span key={i} className="tag blue" style={{ marginRight: 6 }}>
@@ -162,7 +175,7 @@ export default function Ticket() {
 
     <Card title={`回复（${data.total || data.replies.length}）`}>
       {data.replies.map(r => <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-        <div className="meta"><UserLink uid={r.uid} name={r.username} /> {r.is_admin ? <span className="tag">管理员</span> : null} · {r.created_at}</div>
+        <div className="meta"><UserLink uid={r.uid} name={r.username} /> {r.is_admin ? <span className="tag">管理员</span> : null} · {fmtTime(r.created_at)}</div>
         <Markdown text={r.content} mentions quickLinks />
       </div>)}
       <Pager page={page} size={50} total={data.total || 0} onChange={setPage} />

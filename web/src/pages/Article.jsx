@@ -6,6 +6,7 @@ import { Card, UserLink, LoadError, MdEditor, Empty } from '../components/Common
 import { Markdown } from '../components/Markdown.jsx';
 import { ARTICLE_CAT_LABEL, ARTICLE_DOMAIN_LABEL, AUDIT_LABELS } from '../articleMeta.js';
 import { appConfirm } from '../alert.js';
+import { fmtTime } from '../time.js';
 
 export default function Article() {
   const { id } = useParams();
@@ -91,7 +92,7 @@ export default function Article() {
 
   return <div className="lg-page">
     <Card title={a.title} extra={<div className="row wrap">
-      <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at}</span>
+      <span className="meta"><UserLink uid={a.uid} name={a.username} /> · {fmtTime(a.created_at)}</span>
       <button className={`btn sm ${a.liked ? 'primary' : ''}`} disabled={likeBusy}
         title={me ? (a.liked ? '再次点击取消点赞' : '每人对每篇文章限赞一次') : '登录后可点赞'}
         onClick={toggleLike}>{a.liked ? '已点赞' : '点赞'} {a.likes || 0}</button>
@@ -128,7 +129,7 @@ export default function Article() {
         {comments.map(r => <article key={r.id} className="lg-reply">
           <div className="lg-reply-author">
             <UserLink uid={r.uid} name={r.username} size={32} />
-            <span className="meta">{r.created_at}</span>
+            <span className="meta">{fmtTime(r.created_at)}</span>
           </div>
           {canDelComment(r) && <button className="btn sm ghost lg-reply-del" onClick={() => removeComment(r.id)}>删除</button>}
           <div className="lg-reply-content"><Markdown text={r.content} mentions quickLinks /></div>

@@ -5,6 +5,18 @@ import { useApp } from '../context.jsx';
 import { Card, MdEditor, LoadError } from '../components/Common.jsx';
 import { TICKET_KINDS as KINDS } from '../tickets.js';
 
+// 解析多题目输入：支持逗号 / 空格 / 换行 / 顿号分隔，去重并保留顺序。
+function parseProblemIdList(text) {
+  const out = [];
+  for (const part of String(text || '').split(/[\s,，;；、]+/)) {
+    const t = part.trim().replace(/^#/, '');
+    if (!/^\d+$/.test(t)) continue;
+    const n = parseInt(t, 10);
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 // 独立页面：/tickets/new 新建工单，/ticket/:id/edit 修改工单（新标签页打开）。
 export default function TicketEdit() {
   const { id } = useParams();
@@ -12,7 +24,7 @@ export default function TicketEdit() {
   const nav = useNavigate();
   const { me, toast } = useApp();
   const [form, setForm] = useState(isNew
-    ? { kind: 'other', title: '', content: '', tag_item: '', problem_id: '', article_id: '', contest_id: '' }
+    ? { kind: 'other', title: '', content: '', tag_item: '', problem_id: '', problem_ids_text: '', article_id: '', contest_id: '' }
     : null);
   const [permDefs, setPermDefs] = useState([]);
   const [permSel, setPermSel] = useState({});
@@ -63,6 +75,13 @@ export default function TicketEdit() {
         if (form.kind === 'tag') {
           if (!form.tag_item.trim()) return toast('请填写要申请的标签', 'error');
           payload.tag_item = form.tag_item.trim();
+        }
+        if (form.kind === 'publish') {
+          const ids = parseProblemIdList(form.problem_ids_text || form.problem_id);
+          if (!ids.length) return toast('请填写至少一个题目 ID', 'error');
+          payload.problem_ids = ids;
+          payload.problem_id = ids[0];
+          delete payload.problem_ids_text;
         }
         const r = await post('/tickets', payload);
         toast('工单已提交', 'success');
@@ -121,7 +140,22 @@ export default function TicketEdit() {
       </label>}
       {isNew && form.kind === 'contest' && <label className="field"><span>比赛 ID</span>
         <input className="input" value={form.contest_id} onChange={e => setF('contest_id', e.target.value)} /></label>}
-      {isNew && ['problem', 'problem_improve', 'publish'].includes(form.kind) && <label className="field">
+      {isNew && form.kind === 'publish' && <div className="field">
+        <span>关联题目 ID</span>
+        <textarea className="input" rows={3} style={{ resize: 'vertical', fontFamily: 'inherit' }}
+          value={form.problem_ids_text}
+          onChange={e => setF('problem_ids_text', e.target.value)}
+          placeholder="支持多个题目，用逗号、空格或换行分隔，例如：1001, 1002, 1003" />
+        <span className="meta">可一次关联多道题目，便于套题或赛题批量推送进入主题库；通过后工单内所有题目会一起公开。</span>
+        {(() => {
+          const ids = parseProblemIdList(form.problem_ids_text);
+          return ids.length ? <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
+            <span className="meta">已识别 {ids.length} 道题：</span>
+            {ids.map(pid => <span key={pid} className="tag blue">#{pid}</span>)}
+          </div> : null;
+        })()}
+      </div>}
+      {isNew && ['problem', 'problem_improve'].includes(form.kind) && <label className="field">
         <span>题目 ID</span>
         <input className="input" value={form.problem_id} onChange={e => setF('problem_id', e.target.value)} /></label>}
       {isNew && form.kind === 'article' && <label className="field"><span>文章 ID</span>

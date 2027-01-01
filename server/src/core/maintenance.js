@@ -417,6 +417,18 @@ function remapContestProblems(mapping) {
   }
 }
 
+// 通用：逗号分隔的编号列（如 tickets.problem_ids）随题目重排同步改写。
+function remapIdList(table, col, mapping) {
+  if (!mapping.size || !tableHasColumn(table, col)) return;
+  for (const row of db.prepare(`SELECT id,${col} FROM ${table}`).all()) {
+    const raw = String(row[col] || '');
+    if (!raw) continue;
+    const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+    const next = parts.map(s => { const n = Number(s); return mapping.has(n) ? String(mapping.get(n)) : s; });
+    if (next.join(',') !== parts.join(',')) db.prepare(`UPDATE ${table} SET ${col}=? WHERE id=?`).run(next.join(','), row.id);
+  }
+}
+
 // ---------- Text references (inline quick links + notification links) ----------
 // 内容里的 `?[type](id)` 快捷链接（题目/用户/工单/提交/讨论/文章/题单/比赛）与前移后的编号同步。
 const QUICK_LINK_TYPES = {
@@ -565,7 +577,10 @@ export function renumberSelected(kinds) {
       for (const [table, col] of (SHIFT_REFS[key] || [])) {
         try { remapColumn(table, col, mapping); } catch { /* table/column may be absent */ }
       }
-      if (key === 'problems') { try { remapContestProblems(mapping); } catch { /* ignore */ } }
+      if (key === 'problems') {
+        try { remapContestProblems(mapping); } catch { /* ignore */ }
+        try { remapIdList('tickets', 'problem_ids', mapping); } catch { /* ignore */ }
+      }
     }
     // 同步正文中的 `?[type](id)` 快捷链接与通知里的站内链接/编号。
     remapQuickLinks(maps);

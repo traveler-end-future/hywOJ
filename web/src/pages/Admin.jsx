@@ -9,6 +9,7 @@ import { ShardComposer } from '../components/Shard.jsx';
 import { appConfirm, appPrompt } from '../alert.js';
 import { parseCaseRangeText } from '../caseRanges.js';
 import { ARTICLE_CAT_LABEL, ARTICLE_CATS, AUDIT_LABELS } from '../articleMeta.js';
+import { fmtTime, fmtDateTime as _fmtDateTime } from '../time.js';
 
 const TABS = [
   ['overview', '概览'], ['problems', '题目管理'], ['lists', '题单管理'], ['contests', '比赛管理'],
@@ -21,13 +22,8 @@ const TABS = [
 // 管理列表的「查看域」筛选选项：全部 / 公开 / 仅链接 / 隐藏。
 const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏']];
 
-// ISO 时间（快照文件 mtime 等）转本地可读格式：YYYY-MM-DD HH:mm:ss。
-function fmtDateTime(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso || '');
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
+// ISO 时间（快照文件 mtime 等）转本地可读格式：YY-MM-DD HH:mm:ss。
+const fmtDateTime = _fmtDateTime;
 const OWNER_DOMAIN_KINDS = ['problem', 'contest', 'article', 'problem_list', 'ticket'];
 
 // 每个管理项需要的权限（空数组 = 任意管理成员可看；superadmin = 仅超管）。
@@ -561,7 +557,7 @@ export default function Admin() {
             <td className="meta"><UserLink uid={l.owner_uid} name={l.owner_name} /></td>
             <td className="num">{l.count || 0}</td>
             <td><span className={`tag ${l.domain === 'public' ? 'green' : 'grey'}`}>{l.domain === 'public' ? '公开' : '私有'}</span></td>
-            <td className="meta">{l.updated_at || l.created_at}</td>
+            <td className="meta">{fmtTime(l.updated_at || l.created_at)}</td>
             <td><div className="row wrap">
               <a className="btn sm" href={`/list/${l.id}`} target="_blank" rel="noreferrer">打开</a>
               <button className="btn sm danger" onClick={async () => {
@@ -600,8 +596,8 @@ export default function Admin() {
               {c.phase === 'running' ? '进行中' : c.phase === 'before' ? '未开始' : '已结束'}</span></td>
             <td><span className={`tag ${c.domain === 'public' ? 'green' : c.domain === 'link' ? 'orange' : 'grey'}`}>
               {c.domain === 'public' ? '公开' : c.domain === 'link' ? '仅链接' : '隐藏'}</span></td>
-            <td className="meta">{c.start_time}</td>
-            <td className="meta">{c.end_time}</td>
+            <td className="meta">{fmtTime(c.start_time)}</td>
+            <td className="meta">{fmtTime(c.end_time)}</td>
             <td><div className="row wrap">
               <a className="btn sm" href={`/contest/${c.id}`} target="_blank" rel="noreferrer">打开</a>
               <button className="btn sm" onClick={async () => {
@@ -651,7 +647,7 @@ export default function Admin() {
             <td><span className={`tag ${ticketDomainClass(t.domain)}`}>{ticketDomainLabel(t.domain)}</span></td>
             <td><span className={`tag ${ticketStatusInfo(t.status).cls}`}>{ticketStatusInfo(t.status).label}</span></td>
             <td className="meta"><UserLink uid={t.uid} name={t.username} /></td>
-            <td className="meta">{t.created_at}</td>
+            <td className="meta">{fmtTime(t.created_at)}</td>
             <td><a className="btn sm" href={`/ticket/${t.id}`} target="_blank" rel="noreferrer">处理</a></td>
           </tr>)}</tbody>
         </table></div>
@@ -716,7 +712,7 @@ export default function Admin() {
           <div className="table-wrap"><table className="tbl">
             <thead><tr><th>IP</th><th>原因</th><th style={{ width: 160 }}>时间</th><th style={{ width: 90 }}>操作</th></tr></thead>
             <tbody>{ipBans.map(b => <tr key={b.ip}>
-              <td className="num">{b.ip}</td><td className="meta">{b.reason || '—'}</td><td className="meta">{b.created_at}</td>
+              <td className="num">{b.ip}</td><td className="meta">{b.reason || '—'}</td><td className="meta">{fmtTime(b.created_at)}</td>
               <td><button className="btn sm" onClick={() => call(() => del(`/admin/ip-bans/${encodeURIComponent(b.ip)}`), '已解封')}>解封</button></td>
             </tr>)}</tbody>
           </table></div>
@@ -742,7 +738,7 @@ export default function Admin() {
             <thead><tr><th style={{ width: 160 }}>范围</th><th>原因</th><th style={{ width: 160 }}>时间</th><th style={{ width: 90 }}>操作</th></tr></thead>
             <tbody>{uidBans.map(b => <tr key={b.id}>
               <td className="num">{b.start_uid === b.end_uid ? b.start_uid : `${b.start_uid} – ${b.end_uid}`}</td>
-              <td className="meta">{b.reason || '—'}</td><td className="meta">{b.created_at}</td>
+              <td className="meta">{b.reason || '—'}</td><td className="meta">{fmtTime(b.created_at)}</td>
               <td><button className="btn sm" onClick={() => call(() => del(`/admin/uid-bans/${b.id}`), '已解除')}>解除</button></td>
             </tr>)}</tbody>
           </table></div>
@@ -950,7 +946,7 @@ export default function Admin() {
                 <td className="meta">{r.uids.map((uid, i) => <React.Fragment key={uid}>
                   {i > 0 && ' / '}<UserLink uid={uid} name={names[i]} />
                 </React.Fragment>)}</td>
-                <td className="meta">{r.last_at || '—'}</td>
+                <td className="meta">{r.last_at ? fmtTime(r.last_at) : '—'}</td>
                 <td><button className="btn sm" onClick={async () => {
                   const reason = await appPrompt('封禁 IP', { text: `封禁 ${r.ip}，填写原因（可选）`, placeholder: '原因（可选）', confirmText: '封禁' });
                   if (reason === null) return;
@@ -966,7 +962,7 @@ export default function Admin() {
           <div className="table-wrap"><table className="tbl">
             <thead><tr><th>IP</th><th>原因</th><th style={{ width: 160 }}>时间</th><th style={{ width: 90 }}>操作</th></tr></thead>
             <tbody>{ipStats.bans.map(b => <tr key={b.ip}>
-              <td className="num">{b.ip}</td><td className="meta">{b.reason || '—'}</td><td className="meta">{b.created_at}</td>
+              <td className="num">{b.ip}</td><td className="meta">{b.reason || '—'}</td><td className="meta">{fmtTime(b.created_at)}</td>
               <td><button className="btn sm" onClick={() => call(() => del(`/admin/ip-bans/${encodeURIComponent(b.ip)}`), '已解封')}>解封</button></td>
             </tr>)}</tbody>
           </table></div>
@@ -1078,7 +1074,7 @@ export default function Admin() {
                 setSelected(v => e.target.checked ? [...new Set([...effectiveSubIds, s.id])] : effectiveSubIds.filter(x => x !== s.id));
               }} /></td>
               <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td><td><UserLink uid={s.uid} name={s.username} /></td>
-              <td>#{s.problem_id}</td><td><StatusTag value={s.status} />{Number(s.o2) ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td><td>{s.score}</td><td className="meta">{s.created_at}</td>
+              <td>#{s.problem_id}</td><td><StatusTag value={s.status} />{Number(s.o2) ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td><td>{s.score}</td><td className="meta">{fmtTime(s.created_at)}</td>
             </tr>)}</tbody>
           </table></div>}
           <Pager page={sq.page} size={PAGE_SIZE} total={subs.total} onChange={page => { setSq(o => ({ ...o, page })); setTimeout(() => loadTab('submissions'), 0); }} />
@@ -1129,7 +1125,7 @@ export default function Admin() {
           {DOMAIN_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>}>
           {!loaded.audits ? <Loading /> : audits.length ? audits.map(a => <div key={a.id} className="row wrap" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-            <div className="col"><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer">{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {ARTICLE_CAT_LABEL[a.category] || a.category} · {a.created_at}</div></div>
+            <div className="col"><Link to={`/article/${a.id}`} target="_blank" rel="noreferrer">{a.title}</Link><div className="meta"><UserLink uid={a.uid} name={a.username} /> · {ARTICLE_CAT_LABEL[a.category] || a.category} · {fmtTime(a.created_at)}</div></div>
             <button className="btn sm primary" onClick={() => call(() => post(`/articles/${a.id}/audit`, { approve: true }), '已通过')}>通过</button>
             <button className="btn sm" onClick={async () => {
               const note = await appPrompt('驳回题解', { text: '填写驳回理由（可选）', placeholder: '理由（可选）', confirmText: '驳回' });
@@ -1293,7 +1289,7 @@ export default function Admin() {
                     并发 {n.max_concurrent || '自动'}{n.last_info ? ` · 节点上报 ${n.last_info.workers || '?'} 并发 / 运行 ${n.last_info.running || 0} / 排队 ${n.last_info.queued || 0}` : ''}
                     <div className="meta">权重 {n.priority}{n.active ? ` · 本机派发中 ${n.active}` : ''}</div>
                   </td>
-                  <td className="meta">{n.last_check_at || '—'}{n.last_ok_at ? <div>最近正常 {n.last_ok_at}</div> : null}</td>
+                  <td className="meta">{n.last_check_at ? fmtTime(n.last_check_at) : '—'}{n.last_ok_at ? <div>最近正常 {fmtTime(n.last_ok_at)}</div> : null}</td>
                   <td>
                     <div className="row wrap" style={{ gap: 4 }}>
                       <button className="btn sm" onClick={() => probeJudgeNode(n.id)}>检测</button>
@@ -1486,7 +1482,7 @@ export default function Admin() {
               <td><code>{k.access_key}</code></td>
               <td>{k.kind === 'admin' ? '管理员签发' : '用户自申请'}</td>
               <td>{k.revoked ? '已撤销' : '有效'}</td>
-              <td className="meta">{k.created_at}</td>
+              <td className="meta">{fmtTime(k.created_at)}</td>
               <td><div className="row" style={{ gap: 6 }}>
                 <button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(k.access_key); toast('已复制'); } catch { toast('复制失败', 'error'); } }}>复制</button>
                 {!k.revoked && <button className="btn sm danger" onClick={() => call(() => post(`/admin/paint/keys/${k.id}/revoke`, {}), '已撤销')}>撤销</button>}
@@ -1512,7 +1508,7 @@ export default function Admin() {
               onChange={e => { const kind = e.target.value; call(() => put(`/quotes/${q.id}`, { kind }), '类型已更新'); }}>
               <option value="saying">金句</option><option value="meme">梗</option>
             </select></td>
-            <td className="meta">{q.created_at || '—'}</td>
+            <td className="meta">{q.created_at ? fmtTime(q.created_at) : '—'}</td>
             <td><button className="btn sm danger" onClick={async () => {
               if (!(await appConfirm('删除这条名言？', { title: '删除名言', danger: true, confirmText: '删除' }))) return;
               call(() => del(`/quotes/${q.id}`), '已删除');

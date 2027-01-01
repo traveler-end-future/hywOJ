@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, UserLink } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 export default function Search() {
   const [params, setParams] = useSearchParams();
@@ -48,7 +49,7 @@ export default function Search() {
       <Card title="专栏">
         {data?.articles?.length ? data.articles.map(a => <div key={a.id} className="post-item">
           <Link to={`/article/${a.id}`}>{a.title}</Link>
-          <div className="meta"><UserLink uid={a.uid} name={a.username} /> · {a.created_at}</div>
+          <div className="meta"><UserLink uid={a.uid} name={a.username} /> · {fmtTime(a.created_at)}</div>
         </div>) : <div className="meta">没有匹配的专栏文章</div>}
       </Card>
       <Card title="题目">
@@ -60,13 +61,13 @@ export default function Search() {
       <Card title="比赛">
         {data?.contests?.length ? data.contests.map(c => <div key={c.id} className="post-item">
           <Link to={`/contest/${c.id}`}>{c.title}</Link>
-          <div className="meta">{c.start_time} ~ {c.end_time}</div>
+          <div className="meta">{fmtTime(c.start_time)} ~ {fmtTime(c.end_time)}</div>
         </div>) : <div className="meta">没有匹配的比赛</div>}
       </Card>
       <Card title="讨论">
         {data?.discussions?.length ? data.discussions.map(p => <div key={p.id} className="post-item">
           <Link to={`/discussion/${p.id}`}>{p.title}</Link>
-          <div className="meta"><UserLink uid={p.uid} name={p.username} /> · {p.created_at} · 回复 {p.replies}</div>
+          <div className="meta"><UserLink uid={p.uid} name={p.username} /> · {fmtTime(p.created_at)} · 回复 {p.replies}</div>
         </div>) : <div className="meta">没有匹配的讨论</div>}
       </Card>
     </>}

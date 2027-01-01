@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Pager, Empty, Loading, UserLink } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 const RULE_LABELS = {
   ioi: 'IOI', oi: 'OI', icpc: 'ICPC', leduo: '乐多', atcoder: 'AtCoder',
@@ -70,7 +71,7 @@ export default function Contests() {
                     {!!Number(c.flexible || 0) && <span className="tag grey">灵活参赛</span>}
                   </div>
                   <div className="lg-contest-meta">
-                    <span><i className="fa-regular fa-clock" aria-hidden="true" /> {c.start_time} ~ {c.end_time}</span>
+                    <span><i className="fa-regular fa-clock" aria-hidden="true" /> {fmtTime(c.start_time)} ~ {fmtTime(c.end_time)}</span>
                     <span>出题人 <UserLink uid={c.owner_uid} name={c.owner_name || `UID ${c.owner_uid}`} plain /></span>
                     {Number(c.source_team_id) > 0 && <span>来源 <Link to={`/team/${c.source_team_id}`}>{c.source_team_name || `团队 #${c.source_team_id}`}</Link></span>}
                   </div>

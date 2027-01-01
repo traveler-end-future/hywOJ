@@ -4,6 +4,7 @@ import { get, put, post } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, StatusTag, LoadError, Avatar, UserTag, updateUserMeta, DifficultyTag, Empty, Loading } from '../components/Common.jsx';
 import { difficultyOf } from '../difficulty.js';
+import { fmtTime } from '../time.js';
 
 const LazyMarkdown = React.lazy(() => import('../components/Markdown.jsx').then(m => ({ default: m.Markdown })));
 const PROFILE_TABS = [['home', '主页'], ['practice', '练习'], ['articles', '专栏'], ['rating', 'Rating'], ['guzhi', '咕值']];
@@ -211,7 +212,7 @@ export default function UserPage({ settings = false }) {
         <div><div className="meta">Rating</div><b style={{ color: 'var(--primary)' }}>{u.rating ?? 1500}</b> <span className="meta">最高 {u.rating_max ?? 1500}</span></div>
         <div><div className="meta">信用分</div>{u.credit ?? 100}/100</div>
         <div><div className="meta">咕值</div>{guzhi ? <b className={guzhi.level?.class || ''}>{guzhi.total} · {guzhi.level?.name || ''}</b> : <span className="meta">—</span>}</div>
-        <div><div className="meta">注册时间</div>{u.created_at || '—'}</div>
+        <div><div className="meta">注册时间</div>{u.created_at ? fmtTime(u.created_at) : '—'}</div>
         <div><div className="meta">状态</div>{u.is_banned ? <span className="tag red">已封禁</span> : u.is_muted ? <span className="tag orange">禁言中</span> : <span className="tag green">正常</span>}</div>
         <div><div className="meta">提交 / 通过</div>{data.stats.submissions} / {data.stats.accepted}</div>
       </div>
@@ -241,7 +242,7 @@ export default function UserPage({ settings = false }) {
           <tbody>{data.recent.map(s => <tr key={s.id}>
             <td><Link to={`/submission/${s.id}`}>#{s.id}</Link></td>
             <td><Link to={`/problem/${s.problem_id}`}>#{s.problem_id}</Link></td>
-            <td><StatusTag value={s.status} /></td><td>{s.score}</td><td className="meta">{s.created_at}</td>
+            <td><StatusTag value={s.status} /></td><td>{s.score}</td><td className="meta">{fmtTime(s.created_at)}</td>
           </tr>)}</tbody>
         </table></div> : <div className="meta">暂无提交</div>}
       </Card>
@@ -288,7 +289,7 @@ export default function UserPage({ settings = false }) {
             <span className="tag grey">{ARTICLE_CATS[a.category] || a.category}</span>
           </div>
           <div className="meta" style={{ marginTop: 4 }}>
-            {a.created_at} · {a.likes || 0} 赞
+            {fmtTime(a.created_at)} · {a.likes || 0} 赞
             {a.audit_status === 'pending' ? ' · 审核中' : ''}
             {a.domain === 'private' ? ' · 私有' : ''}
           </div>
@@ -312,14 +313,14 @@ export default function UserPage({ settings = false }) {
               <td className="num">#{h.rank}</td>
               <td className="num">{h.old_rating} → <b>{h.new_rating}</b></td>
               <td className={`num ${h.delta > 0 ? 'rt-up' : h.delta < 0 ? 'rt-down' : 'meta'}`}>{h.delta > 0 ? `+${h.delta}` : h.delta}</td>
-              <td className="meta">{h.created_at}</td>
+              <td className="meta">{fmtTime(h.created_at)}</td>
             </tr>)}</tbody>
           </table></div>
         </Card>
       </div>)}
 
     {tab === 'guzhi' && (!guzhi ? <Card><Empty text="暂无咕值数据" /></Card> : <div className="grid" style={{ gap: 14 }}>
-      <Card title="用户咕值" extra={<span className="meta">最近更新：{guzhi.updated_at || '—'}</span>}>
+      <Card title="用户咕值" extra={<span className="meta">最近更新：{guzhi.updated_at ? fmtTime(guzhi.updated_at) : '—'}</span>}>
         <div className={`gz-total ${guzhi.level?.class || ''}`}>{guzhi.total ?? 0} <span className="gz-legend">/ 500 · {guzhi.level?.name || '灰名'}</span></div>
         {guzhi.manual && <p className="meta" style={{ marginTop: 4, marginBottom: 0 }}>
           该咕值由超级管理员手动设定（自动计算值为 {guzhi.computed_total ?? '—'}）。

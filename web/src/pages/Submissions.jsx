@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { get } from '../api.js';
 import { Card, Pager, StatusTag, Empty, Loading, UserLink, STATUS_LABELS_CN } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 // 状态筛选也用英文缩写，和列表展示一致。
 const STATUSES = ['', 'AC', 'PC', 'WA', 'RE', 'CE', 'TLE', 'MLE', 'OLE', 'PENDING', 'JUDGING'];
@@ -103,7 +104,7 @@ export default function Submissions() {
             <td data-label="得分" className="num hide-sm"><b>{s.score}</b></td>
             <td data-label="用时" className="num meta hide-sm">{s.runtime}ms</td>
             <td data-label="语言" className="meta hide-sm">{s.language}{Number(s.o2) ? <span className="tag orange" style={{ marginLeft: 6 }}>O2</span> : null}</td>
-            <td data-label="提交时间" className="meta hide-sm">{s.created_at}</td>
+            <td data-label="提交时间" className="meta hide-sm">{fmtTime(s.created_at)}</td>
           </tr>)}</tbody>
         </table></div>
         <Pager page={q.page} size={PAGE_SIZE} total={data.total} onChange={page => setQ(o => ({ ...o, page }))} />

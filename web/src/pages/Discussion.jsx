@@ -6,6 +6,7 @@ import { Card, UserLink, MdEditor, Pager, LoadError, Empty } from '../components
 import { Markdown } from '../components/Markdown.jsx';
 import PollWidget from '../components/Poll.jsx';
 import { appConfirm } from '../alert.js';
+import { fmtTime } from '../time.js';
 
 export default function Discussion() {
   const { id } = useParams();
@@ -57,7 +58,7 @@ export default function Discussion() {
         <h1 className="lg-thread-title">{p.title}</h1>
         <div className="lg-thread-meta">
           <UserLink uid={p.uid} name={p.username} />
-          <span className="meta"><i className="fa-regular fa-clock" aria-hidden="true" /> {p.created_at}</span>
+          <span className="meta"><i className="fa-regular fa-clock" aria-hidden="true" /> {fmtTime(p.created_at)}</span>
           <span className="lg-thread-actions">
             {canEditNotice && <a className="btn sm" href={`/discussion/${id}/edit`} target="_blank" rel="noreferrer">编辑</a>}
             {canDel && <button className="btn sm danger" onClick={async () => { if (await appConfirm('确定删除？', { title: '删除讨论', danger: true, confirmText: '删除' })) { await del(`/discussions/${id}`); location.href = '/discuss'; } }}>删除</button>}
@@ -81,7 +82,7 @@ export default function Discussion() {
           return <article key={r.id} className="lg-reply">
             <div className="lg-reply-author">
               <UserLink uid={r.uid} name={r.username} size={32} />
-              <span className="meta">{r.created_at}</span>
+              <span className="meta">{fmtTime(r.created_at)}</span>
             </div>
             {canDelReply && <button className="btn sm ghost lg-reply-del" onClick={async () => { if (await appConfirm('删除该回复？', { title: '删除回复', danger: true, confirmText: '删除' })) { await del(`/replies/${r.id}`); load(); } }}>删除</button>}
             <div className="lg-reply-content"><Markdown text={r.content} mentions quickLinks /></div>

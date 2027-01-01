@@ -5,6 +5,7 @@ import { useApp } from '../context.jsx';
 import { Card, Empty, UserLink, LoadError, Pager, Loading } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
 import { appConfirm } from '../alert.js';
+import { fmtTime } from '../time.js';
 
 const TABS = [['', '首页'], ['members', '成员'], ['problems', '题库'], ['lists', '题单'], ['contests', '比赛']];
 const ROLE_LABEL = { owner: '团长', admin: '管理员', member: '成员' };
@@ -98,7 +99,7 @@ export default function Team() {
           {canManage && <a className="btn sm" href={`/team/${id}/edit`} target="_blank" rel="noreferrer"><i className="fa-solid fa-gear" aria-hidden="true" /> 团队设置</a>}
         </div>
       }>
-        <p className="meta">团长 <UserLink uid={team.owner_uid} name={team.owner_name} /> · 创建于 {team.created_at} · 加入方式：{team.join_mode === 'open' ? '开放加入' : '仅限邀请'}</p>
+        <p className="meta">团长 <UserLink uid={team.owner_uid} name={team.owner_name} /> · 创建于 {fmtTime(team.created_at)} · 加入方式：{team.join_mode === 'open' ? '开放加入' : '仅限邀请'}</p>
         <Markdown text={team.description || ''} />
       </Card>
       <Card title="团队概况">
@@ -122,7 +123,7 @@ export default function Team() {
               </td>
               <td className="meta"><UserLink uid={p.uid} name={p.username} /></td>
               <td className="num meta">{p.replies}</td>
-              <td className="meta hide-sm">{p.created_at}</td>
+              <td className="meta hide-sm">{fmtTime(p.created_at)}</td>
             </tr>)}</tbody>
           </table></div>
           <Pager page={postPage} size={20} total={postTotal} onChange={setPostPage} />
@@ -140,7 +141,7 @@ export default function Team() {
           <tbody>{members.map(m => <tr key={m.uid}>
             <td>{m.username ? <UserLink uid={m.uid} name={m.username} /> : `UID ${m.uid}`}</td>
             <td>{ROLE_LABEL[m.team_role] || m.team_role}</td>
-            <td className="meta">{m.joined_at}</td>
+            <td className="meta">{fmtTime(m.joined_at)}</td>
             <td><div className="row" style={{ gap: 6 }}>
               {team.is_owner && m.team_role !== 'owner' && <button className="btn sm"
                 onClick={() => act(`/members/${m.uid}/role`, { role: m.team_role === 'admin' ? 'member' : 'admin' })}>
@@ -211,7 +212,7 @@ export default function Team() {
           <tbody>{items.map(c => <tr key={c.id}>
             <td className="meta">#{c.id}</td>
             <td><Link to={`/contest/${c.id}`}>{c.title}</Link></td>
-            <td className="meta">{c.start_time} ~ {c.end_time}</td>
+            <td className="meta">{fmtTime(c.start_time)} ~ {fmtTime(c.end_time)}</td>
             <td className="meta">{timeState(c)} {c.domain === 'public' && (c.audit_status || '') === 'approved' ? '· 公开赛' : ''}</td>
             <td><div className="row" style={{ gap: 6 }}>
               {canManage && !(c.domain === 'public' && (c.audit_status || '') === 'approved') && (pending[c.id]

@@ -4,6 +4,7 @@ import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Card, UserLink, Empty } from '../components/Common.jsx';
 import { Markdown } from '../components/Markdown.jsx';
+import { fmtTime } from '../time.js';
 
 // 题目题解页：所有题解集中展示，第一篇默认展开，其余默认折叠；正文按需加载。
 export default function ProblemSolutions() {
@@ -102,7 +103,7 @@ export default function ProblemSolutions() {
               <div className="sol-head-meta">
                 <UserLink uid={s.uid} name={s.username} size={18} />
                 <span>{s.likes || 0} 赞</span>
-                <span>{s.created_at}</span>
+                <span>{fmtTime(s.created_at)}</span>
               </div>
             </div>
             {open && <div className="sol-body">

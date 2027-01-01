@@ -5,6 +5,7 @@ import { get, post } from '../api.js';
 import { useApp } from '../context.jsx';
 import { useTheme } from '../theme/ThemeContext.jsx';
 import { Card, UserLink, UserAvatar } from '../components/Common.jsx';
+import { fmtShort } from '../time.js';
 
 const RULE_LABELS = {
   ioi: 'IOI', oi: 'OI', icpc: 'ICPC', leduo: '乐多', atcoder: 'AtCoder',
@@ -18,10 +19,7 @@ function parseLocalTime(s) {
 }
 
 function shortTime(s) {
-  const d = parseLocalTime(s);
-  if (!d) return String(s || '');
-  const p = n => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return fmtShort(s);
 }
 
 function phaseOf(contest, nowMs) {
@@ -209,7 +207,7 @@ export default function Home() {
                   <span className="home-post-in">in {BOARD_LABELS[p.board] || p.board}</span>
                 </div>
                 <div className="home-post-meta meta">
-                  <span>@ {shortTime(p.created_at)}</span>
+                  <span>{shortTime(p.created_at)}</span>
                   <span>{p.replies || 0} 回复</span>
                   {!!p.pinned && <span className="tag orange">置顶</span>}
                 </div>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get } from '../api.js';
 import { useApp } from '../context.jsx';
 import { Empty, Loading, UserLink } from '../components/Common.jsx';
+import { fmtTime } from '../time.js';
 
 // List plaza (/lists): public lists plus your own, searchable by name,
 // description, or problem id.
@@ -86,7 +87,7 @@ export default function Lists() {
             </div>}
             <div className="lg-list-card-foot">
               <span className="lg-list-count"><i className="fa-solid fa-book-open" aria-hidden="true" /> {count} 道题</span>
-              <span className="meta">{l.updated_at || l.created_at}</span>
+              <span className="meta">{fmtTime(l.updated_at || l.created_at)}</span>
               <Link className="btn sm primary" to={`/list/${l.id}`}>查看题单 <i className="fa-solid fa-arrow-right" aria-hidden="true" /></Link>
             </div>
           </article>;

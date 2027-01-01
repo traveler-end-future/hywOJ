@@ -64,3 +64,19 @@ export function ticketDomainClass(domain) {
   const d = String(domain || '').trim();
   return d === 'public' ? 'green' : d === 'link' ? 'orange' : 'grey';
 }
+
+// 「申请进入主题库」工单关联的题目编号列表：优先 problem_ids（多题），兼容旧的 problem_id。
+export function ticketProblemIds(t) {
+  if (!t) return [];
+  const parts = Array.isArray(t.problem_ids) ? t.problem_ids : String(t.problem_ids || '').split(/[\s,，;；]+/);
+  const out = [];
+  for (const part of parts) {
+    const n = parseInt(String(part).replace(/^#/, ''), 10);
+    if (Number.isFinite(n) && n > 0 && !out.includes(n)) out.push(n);
+  }
+  if (!out.length) {
+    const single = parseInt(t.problem_id, 10);
+    if (Number.isFinite(single) && single > 0) out.push(single);
+  }
+  return out;
+}
