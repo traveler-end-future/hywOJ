@@ -21,13 +21,16 @@ export default function ProblemCases() {
   const [switching, setSwitching] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' });
+  const [form, setForm] = useState({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '', score: '' });
   const [subtaskDefs, setSubtaskDefs] = useState({});
   const [savingSubtasks, setSavingSubtasks] = useState(false);
   const [selectedSeqs, setSelectedSeqs] = useState([]);
   const [caseRange, setCaseRange] = useState('');
   const [batchSubtask, setBatchSubtask] = useState('');
   const [batchSubtaskBusy, setBatchSubtaskBusy] = useState(false);
+  const [batchScore, setBatchScore] = useState('');
+  const [batchScoreBusy, setBatchScoreBusy] = useState(false);
+  const [resettingScores, setResettingScores] = useState(false);
   const [adding, setAdding] = useState(false);
   const [zipFile, setZipFile] = useState(null);
   const [importing, setImporting] = useState(false);
@@ -126,6 +129,7 @@ export default function ProblemCases() {
       time_limit: Math.round((Number(c.time_limit) || 0)), memory_limit: Math.round((Number(c.memory_limit) || 0) / 1048576),
       is_sample: !!c.is_sample,
       subtask: c.subtask || '',
+      score: c.is_sample ? '' : String(Number(c.score) || ''),
     });
   }
 
@@ -137,6 +141,13 @@ export default function ProblemCases() {
       };
       if (dataMode === 'static') patch.is_sample = form.is_sample;
       if (!editingCase?.is_sample) patch.subtask = (form.subtask || '').trim();
+      if (!form.is_sample) {
+        const sv = String(form.score ?? '').trim();
+        if (sv !== '') {
+          if (!/^d+$/.test(sv)) { toast('测试点分值必须为非负整数', 'error'); return; }
+          patch.score = Number(sv);
+        }
+      }
       if (showDataFields) {
         if (form.input !== '') patch.input = form.input;
         if (form.output !== '') patch.output = form.output;
@@ -166,8 +177,15 @@ export default function ProblemCases() {
       if (form.memory_limit !== '' && Number(form.memory_limit) > 0) payload.memory_limit = Number(form.memory_limit) * 1048576;
       if (form.is_sample) payload.is_sample = true;
       if (!form.is_sample && (form.subtask || '').trim()) payload.subtask = form.subtask.trim();
+      if (!form.is_sample) {
+        const sv = String(form.score ?? '').trim();
+        if (sv !== '') {
+          if (!/^d+$/.test(sv)) { toast('测试点分值必须为非负整数', 'error'); return; }
+          payload.score = Number(sv);
+        }
+      }
       await post(`/problems/${pid}/cases`, payload);
-      setAdding(false); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' });
+      setAdding(false); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '', score: '' });
       toast(dataMode === 'generated' ? '已新增生成式测试点' : '已新增测试点', 'success'); load();
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -429,8 +447,44 @@ export default function ProblemCases() {
     finally { setBatchSubtaskBusy(false); }
   }
 
+  // 批量设置/重置正式测试点分值。
+  async function applyBatchScore() {
+    if (!effectiveSeqs.length || batchScoreBusy) return;
+    const sv = String(batchScore ?? '').trim();
+    if (sv === '' || !/^\d+$/.test(sv)) { toast('测试点分值必须为非负整数', 'error'); return; }
+    const okConfirm = await appConfirm(
+      `将选中的 ${effectiveSeqs.length} 个正式测试点分值设为 ${Number(sv)} 分？`,
+      { title: '批量设置分值', confirmText: '确定' },
+    );
+    if (!okConfirm) return;
+    setBatchScoreBusy(true);
+    try {
+      const r = await post(`/problems/${pid}/cases/batch-score`, { seqs: effectiveSeqs, score: Number(sv) });
+      toast(`已将 ${r.updated || effectiveSeqs.length} 个测试点分值设为 ${r.score ?? Number(sv)} 分`, 'success');
+      setSelectedSeqs([]);
+      await load();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setBatchScoreBusy(false); }
+  }
+  async function resetScores() {
+    if (resettingScores) return;
+    const okConfirm = await appConfirm(
+      '将全部正式测试点的分值重置为默认规则（满分 100 均分，余数均摊到最后 r 个测试点）？',
+      { title: '重置默认分值', confirmText: '确定重置' },
+    );
+    if (!okConfirm) return;
+    setResettingScores(true);
+    try {
+      const r = await post(`/problems/${pid}/cases/reset-scores`, {});
+      toast(`已按默认规则重置 ${r.count || 0} 个正式测试点的分值`, 'success');
+      await load();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setResettingScores(false); }
+  }
+
   const total = (cases || []).reduce((s, c) => s + (Number(c.time_limit) || 0), 0);
   const generatedCount = (cases || []).filter(c => c.generated).length;
+  const formalScoreTotal = (cases || []).filter(c => !c.is_sample).reduce((s, c) => s + (Number(c.score) || 0), 0);
 
   if (loadError) return <Card title={`测试数据 #${pid}`}><LoadError error={loadError} onRetry={load} /></Card>;
 
@@ -438,11 +492,11 @@ export default function ProblemCases() {
     <div className="page-head">
       <div>
         <h1>测试数据 #{pid}</h1>
-        <p className="meta">共 {cases?.length || 0} 个测试点{dataMode === 'generated' ? `（其中生成式 ${generatedCount} 个）` : ''}，单点时限合计 {(total / 1000).toFixed(2)}s · 数据模式：{MODE_LABEL[dataMode]} · <Link to={`/problem/${pid}`}>返回题目</Link> · <Link to={`/problem/${pid}/edit`}>编辑题面</Link></p>
+        <p className="meta">共 {cases?.length || 0} 个测试点{dataMode === 'generated' ? `（其中生成式 ${generatedCount} 个）` : ''}，单点时限合计 {(total / 1000).toFixed(2)}s，正式测试点分值合计 {formalScoreTotal} 分 · 数据模式：{MODE_LABEL[dataMode]} · <Link to={`/problem/${pid}`}>返回题目</Link> · <Link to={`/problem/${pid}/edit`}>编辑题面</Link></p>
       </div>
       <div className="row">
         <button className="btn" onClick={load}>刷新</button>
-        <button className="btn primary" onClick={() => { setEditing(null); setAdding(true); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '' }); }}>
+        <button className="btn primary" onClick={() => { setEditing(null); setAdding(true); setForm({ input: '', output: '', time_limit: '', memory_limit: '', is_sample: false, subtask: '', score: '' }); }}>
           {dataMode === 'generated' ? '新增生成式测试点' : '新增测试点'}
         </button>
       </div>
@@ -534,13 +588,19 @@ export default function ProblemCases() {
         <label className="field"><span>空间限制（MB，留空沿用题目设置）</span>
           <input className="input" type="number" value={form.memory_limit} onChange={e => setForm(f => ({ ...f, memory_limit: e.target.value }))} /></label>
       </div>
-      {(adding ? !form.is_sample : !editingCase?.is_sample) && <label className="field" style={{ marginTop: 0 }}>
-        <span>子任务编号（可选；正整数，最多 16 位）</span>
-        <input className="input" list="subtask-id-options" inputMode="numeric" maxLength={16} value={form.subtask || ''}
-          placeholder="例如 1；留空表示不归入子任务"
-          onChange={e => setForm(f => ({ ...f, subtask: e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 16) }))} />
-        <datalist id="subtask-id-options">{subtaskIdList.map(id => <option key={id} value={id} />)}</datalist>
-      </label>}
+      {(adding ? !form.is_sample : !editingCase?.is_sample) && <div className="form-grid-2" style={{ marginTop: 0 }}>
+        <label className="field"><span>子任务编号（可选；正整数，最多 16 位）</span>
+          <input className="input" list="subtask-id-options" inputMode="numeric" maxLength={16} value={form.subtask || ''}
+            placeholder="例如 1；留空表示不归入子任务"
+            onChange={e => setForm(f => ({ ...f, subtask: e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 16) }))} />
+          <datalist id="subtask-id-options">{subtaskIdList.map(id => <option key={id} value={id} />)}</datalist>
+        </label>
+        <label className="field"><span>分值（整数，留空=按默认规则分配）</span>
+          <input className="input" type="number" min="0" step="1" value={form.score}
+            placeholder="例如 10；留空按 100/点数 默认分配"
+            onChange={e => setForm(f => ({ ...f, score: e.target.value.replace(/[^\d]/g, '') }))} />
+        </label>
+      </div>}
       {showSampleToggle && <label className="row" style={{ gap: 8, marginBottom: 12 }}>
         <input type="checkbox" checked={form.is_sample} onChange={e => setForm(f => ({ ...f, is_sample: e.target.checked }))} />
         <span>作为样例展示在题目页</span>
@@ -614,7 +674,7 @@ export default function ProblemCases() {
     {dataMode === 'static' && <Card title="ZIP 批量导入">
       <p className="meta" style={{ marginTop: 0 }}>
         按同名配对测试点，例如 <code>1.in</code> 与 <code>1.out</code> 或 <code>sample.in</code> 与 <code>sample.ans</code>；
-        输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留。
+        输出支持 <code>.out</code> 和 <code>.ans</code>（同名两者都有时以 <code>.out</code> 为准）。导入会替换全部正式测试点，样例保留；正式测试点分值会按默认规则（满分 100 均分，余数均摊到最后 r 个测试点）重新分配。
         {specialJudge ? ' 压缩包内的 checker.cpp 会被自动识别并保存（也可只上传包含 checker.cpp 的压缩包来单独更新校验器）。' : ' 压缩包内若包含 checker.cpp，需先在编辑题面勾选「Special Judge」标签才能导入。'}
         {interactive && specialJudge ? ' 压缩包内的 interactive_lib.cpp 也会被自动识别并保存。' : interactive ? ' 已勾选「交互题」或「通信题」但未勾选「Special Judge」，ZIP 内的 interactive_lib.cpp 需两标签同时勾选后才能导入。' : ''}
       </p>
@@ -632,20 +692,21 @@ export default function ProblemCases() {
         子任务编号可在测试点列表中勾选多个正式测试点后批量设置/移出，也可在新增或编辑测试点时逐个填写；未填写编号的正式测试点按原方式独立评测。
         「捆绑」子任务内按测试点序号依次评测，遇到第一个非 AC 的测试点后跳过该子任务剩余测试点；
         「依赖」所选的每个子任务都通过时才会评测本子任务，任一依赖未通过则整个子任务跳过。
-        被跳过的测试点记为 SKIP、得 0 分。配置了子任务的题目评测时不启用二分评测。修改下方设置后点击「保存子任务设置」生效。
+        被跳过的测试点记为 SKIP、得 0 分。子任务得分 = 其内 AC / 部分分测试点的分值总和（不是按点数平均）。配置了子任务的题目评测时不启用二分评测。修改下方设置后点击「保存子任务设置」生效。
       </p>
       {subtaskIdList.map(id => {
         const def = subDef(id);
         const own = formalCases.filter(c => c.subtask === id).map(c => c.seq + 1);
+        const ownScore = formalCases.filter(c => c.subtask === id).reduce((s, c) => s + (Number(c.score) || 0), 0);
         const others = subtaskIdList.filter(x => x !== id);
         return <div key={id} className="card tight" style={{ marginBottom: 10 }}>
           <div className="row wrap" style={{ justifyContent: 'space-between', gap: 8 }}>
             <b>子任务 #{id}</b>
-            <span className="meta">测试点 {own.join('、')}（共 {own.length} 个）</span>
+            <span className="meta">测试点 {own.join('、')}（共 {own.length} 个，分值合计 {ownScore} 分）</span>
           </div>
           <label className="row" style={{ gap: 8, marginTop: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
             <input type="checkbox" checked={def.bundled} onChange={e => setSubDef(id, { bundled: e.target.checked })} />
-            <span>启用捆绑<span className="meta">（按序号评测，遇首个非 AC 后跳过该子任务剩余测试点）</span></span>
+            <span>启用捆绑<span className="meta">（按序号评测，遇首个非 AC 后跳过该子任务剩余测试点；得分按分值总和计算）</span></span>
           </label>
           <div className="row wrap" style={{ gap: 10, marginTop: 8, alignItems: 'center' }}>
             <span className="meta">依赖子任务：</span>
@@ -686,6 +747,17 @@ export default function ProblemCases() {
         <button className="btn sm" disabled={!effectiveSeqs.length || batchSubtaskBusy} onClick={() => applyBatchSubtask('')}>
           移出子任务
         </button>
+        <label className="field" style={{ margin: 0, width: 150 }}>
+          <span>分值（整数）</span>
+          <input className="input" type="number" min="0" step="1" value={batchScore} placeholder="例如 10"
+            onChange={e => setBatchScore(e.target.value.replace(/[^\d]/g, ''))} />
+        </label>
+        <button className="btn sm primary" disabled={!effectiveSeqs.length || batchScore === '' || batchScoreBusy} onClick={applyBatchScore}>
+          {batchScoreBusy ? '处理中…' : `设为 ${batchScore || '?'} 分`}
+        </button>
+        <button className="btn sm" disabled={resettingScores} onClick={resetScores}>
+          {resettingScores ? '重置中…' : '按默认重置分值'}
+        </button>
         <div className="meta" style={{ flexBasis: '100%', margin: 0, color: rangeError ? 'var(--danger)' : undefined }}>{rangeHint}</div>
       </div>}
       {cases?.length ? <div className="table-wrap case-list"><table className="tbl">
@@ -696,7 +768,7 @@ export default function ProblemCases() {
               ref={el => { if (el) el.indeterminate = effectiveSeqs.length > 0 && !allFormalSelected; }}
               onChange={e => e.target.checked ? selectAllFormal() : clearSelection()} />
           </th>
-          <th>#</th><th>类型</th><th>子任务</th><th>时限</th><th>空间</th><th>输入</th><th>输出</th><th>操作</th>
+          <th>#</th><th>类型</th><th>子任务</th><th>分值</th><th>时限</th><th>空间</th><th>输入</th><th>输出</th><th>操作</th>
         </tr></thead>
         <tbody>{cases.map(c => <tr key={c.seq}>
           <td>
@@ -708,6 +780,7 @@ export default function ProblemCases() {
           <td className="num">{c.seq + 1}</td>
           <td>{c.generated ? <span className="tag blue">生成式</span> : c.is_sample ? <span className="tag green">样例</span> : <span className="tag grey">正式</span>}</td>
           <td>{c.subtask ? <span className="tag blue">#{c.subtask}</span> : <span className="meta">—</span>}</td>
+          <td className="num">{c.is_sample ? <span className="meta">0</span> : <b>{Number(c.score) || 0}</b>}</td>
           <td className="num">{c.time_limit}ms</td>
           <td className="num">{fmt(c.memory_limit)}</td>
           <td className="meta">{c.generated ? '由 gen 生成' : fmt(c.input_size)}</td>

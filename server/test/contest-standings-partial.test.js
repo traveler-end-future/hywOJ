@@ -162,11 +162,22 @@ test('strictBest：兼容旧 cases[] 与现行 results[]，无分值题回退提
     { status: 'TLE', score: 40, detail },
     { status: 'AC', score: 100, detail },
   ], 100), 100);
-  // 旧 cases[] 按测试点取最大
+  // 旧格式（只有 cases 无 results）：cases[].score 视为得分，满分取题分 100 与分值合计的较大者，
+  // 因此得 20 / 100，得 40 / 100，按点取最大（点 1 max(20,10)=20，点 2 40）→ 50（与旧行为一致）。
   const oldCases = JSON.stringify({ cases: [{ score: 20 }, { score: 0 }] });
   const oldCases2 = JSON.stringify({ cases: [{ score: 10 }, { score: 30 }] });
   assert.equal(strictBest([
     { status: 'WA', score: 20, detail: oldCases },
+  ], 100), 20);
+  assert.equal(strictBest([
+    { status: 'WA', score: 20, detail: oldCases },
     { status: 'WA', score: 40, detail: oldCases2 },
   ], 100), 50);
+  // 按点取最大：两次均 AC 各点
+  const mixed1 = JSON.stringify({ cases: [{ score: 20 }, { score: 50 }], results: [{ case: 1, status: 'AC', score: 20 }, { case: 2, status: 'AC', score: 50 }] });
+  const mixed2 = JSON.stringify({ cases: [{ score: 20 }, { score: 50 }], results: [{ case: 2, status: 'AC', score: 50 }, { case: 1, status: 'WA', score: 0 }] });
+  assert.equal(strictBest([
+    { status: 'WA', score: 20, detail: mixed1 },
+    { status: 'WA', score: 50, detail: mixed2 },
+  ], 100), 70);
 });

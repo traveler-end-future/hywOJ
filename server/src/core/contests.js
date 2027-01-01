@@ -475,26 +475,35 @@ export function effectiveScore(sub, full) {
   if (sub.status === 'CE') return 0;
   let score = 0;
   let fromDetail = false;
-  let average = false;
   let legacyFullScale = false;
+  let realPerCase = false;
   try {
     const d = JSON.parse(sub.detail || '{}');
-    // average 题（无测试点分值，按 AC/PC 占比得 0~100 分）的 submissions.score 是满分制，需要按 full 缩放。
-    average = d.scoring === 'average' || (Array.isArray(d.results) && Number(d.max_score) === 0);
-    if (Number.isFinite(d.score)) { score = Number(d.score); fromDetail = true; legacyFullScale = true; }
-    else if (Array.isArray(d.cases)) {
-      score = d.cases.reduce((s, c) => s + (Number(c.score) || 0), 0);
+    const maxScore = Number(d.max_score);
+    // 旧 detail 只有 cases[]（阶段前格式）；现行 detail 有 results[]。
+    // 自设分值（测试点分值总和可不为 100）后，detail.score 若超过 100 绝不能再当作 0~100 满分制缩放。
+    const savedTotal = (d.cases || []).reduce((s, c) => s + (Number(c && c.score) || 0), 0);
+    if (Array.isArray(d.cases) && savedTotal > 0) realPerCase = true;
+    if (Number.isFinite(d.score)) {
+      score = Number(d.score);
+      fromDetail = true;
+      // 只有明确的旧版满分制（0~100 且非自定义分值）才按题分 full 缩放。
+      legacyFullScale = maxScore > 0 ? false : (score <= 100 && !realPerCase);
+    } else if (Array.isArray(d.cases) && !Array.isArray(d.results)) {
+      // 旧 cases[] 格式无 results：cases[].score 视为各点得分
+      score = savedTotal;
       fromDetail = score > 0;
       legacyFullScale = score > 0 && score <= 100;
     } else if (Array.isArray(d.results)) {
       score = d.results.reduce((s, c) => s + (Number(c.score) || 0), 0);
       fromDetail = score > 0;
+      if (Array.isArray(d.cases)) legacyFullScale = score > 0 && score <= 100 && maxScore === 0;
     }
   } catch { /* ignore */ }
   // 兜底：评测结果早已写入 submissions.score（含 average 计分），detail 无分值时直接采用。
   if (!fromDetail) score = Number(sub.score) || 0;
-  // 只有满分制（0~100）的分数才按题分 full 缩放；sum 题分数就是题面分，直接截到 full。
-  if ((average || legacyFullScale) && score > 0 && score <= 100 && full !== 100) score = Math.round(score * full / 100);
+  // 只有满分制（0~100）的分数才按题分 full 缩放；sum 题 / 自设分值的分数就是题面分，直接截到 full。
+  if (legacyFullScale && score > 0 && score <= 100 && full !== 100) score = Math.round(score * full / 100);
   return Math.max(0, Math.min(full, Math.round(score)));
 }
 
@@ -511,6 +520,19 @@ export function strictBest(subs, full) {
   const perCase = new Map();
   let bestNoCase = 0;
   let anyCases = false;
+  // 题目满分由 detail.cases 的各点分值之和确定（自设分值可不为 100）；没有则回退题分 full。
+  // 旧 detail 只有 cases[] 没有 results[] 时，无法区分满分与得分，按题分 full 计。
+  let maxTotal = 0;
+  for (const sub of subs) {
+    try {
+      const d0 = JSON.parse(sub.detail || '{}');
+      if (Array.isArray(d0.cases) && Array.isArray(d0.results)) {
+        const s = d0.cases.reduce((acc, c) => acc + (Number(c && c.score) || 0), 0);
+        if (s > 0) { maxTotal = s; break; }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!maxTotal) maxTotal = full;
   for (const sub of subs) {
     if (!hasPerCaseScores(sub)) {
       bestNoCase = Math.max(bestNoCase, effectiveScore(sub, full));
@@ -520,14 +542,34 @@ export function strictBest(subs, full) {
     let d = {};
     try { d = JSON.parse(sub.detail || '{}'); } catch { /* ignore */ }
     const cases = Array.isArray(d.cases) ? d.cases : d.results;
-    cases.forEach((c, i) => { perCase.set(i, Math.max(perCase.get(i) || 0, Number(c.score) || 0)); });
-    if (sub.status === 'AC') cases.forEach((_, i) => perCase.set(i, full / Math.max(1, cases.length)));
+    const caseCap = i => (Array.isArray(d.cases) && d.cases[i] && Number(d.cases[i].score) > 0 ? Number(d.cases[i].score) : 0);
+    cases.forEach((c, i) => {
+      let v;
+      if (Array.isArray(d.cases) && !Array.isArray(d.results)) {
+        // 旧 cases[]：无 results，只能按点取各点 score 的最大值
+        v = Number(c && c.score) || 0;
+      } else if (sub.status === 'AC') {
+        // 自设分值 AC：该点记满分（无 details.cases 分值则按均分）
+        v = caseCap(i) || maxTotal / Math.max(1, cases.length);
+      } else {
+        v = Number(c && c.score) || 0;
+      }
+      perCase.set(i, Math.max(perCase.get(i) || 0, v));
+    });
   }
   let sum = 0;
+  const oldOnly = subs.some(s => {
+    try {
+      const d0 = JSON.parse(s.detail || '{}');
+      return Array.isArray(d0.cases) && !Array.isArray(d0.results);
+    } catch { return false; }
+  });
+  if (anyCases) for (const v of perCase.values()) sum += v;
   if (anyCases) {
-    for (const v of perCase.values()) sum += Math.min(full / perCase.size, v);
+    const cap = oldOnly ? full : maxTotal;
+    return Math.min(cap, Math.round(Math.max(sum, bestNoCase)));
   }
-  return Math.min(full, Math.round(Math.max(sum, bestNoCase)));
+  return Math.min(maxTotal, Math.round(bestNoCase));
 }
 
 export function standings(ct, user, { forceFull = false, vpMode = false, vpUid = 0 } = {}) {

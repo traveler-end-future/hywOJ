@@ -6,6 +6,7 @@ import { ValueError, intOr } from '../util.js';
 import { ENABLED, IS_LINUX, run as sandboxRun } from '../sandbox.js';
 import { compile } from './runner.js';
 import { isValidSubtaskId } from './subtasks.js';
+import { effectiveCaseScores } from './problems.js';
 
 // 生成式数据（gen）：
 // 题目数据模式为 generated 时，正式测试点不再保存静态 .in/.out 文件，而是在每次评测时
@@ -94,11 +95,13 @@ function genCaseMeta(pid) {
   const fallback = (() => {
     try { return JSON.parse(fs.readFileSync(path.join(PROBLEMS_DIR, String(intOr(pid)), 'config.json'), 'utf8')); } catch { return {}; }
   })();
-  return rows.map(t => ({
+  // 旧数据（正式点分值全为 0）按默认规则回退分配，与静态数据模式保持一致。
+  const effScores = effectiveCaseScores(rows);
+  return rows.map((t, i) => ({
     seq: intOr(t.seq),
     time_limit: intOr(t.time_limit, intOr(fallback.time_limit, 1000)) || 1000,
     memory_limit: intOr(t.memory_limit, intOr(fallback.memory_limit, 256 * MB)) || 256 * MB,
-    score: intOr(t.score, 0),
+    score: effScores[i] ?? 0,
     subtask: isValidSubtaskId(t.subtask) ? String(t.subtask).trim() : '',
   }));
 }

@@ -4,7 +4,7 @@ import { db, logSandbox } from '../db.js';
 import { USERS_DIR, JUDGE_WORKERS, LANGS, MB, SUBMIT_MIN_GAP, PUBLIC_MODE } from '../config.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
-import { readProblemText, loadCaseCfg, readCase, caseCount, caseDataBytes, problemDir, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker, isInteractiveTag, isCommunicationTag, readInteractiveLib } from './problems.js';
+import { readProblemText, loadCaseCfg, readCase, caseCount, caseDataBytes, problemDir, canViewProblem, loadSubtaskCfg, isSpecialJudgeProblem, readChecker, isInteractiveTag, isCommunicationTag, readInteractiveLib, effectiveCaseScores } from './problems.js';
 import { normalizeDataMode, randomSeed, parseSeed, derivePointSeed, generateCases } from './generator.js';
 import { contestLangAllowed, contestAllowedLangText, contestSignupRequired, contestFlexWindow, contestIsPublic } from './contests.js';
 import { binaryConfigFromRow, BINARY_THRESHOLD_DEFAULT } from './binaryJudge.js';
@@ -186,8 +186,10 @@ export function submit(user, data, ip = '') {
 // 用完即可被 GC 回收；元数据（时限/内存/分值/子任务）保持普通值，调度与进度结构照常使用。
 function casesOf(pid) {
   const { cfg } = loadCaseCfg(pid);
-  return cfg.filter(t => !t.is_sample).map(t => {
-    const c = [undefined, undefined, t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
+  const rows = cfg.filter(t => t && !t.is_sample);
+  const effScores = effectiveCaseScores(rows);
+  return rows.map((t, i) => {
+    const c = [undefined, undefined, t.time_limit || 1000, t.memory_limit || 256 * MB, effScores[i] ?? 0,
       String(t.subtask || '').trim()];
     Object.defineProperty(c, 0, { enumerable: true, get() { return readCase(pid, t.seq, 'in').text; } });
     Object.defineProperty(c, 1, { enumerable: true, get() { return readCase(pid, t.seq, 'out').text; } });
@@ -238,8 +240,9 @@ export function buildProgressDetail({ cases, subtasks, gen = null, results = [] 
 function progressFromProblem(pid) {
   const { cfg } = loadCaseCfg(pid);
   const rows = cfg.filter(t => t && !t.is_sample);
-  const cases = rows.map(t => [
-    null, null, t.time_limit || 1000, t.memory_limit || 256 * MB, t.score || 0,
+  const effScores = effectiveCaseScores(rows);
+  const cases = rows.map((t, i) => [
+    null, null, t.time_limit || 1000, t.memory_limit || 256 * MB, effScores[i] ?? 0,
     String(t.subtask || '').trim(),
   ]);
   return buildProgressDetail({ cases, subtasks: loadSubtaskCfg(pid) });

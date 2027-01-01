@@ -153,6 +153,59 @@ export function saveCaseCfg(p, cfg) {
   writeJson(p, cfg);
 }
 
+// ---- 测试点分值 ----
+// 默认每个正式测试点获得 floor(100/N) 分，余数 r 均摊到最后 r 个测试点（各 +1）；
+// 样例点恒为 0 分且不计入 N。所有分值必须是非负整数，暂不支持自定义计分脚本。
+export const DEFAULT_TOTAL_SCORE = 100;
+export const MAX_CASE_SCORE = 100000;
+
+export function defaultCaseScores(count) {
+  const n = Math.max(0, intOr(count, 0));
+  if (!n) return [];
+  const base = Math.floor(DEFAULT_TOTAL_SCORE / n);
+  const rest = DEFAULT_TOTAL_SCORE - base * n;
+  const out = new Array(n).fill(base);
+  for (let i = n - rest; i < n; i++) out[i] = base + 1;
+  return out;
+}
+
+// 原始分值解析：null/undefined/'' 表示未设置；否则必须是非负整数（允许纯数字字符串）。
+export function parseScoreValue(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'string' && v.trim() === '') return null;
+  if (typeof v === 'boolean') throw new ValueError('测试点分值必须为非负整数');
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_CASE_SCORE) {
+    throw new ValueError(`测试点分值必须为 0 ~ ${MAX_CASE_SCORE} 的整数`);
+  }
+  return n;
+}
+
+export function isValidScore(v) {
+  return Number.isInteger(v) && v >= 0 && v <= MAX_CASE_SCORE;
+}
+
+export function defaultFormalSum(cfg) {
+  return (Array.isArray(cfg) ? cfg : []).reduce((s, t) => (t && !t.is_sample ? s + (isValidScore(t.score) ? t.score : 0) : s), 0);
+}
+
+// 正式测试点列表按默认规则重新分配分值（样例保持 0）。
+export function assignDefaultScores(cfg) {
+  const list = (Array.isArray(cfg) ? cfg : []).filter(t => t && !t.is_sample);
+  const scores = defaultCaseScores(list.length);
+  list.forEach((t, i) => { t.score = scores[i]; });
+  return cfg;
+}
+
+// 已保存的测试点配置：若所有正式测试点分值都为 0（旧数据未设置），评测时按默认规则回退分配，
+// 不修改磁盘文件；只要有任何正式点设置了正值，就完全按已保存的分值计算。
+export function effectiveCaseScores(cfg) {
+  const list = (Array.isArray(cfg) ? cfg : []).filter(t => t && !t.is_sample);
+  const saved = list.map(t => (isValidScore(t.score) ? t.score : 0));
+  const hasPositive = saved.some(v => v > 0);
+  return hasPositive ? saved : defaultCaseScores(list.length);
+}
+
 export function caseCount(pid, includeSamples = false) {
   const { cfg } = loadCaseCfg(pid);
   return includeSamples ? cfg.length : cfg.filter(t => !t.is_sample).length;
@@ -625,15 +678,20 @@ export function getCaseView(pid) {
   const { cfg } = loadCaseCfg(pid);
   const row = db.prepare('SELECT data_mode FROM problems WHERE id=?').get(intOr(pid));
   const generatedMode = normalizeDataMode(row?.data_mode) === 'generated';
+  // 旧数据的正式测试点分值全为 0 时，展示（与评测）按默认规则回退分配的分值，
+  // 这样出题人第一次打开页面就能看到「100 分按点数均分」的实际计分。
+  const effectiveScores = effectiveCaseScores(cfg);
+  let formalIdx = 0;
   return cfg.map(t => {
     const isGen = generatedMode && !t.is_sample;
     const subtask = t.is_sample ? '' : (isValidSubtaskId(t.subtask) ? t.subtask : '');
+    const score = t.is_sample ? 0 : (effectiveScores[formalIdx++] ?? 0);
     if (isGen) {
-      return { seq: t.seq, is_sample: false, generated: true, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score, subtask,
+      return { seq: t.seq, is_sample: false, generated: true, time_limit: t.time_limit, memory_limit: t.memory_limit, score, subtask,
         input: '', output: '', input_size: 0, output_size: 0, input_preview: '', output_preview: '' };
     }
     const i = readCase(pid, t.seq, 'in'); const o = readCase(pid, t.seq, 'out');
-    return { seq: t.seq, is_sample: !!t.is_sample, generated: false, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.score, subtask,
+    return { seq: t.seq, is_sample: !!t.is_sample, generated: false, time_limit: t.time_limit, memory_limit: t.memory_limit, score: t.is_sample ? 0 : score, subtask,
       input: i.size <= 256 * 1024 ? i.text : '', output: o.size <= 256 * 1024 ? o.text : '',
       input_size: i.size, output_size: o.size,
       input_preview: i.size > 256 * 1024 ? i.text.slice(0, 2000) : '', output_preview: o.size > 256 * 1024 ? o.text.slice(0, 2000) : '' };
@@ -652,25 +710,46 @@ export function updateCase(pid, seq, patch) {
     if (patch.input !== undefined) fs.writeFileSync(path.join(d, `${seq}.in`), String(patch.input), 'utf8');
     if (patch.output !== undefined) fs.writeFileSync(path.join(d, `${seq}.out`), String(patch.output), 'utf8');
   }
-  for (const k of ['time_limit', 'memory_limit', 'score', 'is_sample']) {
-    if (patch[k] === undefined) continue;
-    if (isGenPoint && k === 'is_sample') continue;
-    cfg[seq][k] = k === 'is_sample' ? (patch[k] ? 1 : 0) : intOr(patch[k]);
+  // 分值：必须是 0~MAX_CASE_SCORE 的整数；样例点恒为 0 分（不接受设置）。
+  let nextScore;
+  if (patch.score !== undefined) {
+    const sc = parseScoreValue(patch.score);
+    if (sc === null) throw new ValueError('测试点分值必须为非负整数');
+    nextScore = sc;
+  }
+  let nextSample;
+  if (patch.is_sample !== undefined) nextSample = patch.is_sample ? 1 : 0;
+  if (patch.is_sample !== undefined && isGenPoint) nextSample = cfg[seq].is_sample;
+  const willBeSample = nextSample !== undefined ? nextSample : cfg[seq].is_sample;
+  const turnToSample = nextSample === 1 && !cfg[seq].is_sample;
+  if (nextSample !== undefined) cfg[seq].is_sample = nextSample;
+  for (const k of ['time_limit', 'memory_limit']) {
+    if (patch[k] !== undefined) cfg[seq][k] = intOr(patch[k]);
+  }
+  if (nextScore !== undefined) {
+    // 样例点不能有分值：样例强制 0；正式点转为样例时同样清零。
+    if (willBeSample) cfg[seq].score = 0;
+    else cfg[seq].score = nextScore;
+  } else if (willBeSample) {
+    cfg[seq].score = 0;
   }
   if (patch.subtask !== undefined) {
     const sid = parseSubtaskId(patch.subtask);
     // 样例点不参与子任务分组；转为正式点后可重新设置。
     if (cfg[seq].is_sample || !sid) delete cfg[seq].subtask;
     else cfg[seq].subtask = sid;
+  } else if (turnToSample) {
+    delete cfg[seq].subtask;
   }
   saveCaseCfg(p, cfg);
   return true;
 }
 
-// 批量设置/清除正式测试点的子任务编号（一次保存 testcases.json）。
-export function batchSetCaseSubtask(pid, seqs, subtask) {
+// 批量设置正式测试点的分值（一次保存 testcases.json）；样例点跳过，若全是样例则报错。
+export function batchSetCaseScore(pid, seqs, score) {
   const { p, cfg } = loadCaseCfg(pid);
-  const sid = parseSubtaskId(subtask);
+  const sc = parseScoreValue(score);
+  if (sc === null) throw new ValueError('测试点分值必须为非负整数');
   if (!Array.isArray(seqs) || !seqs.length) throw new ValueError('请至少选择一个测试点');
   if (seqs.length > 2000) throw new ValueError('一次最多批量操作 2000 个测试点');
   const want = [...new Set(seqs.map(v => Number(v)))];
@@ -681,13 +760,19 @@ export function batchSetCaseSubtask(pid, seqs, subtask) {
     if (!item) throw new ValueError(`测试点不存在：${seq + 1}`);
     if (!item.is_sample) targets.push(seq);
   }
-  if (!targets.length) throw new ValueError('所选测试点都是样例，无法设置子任务编号');
-  for (const seq of targets) {
-    if (sid) cfg[seq].subtask = sid;
-    else delete cfg[seq].subtask;
-  }
+  if (!targets.length) throw new ValueError('所选测试点都是样例，无法设置分值');
+  for (const seq of targets) cfg[seq].score = sc;
   saveCaseCfg(p, cfg);
-  return { updated: targets.length, subtask: sid };
+  return { updated: targets.length, score: sc };
+}
+
+// 重置正式测试点分值为默认规则（floor(100/N) 均摊余数到末尾）。
+export function resetDefaultCaseScores(pid) {
+  const { p, cfg } = loadCaseCfg(pid);
+  assignDefaultScores(cfg);
+  saveCaseCfg(p, cfg);
+  const formal = cfg.filter(t => !t.is_sample);
+  return { count: formal.length, total: defaultFormalSum(cfg) };
 }
 
 export function addCase(pid, input = '', output = '', limits = {}) {
@@ -695,6 +780,7 @@ export function addCase(pid, input = '', output = '', limits = {}) {
   const row = db.prepare('SELECT time_limit,memory_limit,data_mode FROM problems WHERE id=?').get(intOr(pid));
   const subtask = parseSubtaskId(limits.subtask);
   const isSample = limits.is_sample ? 1 : 0;
+  const explicitScore = parseScoreValue(limits.score);
   const item = {
     seq: cfg.length, is_sample: isSample,
     time_limit: intOr(limits.time_limit, row?.time_limit || 1000),
@@ -703,6 +789,14 @@ export function addCase(pid, input = '', output = '', limits = {}) {
   };
   if (!isSample && subtask) item.subtask = subtask;
   cfg.push(item);
+  if (isSample) {
+    item.score = 0;
+  } else if (explicitScore !== null) {
+    item.score = explicitScore;
+  } else {
+    // 未指定分值：按当前正式点数重新按默认规则分配（新测试点加入后所有正式点重新均分 100）。
+    assignDefaultScores(cfg);
+  }
   saveCaseCfg(p, cfg);
   const seq = cfg.length - 1;
   // 生成式数据模式下正式测试点只保存元数据，输入输出由生成器实时生成。
@@ -726,8 +820,32 @@ export function addCases(pid, count) {
     cfg.push({ seq, is_sample: 0, time_limit: row?.time_limit || 1000, memory_limit: row?.memory_limit || 256 * MB, score: 0 });
     seqs.push(seq);
   }
+  // 新增正式点后按默认规则重新分配全部正式点分值。
+  assignDefaultScores(cfg);
   saveCaseCfg(p, cfg);
   return seqs;
+}
+// 批量设置/清除正式测试点的子任务编号（一次保存 testcases.json）。
+export function batchSetCaseSubtask(pid, seqs, subtask) {
+  const { p, cfg } = loadCaseCfg(pid);
+  const sid = parseSubtaskId(subtask);
+  if (!Array.isArray(seqs) || !seqs.length) throw new ValueError('请至少选择一个测试点');
+  if (seqs.length > 2000) throw new ValueError('一次最多批量操作 2000 个测试点');
+  const want = [...new Set(seqs.map(v => Number(v)))];
+  if (want.some(v => !Number.isInteger(v) || v < 0)) throw new ValueError('测试点序号不合法');
+  const targets = [];
+  for (const seq of want) {
+    const item = cfg[seq];
+    if (!item) throw new ValueError(`测试点不存在：${seq + 1}`);
+    if (!item.is_sample) targets.push(seq);
+  }
+  if (!targets.length) throw new ValueError('所选测试点都是样例，无法设置子任务编号');
+  for (const seq of targets) {
+    if (sid) cfg[seq].subtask = sid;
+    else delete cfg[seq].subtask;
+  }
+  saveCaseCfg(p, cfg);
+  return { updated: targets.length, subtask: sid };
 }
 
 export function deleteCase(pid, seq) {

@@ -199,7 +199,10 @@ export default function Submission() {
       failed: Array.isArray(summary.failed)
         ? summary.failed
         : items.filter(r => r.status !== 'AC' && r.status !== 'SKIP' && r.status !== 'JUDGING').map(r => r.case),
-      score: items.reduce((sum, r) => sum + (r.status === 'JUDGING' ? 0 : (Number(r.score) || 0)), 0),
+      score: Number.isFinite(Number(summary.score))
+        ? Number(summary.score)
+        : items.reduce((sum, r) => sum + (r.status === 'JUDGING' ? 0 : (Number(r.score) || 0)), 0),
+      max_score: Number.isFinite(Number(summary.max_score)) ? Number(summary.max_score) : null,
     };
   });
 
@@ -310,7 +313,7 @@ export default function Submission() {
             <span className="meta">
               测试点 {g.cases.join('、') || '—'} · {g.bundled ? '捆绑' : '独立'}
               {g.depends_on.length > 0 ? ` · 依赖 ${g.depends_on.map(x => `#${x}`).join('、')}` : ''}
-              {g.score > 0 ? ` · 得分 ${g.score}` : ''}
+              {g.score > 0 || (g.max_score > 0 && g.passed !== null) ? ` · 得分 ${g.score}${g.max_score > 0 ? ` / ${g.max_score}` : ''}` : ''}
               {g.skipped > 0 ? ` · 跳过 ${g.skipped} 个` : ''}
               {g.failed.length > 0 ? ` · 未通过点 ${g.failed.join('、')}` : ''}
             </span>
@@ -324,7 +327,7 @@ export default function Submission() {
       </div>
       <div className="meta" style={{ marginTop: 12 }}>
         把鼠标移到方块上查看各测试点的得分 / 用时 / 内存 / 差异信息；触屏点一下方块可展开，再点别处收起。
-        {groups.length > 0 ? ' 捆绑子任务内按测试点序号依次评测，遇到首个非 AC 后跳过剩余测试点；依赖子任务未通过时整个子任务跳过（SKIP 得 0 分）。' : ''}
+        {groups.length > 0 ? ' 捆绑子任务内按测试点序号依次评测，遇到首个非 AC 后跳过剩余测试点；依赖子任务未通过时整个子任务跳过（SKIP 得 0 分）。子任务得分按测试点分值总和计算。' : ''}
       </div>
     </Card>}
 

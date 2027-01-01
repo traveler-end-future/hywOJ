@@ -4,7 +4,7 @@ import AdmZip from 'adm-zip';
 import { ok, fail, needLogin, parseId } from './router.js';
 import { UPLOAD_DIR, MAX_UPLOAD_BYTES, IMPORT_MAX_UPLOAD_BYTES, PROBLEMS_DIR, MB } from '../config.js';
 import { randomToken, nowStr } from '../util.js';
-import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES, isInteractiveTag, saveInteractiveLib, INTERACTIVE_LIB_MAX_BYTES } from '../core/problems.js';
+import { loadCaseCfg, saveCaseCfg, clearSubtaskCfg, problemDir, canEditProblem, addAttachment, isSpecialJudgeProblem, saveChecker, CHECKER_MAX_BYTES, isInteractiveTag, saveInteractiveLib, INTERACTIVE_LIB_MAX_BYTES, assignDefaultScores } from '../core/problems.js';
 import { decodeTextBytes } from '../core/textEncoding.js';
 import { db } from '../db.js';
 import { hasPerm } from '../auth.js';
@@ -197,6 +197,8 @@ export function registerUploadRoutes(r) {
           fs.writeFileSync(path.join(dir, `${seq}.in`), pair.input);
           fs.writeFileSync(path.join(dir, `${seq}.out`), pair.output);
         });
+        // 导入会替换全部正式测试点，分值按默认规则（floor(100/N)，余数均摊到最后 r 个点）重新分配。
+        assignDefaultScores(cfg);
         saveCaseCfg(path.join(problemDir(pid), 'testcases.json'), cfg);
         // 导入会替换全部正式测试点，旧子任务配置随之失效。
         clearSubtaskCfg(pid);

@@ -261,9 +261,12 @@ export async function runWithSubtasks(cases, defs, runCase, { workers = 1, isAbo
     const skipped = rs.filter(r => r.status === 'SKIP').length;
     const passed = rs.length === g.indices.length && rs.every(r => r.status === 'AC');
     const failed = rs.filter(r => r.status !== 'AC' && r.status !== 'SKIP').map(r => r.case);
+    // 子任务得分与满分均按测试点分值总和计算（不是按点数平均）。
+    const score = rs.reduce((s, r) => s + (r.status === 'AC' || r.status === 'PC' ? (Number(r.score) || 0) : 0), 0);
+    const maxScore = g.indices.reduce((s, i) => s + Math.max(0, intOr(Array.isArray(cases[i]) ? cases[i][4] : 0, 0)), 0);
     return {
       id: g.id, bundled: g.bundled, depends_on: g.depends_on,
-      cases: g.indices.map(i => i + 1), passed, skipped, failed,
+      cases: g.indices.map(i => i + 1), passed, skipped, failed, score, max_score: maxScore,
     };
   });
   return { results, subtasks, plan };

@@ -86,7 +86,8 @@ test('生成式模式下批量添加沿用题目时空限制并追加在现有�
     assert.equal(t.is_sample, 0);
     assert.equal(t.time_limit, 1234);
     assert.equal(t.memory_limit, 128 * 1048576);
-    assert.equal(t.score, 0);
+    // 5 个正式测试点：默认按 floor(100/5)=20 分均分
+    assert.equal(t.score, 20);
     // 生成式点不落静态 in/out 文件
     assert.equal(fs.existsSync(`${problemDir(pid)}/data/${seq}.in`), false);
   }

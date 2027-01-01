@@ -150,8 +150,9 @@ test('捆绑子任务：遇到首个非 AC 后跳过剩余测试点，并标记 
   assert.match(results[3].detail, /测试点 3/);
   assert.equal(results[4].detail, results[3].detail);
   assert.equal(results[1].subtask, '1');
+  // 子任务得分 = 各测试点实际得分之和（点 2 AC 10 分，点 3 WA 0 分，点 4/5 SKIP 0 分）
   assert.deepEqual(subtasks, [{
-    id: '1', bundled: true, depends_on: [], cases: [2, 3, 4, 5], passed: false, skipped: 2, failed: [3],
+    id: '1', bundled: true, depends_on: [], cases: [2, 3, 4, 5], passed: false, skipped: 2, failed: [3], score: 10, max_score: 0,
   }]);
 });
 

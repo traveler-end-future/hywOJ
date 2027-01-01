@@ -5,6 +5,7 @@ import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import {
   createProblem, updateProblem, deleteProblem, problemView, listProblems,
   canEditProblem, canViewProblem, canDownloadCase, setProblemLock, getCaseView, updateCase, addCase, addCases, deleteCase,
+  batchSetCaseScore, resetDefaultCaseScores,
   listAttachments, addAttachment, deleteAttachment, attachmentPath, loadCaseCfg, problemDir,
   caseTotalTime, caseCount, loadSubtaskCfg, saveSubtaskCfg, batchSetCaseSubtask,
   isSpecialJudgeProblem, checkerExists, readChecker, saveChecker, deleteChecker,
@@ -218,6 +219,16 @@ export function registerProblemRoutes(r) {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
     return ok(batchSetCaseSubtask(pid, ctx.body.seqs, ctx.body.subtask));
   });
+  // 批量对正式测试点设置分值（必须为非负整数；样例点自动跳过）。
+  r.post('/api/problems/:pid/cases/batch-score', ctx => {
+    const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
+    return ok(batchSetCaseScore(pid, ctx.body.seqs, ctx.body.score));
+  });
+  // 将全部正式测试点的分值重置为默认规则（floor(100/N)，余数均摊到最后 r 个测试点）。
+  r.post('/api/problems/:pid/cases/reset-scores', ctx => {
+    const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
+    return ok(resetDefaultCaseScores(pid));
+  });
   r.post('/api/problems/:pid/cases', ctx => {
     const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid);
     guardMemoryLimit(ctx.body.memory_limit);
@@ -226,7 +237,7 @@ export function registerProblemRoutes(r) {
     guardTotalTime(ctx.user, pid, caseTotalTime(pid) + caseTime);
     return ok({ seq: addCase(pid, ctx.body.input, ctx.body.output, {
       time_limit: ctx.body.time_limit, memory_limit: ctx.body.memory_limit, subtask: ctx.body.subtask,
-      is_sample: ctx.body.is_sample,
+      is_sample: ctx.body.is_sample, score: ctx.body.score,
     }) }, { status: 201 });
   });
   r.del('/api/problems/:pid/cases/:seq', ctx => { const pid = parseId(ctx, 'pid'); requireEdit(ctx, pid); deleteCase(pid, parseId(ctx, 'seq')); return ok({ ok: true }); });
