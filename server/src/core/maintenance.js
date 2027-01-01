@@ -353,7 +353,7 @@ const SHIFT_REFS = {
     ['private_conversations', 'last_sender_uid'],
     ['private_messages', 'sender_uid'], ['private_messages', 'receiver_uid'],
     ['user_blocks', 'uid'], ['user_blocks', 'blocked_uid'], ['problem_files', 'uploaded_by'],
-    ['problem_votes', 'uid'], ['ip_bans', 'by_uid'],
+    ['problem_votes', 'uid'], ['ip_bans', 'by_uid'], ['ip_rate_limits', 'by_uid'],
     ['uid_bans', 'by_uid'], ['uid_bans', 'start_uid'], ['uid_bans', 'end_uid'],
     ['problems', 'owner_uid'], ['problems', 'locked_by'],
     ['contests', 'owner_uid'], ['contest_signups', 'uid'], ['contest_managers', 'uid'],

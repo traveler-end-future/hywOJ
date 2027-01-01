@@ -114,6 +114,9 @@ export default function Admin() {
   const [ipStats, setIpStats] = useState({ rows: [], bans: [] });
   const [uidBans, setUidBans] = useState([]);
   const [ipForm, setIpForm] = useState({ ip: '', reason: '' });
+  const [rateLimits, setRateLimits] = useState([]);
+  const [rateDefault, setRateDefault] = useState(20);
+  const [rateForm, setRateForm] = useState({ ip: '', limit: '', note: '' });
   const [uidBanForm, setUidBanForm] = useState({ start_uid: '', end_uid: '', reason: '' });
   const [quoteForm, setQuoteForm] = useState({ text: '', author: '', kind: 'saying' });
   const [ownerData, setOwnerData] = useState({ kinds: [], items: [], total: 0, page: 1, size: 20, label: '' });
@@ -230,8 +233,13 @@ export default function Admin() {
       if (t === 'tickets') await loadTickets();
       if (t === 'sensitive') setSensitiveWords((await get('/admin/sensitive-words')).words || []);
       if (t === 'security') {
-        setIpBans((await get('/admin/ip-bans')).bans || []);
-        setUidBans((await get('/admin/uid-bans')).bans || []);
+        const [banRes, uidBanRes, rateRes] = await Promise.all([
+          get('/admin/ip-bans'), get('/admin/uid-bans'), get('/admin/rate-limits'),
+        ]);
+        setIpBans(banRes.bans || []);
+        setUidBans(uidBanRes.bans || []);
+        setRateLimits(rateRes.limits || []);
+        setRateDefault(Number.isFinite(Number(rateRes.default_limit)) ? Number(rateRes.default_limit) : 20);
         if (me?.level === 'super') {
           try {
             const c = await get('/admin/cap');
@@ -717,6 +725,37 @@ export default function Admin() {
             </tr>)}</tbody>
           </table></div>
           {!ipBans.length && <div className="empty">没有 IP 封禁记录</div>}
+        </Card>
+
+        <Card title="IP 请求限流" extra={<button className="btn sm" onClick={() => loadTab('security')}>刷新</button>}>
+          <p className="meta" style={{ marginTop: 0 }}>
+            全站每个 IP 每分钟最多请求 <b>{rateDefault}</b> 次（GET / POST 等所有类型合并计数）。
+            静态资源、人机验证、冬日绘板、上传分片，以及提交评测进度与比赛页自动刷新等实时接口除外；已登录管理员不受限流约束。
+            可在下方为指定 IP 单独设置上限，例如学校机房等共享同一出口 IP 的场景；上限填 <b>0</b> 表示该 IP 不限制。
+          </p>
+          <div className="row wrap" style={{ marginBottom: 10 }}>
+            <input className="input" style={{ width: 200 }} placeholder="IP，如 1.2.3.4" value={rateForm.ip}
+              onChange={e => setRateForm(f => ({ ...f, ip: e.target.value }))} />
+            <input className="input" style={{ width: 190 }} placeholder="每分钟上限（0=无限制）" value={rateForm.limit}
+              onChange={e => setRateForm(f => ({ ...f, limit: e.target.value }))} />
+            <input className="input" style={{ width: 240 }} placeholder="备注（可选，如 学校机房）" value={rateForm.note}
+              onChange={e => setRateForm(f => ({ ...f, note: e.target.value }))} />
+            <button className="btn primary sm" disabled={!rateForm.ip.trim() || String(rateForm.limit).trim() === ''} onClick={() => call(async () => {
+              if (!/^\d+$/.test(String(rateForm.limit).trim())) throw new Error('每分钟上限必须为 0 ~ 1000000 的整数（0 表示无限制）');
+              await put('/admin/rate-limits', rateForm); setRateForm({ ip: '', limit: '', note: '' });
+            }, '已保存该 IP 的限流上限')}>保存</button>
+          </div>
+          <div className="table-wrap"><table className="tbl">
+            <thead><tr><th>IP</th><th style={{ width: 150 }}>每分钟上限</th><th>备注</th><th style={{ width: 160 }}>更新时间</th><th style={{ width: 90 }}>操作</th></tr></thead>
+            <tbody>{rateLimits.map(r => <tr key={r.ip}>
+              <td className="num">{r.ip}</td>
+              <td>{Number(r.limit_per_min) === 0 ? <span className="tag green">无限制</span> : <b>{r.limit_per_min} 次 / 分钟</b>}</td>
+              <td className="meta">{r.note || '—'}</td>
+              <td className="meta">{fmtTime(r.updated_at)}</td>
+              <td><button className="btn sm" onClick={() => call(() => del(`/admin/rate-limits/${encodeURIComponent(r.ip)}`), '已移除该 IP 的自定义上限')}>移除</button></td>
+            </tr>)}</tbody>
+          </table></div>
+          {!rateLimits.length && <div className="empty">暂未指定 IP，所有 IP 均按默认的 {rateDefault} 次/分钟限制</div>}
         </Card>
 
         <Card title="UID 封禁">

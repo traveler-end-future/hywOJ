@@ -36,6 +36,9 @@ import { resumeStalePending, pump, judgeQueueStatus } from './core/judge.js';
 import { repairPrivateConversations } from './core/messages.js';
 import { sandboxInfo } from './sandbox.js';
 import { autoSettleRatings, settleEndedGuzhiContests } from './core/contests.js';
+// 全站每 IP 频率限制（滑动窗口）：默认每分钟 20 条请求，可在管理面板「安全」页为指定 IP
+// 单独设置上限（0 = 无限制）。豁免路径（静态资源 / 绘板 / 人机验证 / 评测轮询等）见 ipRateLimit.js。
+import { checkIpRate } from './core/ipRateLimit.js';
 
 initDb();
 // 修复旧数据迁移/前移遗留的孤儿会话与负数参与者引用，恢复前端不可见的私信。
@@ -77,29 +80,7 @@ const MIME = {
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json',
 };
 
-// Per-IP token bucket. Static assets, health checks and the paintboard proxy are
-// exempt so a normal page load or a WebSocket session is not throttled.
-const RATE_LIMIT = Math.max(0, parseInt(process.env.HYWOJ_RATE_LIMIT || '10', 10) || 0);
-const RATE_BURST = Math.max(1, parseInt(process.env.HYWOJ_RATE_BURST || String(RATE_LIMIT || 1), 10) || 1);
-const rateBuckets = new Map();
-let rateCalls = 0;
-
-function rateAllowed(ip) {
-  if (!RATE_LIMIT) return true;
-  const key = String(ip || '?');
-  const now = Date.now();
-  const [tokens, last] = rateBuckets.get(key) || [RATE_BURST, now];
-  const refill = Math.min(RATE_BURST, tokens + ((now - last) / 1000) * RATE_LIMIT);
-  const allowed = refill >= 1;
-  rateBuckets.set(key, [allowed ? refill - 1 : refill, now]);
-  if (++rateCalls >= 512) {
-    rateCalls = 0;
-    const stale = now - Math.max(60000, (2 * RATE_BURST / RATE_LIMIT) * 1000);
-    for (const [k, [, ts]] of rateBuckets) if (ts < stale) rateBuckets.delete(k);
-  }
-  return allowed;
-}
-
+// Static assets.
 import { gzipCached } from './core/httpgzip.js';
 
 // Static files are served compressed (Brotli first, then gzip) and cached per
@@ -322,16 +303,22 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (RATE_LIMIT && !pathname.startsWith('/assets/') && !pathname.startsWith('/static/') &&
-      !pathname.startsWith('/katex/') && !pathname.startsWith('/codemirror/') &&
-      !pathname.startsWith('/paint-api/') && !pathname.startsWith('/cap-api/') &&
-      !pathname.startsWith('/api/cap/') && !pathname.startsWith('/upload/')) {
-    // 管理员（超管 / 高管 / 任意管理权限）不受每 IP 限流约束。
+  // 全站每 IP 请求频率限制：默认每分钟 20 条（所有类型请求合并计数）。
+  // 静态资源 / 绘板 / 人机验证 / 上传分片 / 评测进度与比赛页轮询等特殊路径在 ipRateLimit.js 内豁免。
+  // 管理员（超管 / 高管 / 任意管理权限）不受每 IP 限流约束。
+  {
     const rateUser = currentUser(req);
     const isAdminUser = !!rateUser && ['admin', 'senior', 'super'].includes(userLevel(rateUser));
-    if (!isAdminUser && !rateAllowed(ip)) {
-      return send(res, 429, '请求过于频繁：每个 IP 每秒最多 10 个请求，请稍后再试。\n',
-        { 'Retry-After': '1', 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
+    const rate = isAdminUser ? { allowed: true } : checkIpRate(ip, req.method, pathname);
+    if (!rate.allowed) {
+      const retry = rate.retryAfterSec || 1;
+      const msg = `请求过于频繁：每个 IP 每分钟最多 ${rate.limit} 个请求，请 ${retry} 秒后再试。`;
+      if (pathname.startsWith('/api/')) {
+        return sendJson(res, 429, { error: msg, retry_after: retry },
+          { headers: { 'Retry-After': String(retry) } }, req);
+      }
+      return send(res, 429, `${msg}\n`,
+        { 'Retry-After': String(retry), 'Cache-Control': 'no-store' }, 'text/plain; charset=utf-8', req);
     }
   }
 

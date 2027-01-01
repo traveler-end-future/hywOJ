@@ -13,6 +13,7 @@ import { ipStats, recalcAllGuzhi, setManualGuzhi } from '../core/extra.js';
 import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../core/sensitive.js';
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
 import { adminBulkDelete, listAdminArticles, setArticleDomain } from '../core/content.js';
+import { DEFAULT_RATE_PER_MINUTE, listIpRateLimits, setIpRateLimit, removeIpRateLimit } from '../core/ipRateLimit.js';
 
 // 敏感词管理：任何管理成员（含仅持单项权限的管理员）可用。
 function needAdminUser(ctx) {
@@ -360,6 +361,22 @@ export function registerAdminRoutes(r) {
     return ok({ ok: true });
   });
   r.del('/api/admin/ip-bans/:ip', ctx => { needPerm(ctx, 'ticket'); db.prepare('DELETE FROM ip_bans WHERE ip=?').run(ctx.params.ip); return ok({ ok: true }); });
+
+  // IP 请求限流上限：默认每 IP 每分钟 DEFAULT_RATE_PER_MINUTE 条；为指定 IP 单独设置上限（0 = 无限制）。
+  r.get('/api/admin/rate-limits', ctx => {
+    needPerm(ctx, 'ticket');
+    return ok({ limits: listIpRateLimits(), default_limit: DEFAULT_RATE_PER_MINUTE });
+  });
+  r.put('/api/admin/rate-limits', ctx => {
+    needPerm(ctx, 'ticket');
+    const saved = setIpRateLimit(ctx.body, ctx.user.uid);
+    return ok({ ok: true, limit: saved, limits: listIpRateLimits(), default_limit: DEFAULT_RATE_PER_MINUTE });
+  });
+  r.del('/api/admin/rate-limits/:ip', ctx => {
+    needPerm(ctx, 'ticket');
+    const removed = removeIpRateLimit(ctx.params.ip);
+    return ok({ ok: true, removed });
+  });
 
   r.get('/api/admin/uid-bans', ctx => { needPerm(ctx, 'ticket'); return ok({ bans: db.prepare('SELECT * FROM uid_bans ORDER BY id DESC').all() }); });
   r.post('/api/admin/uid-bans', ctx => {

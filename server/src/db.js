@@ -113,6 +113,10 @@ CREATE TABLE IF NOT EXISTS ip_bans (
   ip TEXT PRIMARY KEY, reason TEXT DEFAULT '', by_uid INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS ip_rate_limits (
+  ip TEXT PRIMARY KEY, limit_per_min INTEGER NOT NULL DEFAULT 0,
+  note TEXT DEFAULT '', by_uid INTEGER DEFAULT 0, updated_at TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS uid_bans (
   id INTEGER PRIMARY KEY AUTOINCREMENT, start_uid INTEGER NOT NULL, end_uid INTEGER NOT NULL,
   reason TEXT DEFAULT '', by_uid INTEGER DEFAULT 0,
