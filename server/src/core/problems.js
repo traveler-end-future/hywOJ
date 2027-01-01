@@ -105,18 +105,33 @@ export function writeJson(file, obj) {
 
 export function parseStatement(md) {
   const out = { background: '', description: '', input_desc: '', output_desc: '', data_range: '', hint: '' };
-  const text = String(md || '');
-  const parts = text.split(/^#{1,3}\s+/m).slice(1);
   const aliases = { '题目背景': 'background', '题目描述': 'description', '输入格式': 'input_desc', '输出格式': 'output_desc', '数据范围': 'data_range', '数据范围与提示': 'data_range', '说明/提示': 'data_range', '提示': 'hint' };
-  for (const part of parts) {
-    const nl = part.indexOf('\n');
-    let head = (nl < 0 ? part : part.slice(0, nl)).trim();
-    const body = (nl < 0 ? '' : part.slice(nl + 1)).trim();
-    head = head.replace(/[:：]$/, '').trim();
-    const key = aliases[head];
-    if (key) out[key] = body;
-    else if (!out.description && head.length < 30) out.description = `${head}\n${body}`.trim();
+  const text = String(md || '').replace(/\r\n?/g, '\n');
+  let curKey = null;
+  let curLines = [];
+  const looseLines = [];
+  const flush = () => {
+    if (!curKey) return;
+    const val = curLines.join('\n').trim();
+    // 同一分节出现多次时合并，避免后一段覆盖前一段。
+    if (out[curKey]) out[curKey] = val ? `${out[curKey]}\n\n${val}` : out[curKey];
+    else out[curKey] = val;
+    curLines = [];
+  };
+  for (const line of text.split('\n')) {
+    // 只有 1~2 级且标题文字恰好是已知分节名（题目背景/题目描述/输入格式等）才切分；
+    // 题面正文中的 ### 子标题（如「### 术语」）、#### 标题和未知标题都原样保留为正文，不能再按 # 号一刀切。
+    const m = /^#{1,2}(?!#)\s+(.+?)\s*$/.exec(line);
+    const head = m ? m[1].replace(/\s+#+\s*$/, '').replace(/[:：]\s*$/, '').trim() : '';
+    const key = head && Object.prototype.hasOwnProperty.call(aliases, head) ? aliases[head] : null;
+    if (key) { flush(); curKey = key; continue; }
+    if (curKey) curLines.push(line);
+    else looseLines.push(line);
   }
+  flush();
+  // 首个已知分节之前的内容（含完全没有任何分节标题的纯文本题面）都归入「题目描述」，不丢内容。
+  const loose = looseLines.join('\n').trim();
+  if (loose) out.description = out.description ? `${loose}\n\n${out.description}`.trim() : loose;
   return out;
 }
 
@@ -484,6 +499,9 @@ export function updateProblem(user, pid, patch) {
       if (patch[k] !== undefined) st[k] = String(patch[k]);
     }
     fs.writeFileSync(path.join(d, 'statement.md'), statementMarkdown(st), 'utf8');
+    // 题面文本同步回 problems 表，和 statement.md 保持一致（此前 update 只写文件，数据库列停留在旧内容）。
+    db.prepare('UPDATE problems SET description=?, input_desc=?, output_desc=?, data_range=?, hint=? WHERE id=?')
+      .run(String(st.description || ''), String(st.input_desc || ''), String(st.output_desc || ''), String(st.data_range || ''), String(st.hint || ''), intOr(pid));
     if (patch.sample_in !== undefined || patch.sample_out !== undefined) {
       const { cfg: currentCfg } = loadCaseCfg(pid);
       const sampleInputs = currentCfg.filter(t => t.is_sample).map(t => readCase(pid, t.seq, 'in').text);
