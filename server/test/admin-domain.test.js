@@ -5,7 +5,7 @@ import { Router } from '../src/routes/router.js';
 import { registerAdminRoutes } from '../src/routes/admin.js';
 import { listContests, createContest } from '../src/core/contests.js';
 import { listOwnedContent } from '../src/core/ownership.js';
-import { listTickets, createTicket } from '../src/core/content.js';
+import { listTickets, getTicket, createTicket } from '../src/core/content.js';
 import { registerContentRoutes } from '../src/routes/content.js';
 import { PERM_BITS } from '../src/permissions.js';
 
@@ -152,13 +152,22 @@ test('工单可见性域：审核类与权限变更默认私有，工单管理�
   assert.ok(r.json.tickets.every(t => t.domain === 'private'));
   assert.ok(r.json.tickets.some(t => t.id === auditContest.id));
 
-  // 普通用户传 domain 无效：仍只能看到自己的工单，看不到他人的私有审核工单。
-  const leak = listTickets(plain, { domain: 'private', size: 100 });
-  assert.ok(leak.tickets.every(t => Number(t.uid) === Number(plain.uid)));
-  assert.ok(!leak.tickets.some(t => t.id === auditContest.id));
+  // 普通用户：除隐藏（private）工单外全部可见；他人的私有审核/权限工单不可见，自己的私有工单可见。
+  const seen = listTickets(plain, { domain: 'private', size: 100 });
+  assert.ok(seen.tickets.some(t => t.id === pubTicket.id));
+  assert.ok(seen.tickets.some(t => t.id === linkTicket.id));
+  assert.ok(!seen.tickets.some(t => t.id === auditContest.id));
+  assert.ok(!seen.tickets.some(t => t.id === permTicket.id));
+  assert.ok(!seen.tickets.some(t => t.id === auditArticle.id));
   // 作者本人列出自己的工单时不被 domain 过滤掉私有项。
   const mine = listTickets(author, { domain: 'public', size: 100 });
   assert.ok(mine.tickets.some(t => t.id === auditContest.id));
+  assert.ok(mine.tickets.some(t => t.id === pubTicket.id));
+  // 普通用户可直接查看公开/仅链接工单详情，但隐藏工单仍拒绝访问。
+  assert.equal(getTicket(plain, pubTicket.id).ticket.id, pubTicket.id);
+  assert.equal(getTicket(plain, linkTicket.id).ticket.id, linkTicket.id);
+  assert.throws(() => getTicket(plain, auditContest.id), /没有权限查看该工单/);
+  assert.equal(getTicket(author, auditContest.id).ticket.id, auditContest.id);
 
   // 内容归属的工单类型也支持可见性域筛选（默认私有）。
   const ownedPriv = listOwnedContent(superUser, 'ticket', { domain: 'private', size: 100 });

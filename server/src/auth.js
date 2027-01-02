@@ -74,6 +74,8 @@ export function userNameClass(user) {
 
 export function userTag(user) {
   if (!user) return '';
+  // 作弊处罚期间固定显示「作弊者」标签；解除处罚后回退为原本的专属标签（users.tag 从未被覆盖）。
+  if (user.is_cheater) return '作弊者';
   // 标签对所有拥有它的用户展示；「藏紫」只隐藏紫色管理身份与紫名，不隐藏标签，
   // 标签颜色由 user.name_class 决定（藏紫后自然跟随咕值颜色）。
   return user.tag || '';

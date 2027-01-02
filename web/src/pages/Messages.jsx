@@ -138,7 +138,7 @@ export default function Messages() {
       setGroupPage(Number(r.page) || 1);
       setGroupLoading(false);
       setGroup(g => (g ? {
-        ...g, enabled: r.enabled, joined: r.joined, allowed: r.allowed, can_join: r.can_join,
+        ...g, enabled: r.enabled, joined: r.joined,
         member_count: r.member_count, unread: r.unread, last_message: r.last_message,
         last_kind: r.last_kind, last_sender_uid: r.last_sender_uid, updated_at: r.updated_at,
       } : g));
@@ -549,7 +549,7 @@ export default function Messages() {
             </div>
             <div className="divider" />
             <h3 style={{ marginTop: 0 }}>添加成员</h3>
-            <p className="meta" style={{ marginBottom: 8 }}>输入 UID、用户名或昵称，把符合站点设置范围的人拉进维护群；加入后 TA 即可查看全部过往消息。</p>
+            <p className="meta" style={{ marginBottom: 8 }}>输入 UID、用户名或昵称，把任意用户拉进维护群；加入后 TA 即可查看全部过往消息。</p>
             <div className="row" style={{ gap: 8, marginBottom: 6 }}>
               <input className="input" placeholder="UID / 用户名 / 昵称" value={addQuery}
                 onChange={e => setAddQuery(e.target.value)}
@@ -616,7 +616,7 @@ export default function Messages() {
             onKeyUp={e => { if (e.key === 'Escape') setMentionState(null); }}
             onKeyDown={e => { if (e.ctrlKey && e.key === 'Enter') sendGroup(); }} />
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, gap: 8 }}>
-            <button className="btn sm" type="button" onClick={openMentionPicker}><i className="fa-solid fa-at" aria-hidden="true" /> @ 群成员</button>
+            <button className="btn sm" type="button" onClick={openMentionPicker}><i className="fa-solid fa-at" aria-hidden="true" /> 群成员</button>
             <button className="btn primary" onClick={sendGroup} disabled={!groupContent.trim() || groupSending}>{groupSending ? '发送中…' : '发送（Ctrl+Enter）'}</button>
           </div>
         </>

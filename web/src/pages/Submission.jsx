@@ -331,6 +331,9 @@ export default function Submission() {
       </div>
     </Card>}
 
+    {s.code === undefined && s.code_visible === false && <Card className="lg-card">
+      <div className="meta">提交代码不可见：需要你已通过这道题且提交者开启了「公开代码」（默认开启）；管理员与提交者本人始终可以查看。测试点信息不受影响。</div>
+    </Card>}
     {s.code !== undefined && <Card title="提交代码" className="lg-card lg-code-card" extra={<div className="row wrap" style={{ gap: 6 }}>
       <span className="tag grey">{LANG_LABELS[s.language] || s.language || '代码'}</span>
       <span className="tag grey">{codeLines} 行</span>

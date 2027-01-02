@@ -179,10 +179,10 @@ export default function Ticket() {
         <Markdown text={r.content} mentions quickLinks />
       </div>)}
       <Pager page={page} size={50} total={data.total || 0} onChange={setPage} />
-      {me && <><div className="divider" />
+      {me && (Number(me.uid) === Number(t.uid) || canManageTicket) ? <><div className="divider" />
         <MdEditor value={content} onChange={setContent} minHeight={130} placeholder="写下回复…" />
         <div className="text-right" style={{ marginTop: 10 }}><button className="btn primary" onClick={reply} disabled={!content.trim()}>回复</button></div>
-      </>}
+      </> : <div className="meta" style={{ marginTop: 10 }}>只有工单提交人与管理员可以回复；公开工单的所有登录用户均可查看。</div>}
     </Card>
 
   </div>;

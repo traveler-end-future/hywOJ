@@ -1,21 +1,17 @@
 // 维护群：私信里的管理成员群聊（仅群内成员可见）。
 // - 只有一个固定的维护群，进群后可以查看全部历史消息；不在群里的人看不到入口，也读不到任何群消息；
-// - 进群的唯一方式是超级管理员手动拉人（核心函数 addMaintGroupMember）；
-// - 站点设置（settings.maint_group）决定哪些人「可以被拉进群」：按身份（超管 / 高级管理 / 其他管理成员）
-//   以及额外的 UID 白名单；
+// - 进群的唯一方式是超级管理员手动拉人（核心函数 addMaintGroupMember），可拉任意用户，不限管理身份；
+// - 站点设置（settings.maint_group）只控制维护群是否启用；
 // - 进群 / 退群 / 被移出都会在群里留下一条系统消息并推送给所有成员；
 // - 群里可以 @ 群内成员：发送时解析 @用户名 / @昵称，给被提及的群成员发站内提及通知。
 import { db, setting, setSetting } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
-import { userRow, userLevel, isSuperUser, notify } from '../auth.js';
+import { userRow, isSuperUser, notify } from '../auth.js';
 import { wsHub } from '../ws.js';
 
 export const MAINT_GROUP_SETTING_KEY = 'maint_group';
 export const MAINT_GROUP_MAX_LEN = 10000;
 export const MAINT_GROUP_RATE_PER_MIN = 10;
-export const MAINT_GROUP_WHITELIST_MAX = 500;
-
-const BOOL_KEYS = ['enabled', 'allow_super', 'allow_senior', 'allow_admin'];
 
 function parseBool(v, fallback) {
   if (v === undefined || v === null) return fallback;
@@ -27,84 +23,19 @@ function parseBool(v, fallback) {
   return fallback;
 }
 
-function normalizeUids(list) {
-  const out = [];
-  for (const raw of Array.isArray(list) ? list : []) {
-    const n = Math.trunc(Number(raw));
-    if (n > 0 && !out.includes(n)) out.push(n);
-    if (out.length >= MAINT_GROUP_WHITELIST_MAX) break;
-  }
-  return out;
-}
-
-// 站点设置里的维护群配置；未设置过时默认开启，允许所有管理成员（超管 / 高级管理 / 任意管理权限）进群。
+// 站点设置里的维护群配置；未设置过时默认开启。只有 enabled 一个开关，不限制可被拉入的人选范围。
 export function maintGroupConfig() {
   let raw = {};
   try { raw = JSON.parse(setting(MAINT_GROUP_SETTING_KEY, '') || '{}') || {}; }
   catch { raw = {}; }
-  const cfg = {
-    enabled: true,
-    allow_super: true,
-    allow_senior: true,
-    allow_admin: true,
-    uids: [],
-  };
-  for (const k of BOOL_KEYS) cfg[k] = parseBool(raw[k], cfg[k]);
-  cfg.uids = normalizeUids(raw.uids);
-  return cfg;
-}
-
-export function maintGroupWhitelist() {
-  const uids = maintGroupConfig().uids;
-  if (!uids.length) return [];
-  const ph = uids.map(() => '?').join(',');
-  const rows = db.prepare(`SELECT uid, username, nickname, avatar FROM users WHERE uid IN (${ph})`).all(...uids);
-  const byUid = new Map(rows.map(r => [Number(r.uid), r]));
-  return uids.map(uid => {
-    const r = byUid.get(uid);
-    return r ? { uid, username: r.username, nickname: r.nickname || '', avatar: r.avatar || '' } : { uid, username: `UID ${uid}`, nickname: '', avatar: '', missing: true };
-  });
-}
-
-// 解析站点设置里填写的白名单（支持 UID 或用户名，逗号 / 空格 / 换行分隔）；未知用户直接报错。
-export function parseMaintGroupWhitelist(input) {
-  const parts = Array.isArray(input) ? input : String(input ?? '').split(/[\s,，、;；]+/);
-  const uids = [];
-  const unknown = [];
-  for (const raw of parts) {
-    const s = String(raw ?? '').trim().replace(/^@/, '');
-    if (!s) continue;
-    const row = /^\d+$/.test(s)
-      ? db.prepare('SELECT uid FROM users WHERE uid=?').get(Number(s))
-      : db.prepare('SELECT uid FROM users WHERE username=?').get(s);
-    if (!row) { unknown.push(s); continue; }
-    const n = Number(row.uid);
-    if (n > 0 && !uids.includes(n)) uids.push(n);
-    if (uids.length >= MAINT_GROUP_WHITELIST_MAX) break;
-  }
-  if (unknown.length) throw new ValueError(`白名单里有找不到的用户：${unknown.slice(0, 10).join('、')}`);
-  return uids;
+  return { enabled: parseBool(raw.enabled, true) };
 }
 
 export function saveMaintGroupConfig(input = {}) {
   const cur = maintGroupConfig();
-  const next = { ...cur };
-  for (const k of BOOL_KEYS) next[k] = parseBool(input[k], cur[k]);
-  if (input.uids !== undefined) next.uids = parseMaintGroupWhitelist(input.uids);
+  const next = { enabled: parseBool(input.enabled, cur.enabled) };
   setSetting(MAINT_GROUP_SETTING_KEY, JSON.stringify(next));
   return maintGroupConfig();
-}
-
-// 判断某个用户是否有资格进维护群（不代表已经进群）。
-export function canAccessMaintGroup(user, cfg = maintGroupConfig()) {
-  if (!cfg.enabled || !user) return false;
-  const uid = Number(user.uid) || 0;
-  if (uid <= 0) return false;
-  const level = userLevel(user);
-  if (level === 'super' && cfg.allow_super) return true;
-  if (level === 'senior' && cfg.allow_senior) return true;
-  if (level === 'admin' && cfg.allow_admin) return true;
-  return cfg.uids.includes(uid);
 }
 
 export function isMaintGroupMember(uid) {
@@ -144,7 +75,6 @@ export function maintGroupSummary(uid) {
   const cfg = maintGroupConfig();
   const user = n ? userRow(n) : null;
   const joined = n ? isMaintGroupMember(n) : false;
-  const allowed = canAccessMaintGroup(user, cfg);
   const isSuper = !!user && isSuperUser(user);
   const visible = cfg.enabled && (joined || isSuper);
   const last = joined && cfg.enabled
@@ -153,7 +83,6 @@ export function maintGroupSummary(uid) {
   return {
     enabled: cfg.enabled,
     joined,
-    allowed,
     is_super: isSuper,
     visible,
     can_add: isSuper && cfg.enabled,
@@ -227,11 +156,6 @@ export function maintGroupState(uid, { page = 1, size = 50 } = {}) {
     page: 1,
     size: 50,
     members: [],
-    config_hint: {
-      allow_super: cfg.allow_super,
-      allow_senior: cfg.allow_senior,
-      allow_admin: cfg.allow_admin,
-    },
   };
   if (!cfg.enabled) return state;
   if (joined) {
@@ -282,9 +206,6 @@ export function addMaintGroupMember(actor, query) {
   const target = findMaintAddTarget(query);
   const n = Number(target.uid);
   if (isMaintGroupMember(n)) throw new ValueError(`${displayNameOf(target)} 已在维护群中`);
-  if (!canAccessMaintGroup(target, cfg)) {
-    throw new ValueError(`${displayNameOf(target)} 不在可进入维护群的范围，请先到 站点设置 → 维护群 勾选对应管理身份或把 TA 加入白名单`);
-  }
   const actorId = intOr(actor.uid);
   const self = actorId === n;
   const maxId = db.prepare('SELECT COALESCE(MAX(id),0) m FROM maint_group_messages').get().m;

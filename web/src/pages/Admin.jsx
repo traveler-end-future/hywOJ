@@ -137,7 +137,7 @@ export default function Admin() {
   const [snapshots, setSnapshots] = useState([]);
   const [snapSel, setSnapSel] = useState([]);
   const [settings, setSettings] = useState({});
-  const [mgCfg, setMgCfg] = useState({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uidsText: '', whitelist: [] });
+  const [mgCfg, setMgCfg] = useState({ enabled: true });
   const [mgBusy, setMgBusy] = useState(false);
   const [sensitiveWords, setSensitiveWords] = useState([]);
   const [sensitiveInput, setSensitiveInput] = useState('');
@@ -259,10 +259,7 @@ export default function Admin() {
         try {
           const mg = await get('/admin/maint-group');
           const c = mg.config || {};
-          setMgCfg({
-            enabled: !!c.enabled, allow_super: !!c.allow_super, allow_senior: !!c.allow_senior, allow_admin: !!c.allow_admin,
-            uidsText: (c.uids || []).join(', '), whitelist: mg.whitelist || [],
-          });
+          setMgCfg({ enabled: c.enabled !== false });
         } catch (e) { /* 维护群配置读取失败不阻塞站点设置其余内容 */ }
         const opts = (await get('/admin/shift-options')).options || [];
         setShiftOptions(opts);
@@ -283,15 +280,9 @@ export default function Admin() {
     if (mgBusy) return;
     setMgBusy(true);
     try {
-      const r = await put('/admin/maint-group', {
-        enabled: mgCfg.enabled, allow_super: mgCfg.allow_super, allow_senior: mgCfg.allow_senior,
-        allow_admin: mgCfg.allow_admin, uids: mgCfg.uidsText,
-      });
+      const r = await put('/admin/maint-group', { enabled: mgCfg.enabled });
       const c = r.config || {};
-      setMgCfg({
-        enabled: !!c.enabled, allow_super: !!c.allow_super, allow_senior: !!c.allow_senior, allow_admin: !!c.allow_admin,
-        uidsText: (c.uids || []).join(', '), whitelist: r.whitelist || [],
-      });
+      setMgCfg({ enabled: c.enabled !== false });
       toast('维护群设置已保存', 'success');
     } catch (e) {
       toast(e.message, 'error');
@@ -954,7 +945,7 @@ export default function Admin() {
                 {u.uid !== 1 && <button className="btn sm" onClick={async () => {
                   const val = await appPrompt('修改用户标签', {
                     text: `为 ${u.username} 设置专属标签（留空清除；最多 4 个汉字或 6 个英文字母）`,
-                    value: u.tag || '', placeholder: '标签（留空清除）', confirmText: '保存',
+                    value: u.raw_tag ?? u.tag ?? '', placeholder: '标签（留空清除）', confirmText: '保存',
                   });
                   if (val === null) return;
                   call(() => post(`/admin/users/${u.uid}/tag`, { tag: val.trim() }), val.trim() ? '标签已更新' : '标签已清除');
@@ -1700,37 +1691,13 @@ export default function Admin() {
 
         <div className="divider" />
         <h3 style={{ marginTop: 0 }}>维护群</h3>
-        <p className="meta">私信里的管理成员群聊（会话列表中的「维护群」）。维护群只对群内成员可见，不在群里的人看不到入口也看不到消息；进群的唯一方式是由超级管理员手动把用户拉进群（私信 → 维护群 → 成员 / 添加成员）。下面设置的是「可以被拉入维护群的人选范围」，不符合范围的人无法被拉入。</p>
+        <p className="meta">私信里的管理成员群聊（会话列表中的「维护群」）。维护群只对群内成员可见，不在群里的人看不到入口也看不到消息；进群的唯一方式是由超级管理员在「私信 → 维护群」里手动把用户拉进群（可拉任意用户，不限身份）。</p>
         <div className="row wrap" style={{ gap: 14, marginBottom: 10 }}>
           <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
             <input type="checkbox" checked={!!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, enabled: e.target.checked }))} />
             <span>启用维护群</span>
           </label>
         </div>
-        <div className="field">
-          <span>可以被拉入维护群的人（选择范围，仍需超管手动拉人）</span>
-          <div className="row wrap" style={{ gap: 14, marginTop: 4 }}>
-            <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
-              <input type="checkbox" checked={!!mgCfg.allow_super} disabled={!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, allow_super: e.target.checked }))} />
-              <span>超级管理员</span>
-            </label>
-            <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
-              <input type="checkbox" checked={!!mgCfg.allow_senior} disabled={!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, allow_senior: e.target.checked }))} />
-              <span>高级管理员</span>
-            </label>
-            <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
-              <input type="checkbox" checked={!!mgCfg.allow_admin} disabled={!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, allow_admin: e.target.checked }))} />
-              <span>其他管理成员（拥有任意管理权限）</span>
-            </label>
-          </div>
-        </div>
-        <label className="field"><span>额外白名单（UID 或用户名，逗号 / 空格 / 换行分隔，可留空）</span>
-          <textarea className="textarea" style={{ minHeight: 70 }} placeholder="例如：12, zhangsan" value={mgCfg.uidsText} disabled={!mgCfg.enabled}
-            onChange={e => setMgCfg(c => ({ ...c, uidsText: e.target.value }))} />
-        </label>
-        {(mgCfg.whitelist || []).length > 0 && <div className="meta" style={{ marginBottom: 8 }}>
-          当前白名单：{mgCfg.whitelist.map(w => `${w.nickname ? `${w.nickname}（${w.username}）` : w.username} #${w.uid}`).join('、')}
-        </div>}
         <button className="btn primary" disabled={mgBusy} onClick={saveMaintGroupSettings}>{mgBusy ? '保存中…' : '保存维护群设置'}</button>
 
         <div className="divider" />

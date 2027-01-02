@@ -79,7 +79,8 @@ export function publicUser(u) {
     rating: u.rating ?? 1500, rating_max: u.rating_max ?? 1500,
     guzhi: u.guzhi ?? 0, name_class: userNameClass(u),
     guzhi_manual: Number(u.guzhi_override) >= 0,
-    tag: userTag(u), hide_purple: !!Number(u.hide_purple || 0),
+    tag: userTag(u), raw_tag: u.tag || '', hide_purple: !!Number(u.hide_purple || 0),
+    public_code: Number(u.public_code ?? 1) !== 0,
     created_at: u.created_at, home_text: u.home_text || '',
     level: userLevel(u),
     perm_mask: permMask(u),
@@ -141,6 +142,16 @@ export function updateProfile(uid, patch) {
   }
   assertNoSensitive(u, nickname, homeText, avatar);
   db.prepare('UPDATE users SET nickname=?,home_text=?,avatar=?,tag=? WHERE uid=?').run(nickname, homeText, avatar, tag, uid);
+  return publicUser(userRow(uid));
+}
+
+// 是否公开本人在各题的提交代码（默认公开）：开启后通过该题的其他用户可查看代码；
+// 关闭后只有管理员与本人可查看。旧账号 public_code 为空时按默认公开处理。
+export function setPublicCode(uid, on) {
+  const u = userRow(uid);
+  if (!u) throw new ValueError('用户不存在');
+  const val = (on === true || on === 1 || on === '1' || on === 'true') ? 1 : 0;
+  db.prepare('UPDATE users SET public_code=? WHERE uid=?').run(val, uid);
   return publicUser(userRow(uid));
 }
 

@@ -467,11 +467,15 @@ export function listTickets(user, { status = '', page = 1, size = 20, mine = fal
   const isManager = !mine && (canTicket || canContest);
   if (mine) {
     where.push('uid=?'); args.push(user.uid);
-  } else if (!canTicket || !canContest) {
-    const vis = ['uid=?']; args.push(user.uid);
-    if (canTicket) vis.push("kind<>'contest'");
-    if (canContest) vis.push("kind='contest'");
-    where.push(`(${vis.join(' OR ')})`);
+  } else if (canTicket && canContest) {
+    // 拥有全部工单管理权限：可见全部工单（含隐藏）
+  } else if (canTicket) {
+    where.push("kind<>'contest'");
+  } else if (canContest) {
+    where.push("(kind='contest' OR COALESCE(domain,'private')<>'private')");
+  } else {
+    // 普通用户：除隐藏（private）工单外全部可见；自己提交的隐藏工单也始终可见
+    where.push("(uid=? OR COALESCE(domain,'private')<>'private')"); args.push(user.uid);
   }
   // 查看域/类型筛选：管理者可在自己可见的工单范围内筛选；普通用户始终只看到自己的工单。
   const wantDomain = String(domain || '');
@@ -488,7 +492,9 @@ export function listTickets(user, { status = '', page = 1, size = 20, mine = fal
 export function getTicket(user, id, { page = 1, size = 50 } = {}) {
   const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(intOr(id));
   if (!t) throw new ValueError('工单不存在');
-  if (Number(user.uid) !== Number(t.uid) && !canManageTicketKind(user, t.kind)) throw new ValueError('没有权限查看该工单');
+  const isOwner = Number(user.uid) === Number(t.uid);
+  const isPublicDomain = String(t.domain || 'private') !== 'private';
+  if (!isOwner && !canManageTicketKind(user, t.kind) && !isPublicDomain) throw new ValueError('没有权限查看该工单');
   const p = Math.max(1, intOr(page, 1)); const s = Math.min(100, Math.max(1, intOr(size, 50)));
   const total = db.prepare('SELECT COUNT(*) n FROM ticket_replies WHERE ticket_id=?').get(t.id).n;
   const replies = db.prepare('SELECT * FROM ticket_replies WHERE ticket_id=? ORDER BY id LIMIT ? OFFSET ?').all(t.id, s, (p - 1) * s);

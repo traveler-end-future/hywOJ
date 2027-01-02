@@ -36,7 +36,7 @@ export default function UserPage({ settings = false }) {
   const [tabTick, setTabTick] = useState(0);
   const [form, setForm] = useState({
     nickname: '', home_text: '', avatar: '', tag: '', old_password: '', new_password: '',
-    new_username: '', username_password: '', confirm_name: '', pm_off: false, hide_purple: false,
+    new_username: '', username_password: '', confirm_name: '', pm_off: false, hide_purple: false, public_code: true,
   });
 
   const loadUser = useCallback(() => {
@@ -53,7 +53,8 @@ export default function UserPage({ settings = false }) {
     if (settings) {
       if (me) setForm(f => ({
         ...f, nickname: me.nickname || '', home_text: me.home_text || '', avatar: me.avatar || '',
-        tag: me.tag || '', pm_off: !!me.pm_off, hide_purple: !!me.hide_purple,
+        tag: me.raw_tag ?? me.tag ?? '', pm_off: !!me.pm_off, hide_purple: !!me.hide_purple,
+        public_code: me.public_code !== false,
       }));
       return;
     }
@@ -82,7 +83,7 @@ export default function UserPage({ settings = false }) {
       const r = await put('/me', { nickname: form.nickname, home_text: form.home_text, avatar: form.avatar, tag: form.tag });
       if (r?.me) {
         updateUserMeta(r.me.uid, { avatar: r.me.avatar || '', name_class: r.me.name_class || 'gray', tag: r.me.tag || '' });
-        setForm(f => ({ ...f, tag: r.me.tag || '' }));
+        setForm(f => ({ ...f, tag: r.me.raw_tag ?? r.me.tag ?? '' }));
       }
       toast('已保存', 'success'); refresh();
     } catch (e) { toast(e.message, 'error'); }
@@ -90,6 +91,15 @@ export default function UserPage({ settings = false }) {
   async function savePassword() {
     try { await post('/me/password', { old_password: form.old_password, new_password: form.new_password }); toast('密码已修改', 'success'); setForm(f => ({ ...f, old_password: '', new_password: '' })); }
     catch (e) { toast(e.message, 'error'); }
+  }
+  async function savePublicCode() {
+    try {
+      const r = await post('/me/public-code', { public_code: form.public_code });
+      const on = r?.me?.public_code !== false;
+      setForm(f => ({ ...f, public_code: on }));
+      toast(on ? '已开启公开代码：通过该题的其他用户可以查看你的提交代码' : '已关闭公开代码：只有管理员和你自己可以查看你的代码', 'success');
+      refresh();
+    } catch (e) { toast(e.message, 'error'); }
   }
   async function saveHidePurple() {
     try {
@@ -152,6 +162,14 @@ export default function UserPage({ settings = false }) {
           try { const r = await post('/me/pm', { pm_off: form.pm_off }); toast(r.message, 'success'); refresh(); }
           catch (e) { toast(e.message, 'error'); }
         }}>保存私信设置</button>
+      </Card>
+      <Card title="代码公开">
+        <div className="meta" style={{ marginBottom: 8 }}>开启后（默认），只要其他用户通过了这道题，就可以查看你在该题的提交代码；关闭后只有管理员和你自己可以查看。</div>
+        <label className="field"><span>公开我的提交代码</span>
+          <input type="checkbox" checked={!!form.public_code} onChange={e => setForm(f => ({ ...f, public_code: e.target.checked }))} />
+          <small className="meta">不影响提交者本人与管理员查看代码。</small>
+        </label>
+        <button className="btn primary" onClick={savePublicCode}>保存代码公开设置</button>
       </Card>
       <Card title="修改密码">
         <label className="field"><span>原密码</span><input className="input" type="password" value={form.old_password} onChange={e => setForm(f => ({ ...f, old_password: e.target.value }))} /></label>

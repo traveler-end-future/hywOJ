@@ -14,7 +14,7 @@ import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../c
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
 import { adminBulkDelete, listAdminArticles, setArticleDomain } from '../core/content.js';
 import { DEFAULT_RATE_PER_MINUTE, listIpRateLimits, setIpRateLimit, removeIpRateLimit } from '../core/ipRateLimit.js';
-import { maintGroupConfig, maintGroupWhitelist, saveMaintGroupConfig, MAINT_GROUP_SETTING_KEY } from '../core/maintGroup.js';
+import { maintGroupConfig, saveMaintGroupConfig, MAINT_GROUP_SETTING_KEY } from '../core/maintGroup.js';
 
 // 敏感词管理：任何管理成员（含仅持单项权限的管理员）可用。
 function needAdminUser(ctx) {
@@ -99,18 +99,18 @@ export function registerAdminRoutes(r) {
     return ok({ ok: true });
   });
 
-  // 维护群（私信里的管理成员群聊）：站点设置里配置谁能进群。
+  // 维护群（私信里的管理成员群聊）：站点设置里只控制启用开关，进群仅由超管手动拉人。
   r.get('/api/admin/maint-group', ctx => {
     needLogin(ctx);
     if (!isSuperUser(ctx.user)) fail('只有超级管理员可以查看站点设置', 403);
-    return ok({ config: maintGroupConfig(), whitelist: maintGroupWhitelist() });
+    return ok({ config: maintGroupConfig() });
   });
   r.put('/api/admin/maint-group', ctx => {
     needLogin(ctx);
     if (!isSuperUser(ctx.user)) fail('只有超级管理员可以修改站点设置', 403);
     try {
       const config = saveMaintGroupConfig(ctx.body || {});
-      return ok({ config, whitelist: maintGroupWhitelist() });
+      return ok({ config });
     } catch (e) {
       if (e instanceof ValueError) fail(e.message, 400);
       throw e;

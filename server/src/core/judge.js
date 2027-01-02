@@ -555,8 +555,31 @@ export function resumeStalePending({ enqueue = enqueueJob } = {}) {
   return n;
 }
 
+function userPassedProblem(uid, pid) {
+  const u = Number(uid) || 0; const p = intOr(pid);
+  if (!u || !p) return false;
+  return !!db.prepare("SELECT 1 AS x FROM submissions WHERE uid=? AND problem_id=? AND status='AC' LIMIT 1").get(u, p);
+}
+
+// 提交者是否开启「公开代码」（默认开启；旧数据列为空时也按开启处理）。
+function submitterPublicCode(uid) {
+  const row = db.prepare('SELECT public_code FROM users WHERE uid=?').get(Number(uid) || 0);
+  if (!row) return false;
+  return row.public_code === null || row.public_code === undefined ? true : Number(row.public_code) !== 0;
+}
+
+// 该提交所属比赛是否尚未结束（进行中/封榜期间不因「已通过此题」放开他人代码）。
+function submissionContestOngoing(row) {
+  const cid = intOr(row.contest_id);
+  if (!cid) return false;
+  const ct = db.prepare('SELECT end_time FROM contests WHERE id=?').get(cid);
+  if (!ct || !ct.end_time) return false;
+  return String(ct.end_time) >= nowStr();
+}
+
 // 哪些人可以查看某条提交的代码与评测详情：
-// 本人、超级管理员、题目出题人、题目/比赛管理组成员，以及提交管理/重测管理/对应比赛管理权限。
+// 本人、超级管理员、题目出题人、题目/比赛管理组成员，以及提交管理/重测管理/对应比赛管理权限；
+// 以及「已通过该题」的普通用户（前提是提交者开启了公开代码、且不是进行中的比赛提交）。
 export function canViewSubmissionCode(user, row, problem = null) {
   if (!user || !row) return false;
   if (Number(user.uid) === Number(row.uid) || isSuperUser(user)) return true;
@@ -571,7 +594,28 @@ export function canViewSubmissionCode(user, row, problem = null) {
     if (ct && Number(user.uid) === Number(ct.owner_uid)) return true;
     if (db.prepare('SELECT 1 AS x FROM contest_managers WHERE contest_id=? AND uid=?').get(row.contest_id, user.uid)) return true;
   }
+  const viewerUid = Number(user.uid) || 0;
+  if (viewerUid > 0 && userPassedProblem(viewerUid, row.problem_id)
+    && submitterPublicCode(row.uid) && !submissionContestOngoing(row)) return true;
   return false;
+}
+
+// 无权查看代码的人仍可看到测试点信息，但需要去掉会泄露测试数据的字段（期望输出/实际输出/错误输出/gen_seed）。
+const REDACTED_CASE_FIELDS = ['expected', 'got', 'stderr', 'gen_seed'];
+export function redactSubmissionDetail(detail) {
+  if (!detail || typeof detail !== 'object') return detail;
+  const out = { ...detail };
+  if (Array.isArray(out.results)) {
+    out.results = out.results.map(r => {
+      if (!r || typeof r !== 'object') return r;
+      const c = { ...r };
+      for (const k of REDACTED_CASE_FIELDS) delete c[k];
+      return c;
+    });
+  }
+  // 生成式数据不向无权查看代码的人暴露可复现数据的 seed。
+  if (out.gen) delete out.gen;
+  return out;
 }
 
 export function sandboxStatus() {

@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
-import { submit as doSubmit, submissionView, rejudge, parseO2Option, deleteSubmission, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge, canViewSubmissionCode } from '../core/judge.js';
+import { submit as doSubmit, submissionView, rejudge, parseO2Option, deleteSubmission, runOnInput, judgeQueueStatus, sandboxStatus, pauseJudge, stopAllJudges, cancelJudge, canViewSubmissionCode, redactSubmissionDetail } from '../core/judge.js';
 import { hasPerm, canManage, isSuperUser } from '../auth.js';
 import { RUN_MIN_GAP } from '../config.js';
 import {
@@ -46,7 +46,18 @@ export function registerJudgeRoutes(r) {
     const p = db.prepare('SELECT domain,owner_uid FROM problems WHERE id=?').get(row.problem_id);
     const allowed = canViewSubmissionCode(ctx.user, row, p);
     const out = submissionView(row, { withCode: allowed });
-    if (!allowed) { delete out.code; delete out.detail_obj; out.detail = ''; }
+    out.code_visible = allowed;
+    if (!allowed) {
+      // 普通用户看不到代码，但仍可查看测试点信息（去掉 expected/got 等敏感字段）。
+      delete out.code;
+      out.detail_obj = redactSubmissionDetail(out.detail_obj);
+      if (out.detail) {
+        try {
+          const parsed = JSON.parse(out.detail);
+          if (parsed && typeof parsed === 'object') out.detail = JSON.stringify(redactSubmissionDetail(parsed));
+        } catch { /* 非 JSON 的编译错误文本等保持原样 */ }
+      }
+    }
     return ok({ submission: out });
   });
 

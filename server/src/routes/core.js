@@ -1,6 +1,6 @@
 import { db, setting } from '../db.js';
 import { nowStr } from '../util.js';
-import { register, login as doLogin, publicUser, listUsers, updateProfile, setHidePurple, changePassword, notifications, unreadNotifications, markNotificationsRead, registrationOpen, banUser, muteUser, punish, revokePunish, NOTIF_EXCLUDE_SQL } from '../core/users.js';
+import { register, login as doLogin, publicUser, listUsers, updateProfile, setHidePurple, setPublicCode, changePassword, notifications, unreadNotifications, markNotificationsRead, registrationOpen, banUser, muteUser, punish, revokePunish, NOTIF_EXCLUDE_SQL } from '../core/users.js';
 import { createSession, deleteSession, cookieHeader, clientIp, ipBanned, currentUser, hasPerm, manageGuard, userLevel, userNameClass, userTag } from '../auth.js';
 import { listTags, listTagsWithCount, addTag, updateTag, deleteTag } from '../core/problems.js';
 import { ratingRanking } from '../core/contests.js';
@@ -82,6 +82,7 @@ export function registerCoreRoutes(r) {
   r.put('/api/me', ctx => { const u = needLogin(ctx); return ok({ me: updateProfile(u.uid, ctx.body) }); });
   r.post('/api/me/password', ctx => { const u = needLogin(ctx); changePassword(u.uid, ctx.body.old_password, ctx.body.new_password); return ok({ ok: true }); });
   r.post('/api/me/hide-purple', ctx => { const u = needLogin(ctx); return ok({ ok: true, me: setHidePurple(u.uid, ctx.body?.hide_purple) }); });
+  r.post('/api/me/public-code', ctx => { const u = needLogin(ctx); return ok({ ok: true, me: setPublicCode(u.uid, ctx.body?.public_code) }); });
   r.post('/api/me/pm', ctx => { const u = needLogin(ctx); const message = setPmOff(u.uid, ctx.body.pm_off === true || ctx.body.pm_off === 1 || ctx.body.pm_off === '1'); return ok({ ok: true, message, me: publicUser({ ...u, pm_off: ctx.body.pm_off ? 1 : 0 }) }); });
 
   r.get('/api/users', ctx => ok(listUsers({ q: ctx.query.q, page: ctx.query.page, size: 20 })));
