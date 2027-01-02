@@ -65,9 +65,9 @@ export default function Problem() {
 
   const load = () => {
     setLoadError(null);
-    return get(`/problems/${pid}`).then(r => { setP(r); setLoadError(null); }).catch(e => { setP(null); setLoadError(e); });
+    return get(`/problems/${pid}${contestId ? `?contest=${contestId}` : ''}`).then(r => { setP(r); setLoadError(null); }).catch(e => { setP(null); setLoadError(e); });
   };
-  useEffect(() => { load(); }, [pid]);
+  useEffect(() => { load(); }, [pid, contestId]);
   useEffect(() => { setSubmitState(null); }, [pid]);
   useEffect(() => { get('/tags').then(r => setTagColors(Object.fromEntries((r.tags || []).map(t => [t.name, t.color])))).catch(() => {}); }, []);
   useEffect(() => {
@@ -122,10 +122,13 @@ export default function Problem() {
     setBusy(true);
     setSubmitState({ phase: 'submitting' });
     try {
+      // 仅比赛进行中且非管理成员才把提交计入比赛；从赛后比赛页面进入题目时按普通提交处理。
+      const contestSubmitId = contestId && contestInfo && contestInfo.phase === 'running' && !contestInfo.signup?.is_manager ? contestId : 0;
       const r = await post('/submit', {
         problem_id: Number(pid), language: lang, code,
         ...(cppLike ? { o2 } : {}),
-        ...(contestId ? { contest_id: contestId } : {}),
+        ...(contestId ? { view_contest_id: contestId } : {}),
+        ...(contestSubmitId ? { contest_id: contestSubmitId } : {}),
       });
       setSubmitState({ id: r.id, status: 'PENDING', score: 0, runtime: 0, message: '', phase: 'done' });
       toast(`#${r.id} 已提交，评测队列中`, 'success');
@@ -171,7 +174,7 @@ export default function Problem() {
         </div>)}
       </>}
       {p.files?.length > 0 && <><h2>附件</h2>
-        {p.files.map(f => <div key={f.id}><a href={`/api/problems/${pid}/files/${f.id}/download`}>{f.filename}</a> <span className="meta">{Math.round(f.size / 1024)} KB</span></div>)}
+        {p.files.map(f => <div key={f.id}><a href={`/api/problems/${pid}/files/${f.id}/download${contestId ? `?contest=${contestId}` : ''}`}>{f.filename}</a> <span className="meta">{Math.round(f.size / 1024)} KB</span></div>)}
       </>}
     </>
   );
@@ -206,8 +209,8 @@ export default function Problem() {
   return <div className="problem-page">
     <div className="problem-col">
       <Card title={`P${p.id} ${p.title}`} extra={<div className="row wrap">
-        <span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
-          {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span>
+        <span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : p.domain === 'contest' ? 'blue' : 'grey'}`}>
+          {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : p.domain === 'contest' ? '比赛赛题' : '隐藏'}</span>
         <button className="btn sm" onClick={copyMarkdown}>复制 Markdown</button>
       </div>}>
         <div className="md">{statement}</div>

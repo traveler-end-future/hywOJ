@@ -26,11 +26,17 @@ function requireEdit(ctx, pid) {
   return p;
 }
 
-// 题目可见性校验：私有题、仅链接题对无权者不可见。
+// 题目可见性校验：私有题、仅链接题对无权者不可见；比赛赛题需从包含它的比赛页面查看（?contest=）。
+function contestIdOf(ctx) {
+  return intOr(ctx.query?.contest ?? ctx.query?.contest_id ?? 0);
+}
+
 function requireVisible(ctx, pid) {
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
   if (!p) fail('题目不存在', 404);
-  if (!canViewProblem(ctx.user, p)) fail('题目不可见', 403);
+  if (!canViewProblem(ctx.user, p, { contestId: contestIdOf(ctx) })) {
+    fail(p.domain === 'contest' ? '该题为比赛赛题，请从对应的比赛页面查看' : '题目不可见', 403);
+  }
   return p;
 }
 
@@ -67,11 +73,12 @@ export function registerProblemRoutes(r) {
     return ok({ id: createProblem(u, ctx.body) }, { status: 201 });
   });
 
-  r.get('/api/problems/:pid', ctx => ok(problemView(ctx.user, parseId(ctx, 'pid'))));
+  r.get('/api/problems/:pid', ctx => ok(problemView(ctx.user, parseId(ctx, 'pid'), { contestId: contestIdOf(ctx) })));
   // 题目题解区：已通过审核的题解按人气排序，另附当前用户自己的待审/被驳回题解。
   r.get('/api/problems/:pid/solutions', ctx => {
     const pid = parseId(ctx, 'pid');
-    const [blocked, reason] = contestSolutionBlock(pid, ctx.user, intOr(ctx.query.contest_id));
+    requireVisible(ctx, pid);
+    const [blocked, reason] = contestSolutionBlock(pid, ctx.user, contestIdOf(ctx));
     if (blocked) fail(reason, 403);
     return ok({ solutions: listSolutions(pid, ctx.user) });
   });
@@ -282,7 +289,7 @@ export function registerProblemRoutes(r) {
     const c = cfg[seq];
     if (!c) fail('测试点不存在', 404);
     // 样例随题面公开，正式测试点只给出题人与题目管理员。
-    const [allowed, msg] = canDownloadCase(ctx.user, p, c);
+    const [allowed, msg] = canDownloadCase(ctx.user, p, c, { contestId: contestIdOf(ctx) });
     if (!allowed) fail(msg, 403);
     const file = `${seq}.${ext}`;
     const full = path.join(problemDir(pid), 'data', file);

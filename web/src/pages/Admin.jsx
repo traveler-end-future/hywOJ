@@ -20,7 +20,7 @@ const TABS = [
 ];
 
 // 管理列表的「查看域」筛选选项：全部 / 公开 / 仅链接 / 隐藏。
-const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏']];
+const DOMAIN_OPTIONS = [['', '全部可见性'], ['public', '公开'], ['link', '仅链接'], ['private', '隐藏'], ['contest', '比赛赛题']];
 
 // ISO 时间（快照文件 mtime 等）转本地可读格式：YY-MM-DD HH:mm:ss。
 const fmtDateTime = _fmtDateTime;
@@ -552,14 +552,15 @@ export default function Admin() {
             <td><Link to={`/problem/${p.id}`} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>{p.title}</Link></td>
             <td><DifficultyTag value={p.difficulty} /></td>
             <td className="meta">{p.owner_name || `UID ${p.owner_uid}`}</td>
-            <td><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
-              {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span></td>
+            <td><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : p.domain === 'contest' ? 'blue' : 'grey'}`}>
+              {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : p.domain === 'contest' ? '比赛赛题' : '隐藏'}</span></td>
             <td><div className="row wrap">
               <a className="btn sm" href={`/problem/${p.id}/edit`} target="_blank" rel="noreferrer">编辑</a>
               <a className="btn sm" href={`/problem/${p.id}/cases`} target="_blank" rel="noreferrer">数据</a>
-              <select className="select" style={{ width: 96, padding: '4px 6px' }} value={p.domain}
+              <select className="select" style={{ width: 110, padding: '4px 6px' }} value={p.domain}
                 onChange={e => call(() => put(`/problems/${p.id}`, { domain: e.target.value }), '可见性已更新')}>
                 <option value="public">公开</option><option value="link">仅链接</option><option value="private">隐藏</option>
+                {p.domain === 'contest' && <option value="contest" disabled>比赛赛题</option>}
               </select>
               <button className={`btn sm ${p.locked ? 'success' : 'warning'}`} onClick={() => call(() => post(`/problems/${p.id}/lock`, { locked: !p.locked }), p.locked ? '已解锁' : '已加锁')}>
                 {p.locked ? '解锁' : '加锁'}</button>

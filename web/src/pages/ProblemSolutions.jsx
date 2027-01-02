@@ -29,8 +29,8 @@ export default function ProblemSolutions() {
 
   function load() {
     setLoadError(null); setP(null); setSols(null); setOpened({}); setDetails({});
-    get(`/problems/${pid}`).then(r => setP(r)).catch(() => {});
-    return get(`/problems/${pid}/solutions${contestId ? `?contest_id=${contestId}` : ''}`)
+    get(`/problems/${pid}${contestId ? `?contest=${contestId}` : ''}`).then(r => setP(r)).catch(() => {});
+    return get(`/problems/${pid}/solutions${contestId ? `?contest=${contestId}` : ''}`)
       .then(r => {
         const list = r.solutions || [];
         setSols(list);

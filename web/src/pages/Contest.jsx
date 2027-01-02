@@ -181,7 +181,8 @@ export default function Contest() {
   };
   const LANG_NAMES = { cpp14: 'C++14', python3: 'Python 3', plusc: '++C (cqq)' };
   const allowedLangs = data.settings?.allowed_langs || [];
-  const contestQuery = phase === 'running' && !data.signup?.is_manager ? `?contest=${cid}` : '';
+  // 比赛赛题只能从对应比赛页面查看：所有赛题链接都带上所属比赛编号；能否计入比赛由题目页按赛制阶段判断。
+  const contestQuery = `?contest=${cid}`;
 
   return <div className="lg-page">
     <section className={`lg-contest-hero phase-${phase}`}>
@@ -247,7 +248,7 @@ export default function Contest() {
       <Card title={<>{data.signup?.flexible ? '灵活参赛' : '参赛报名'} {data.signup?.invite_only && <span className="tag" style={{ marginLeft: 8 }}>邀请赛</span>}</>} className="lg-card lg-signup-card"
         extra={canManage && <button className="btn sm" onClick={openSignups}><i className="fa-solid fa-users" aria-hidden="true" /> 查看报名情况（{data.signup?.count ?? 0}）</button>}>
         <div className="meta" style={{ marginBottom: 10 }}>{data.signup?.flexible ? '已参加' : '已报名'} <b>{data.signup?.count ?? 0}</b> 人</div>
-        {!me ? <div className="meta">{data.signup?.flexible ? '登录后可以参加比赛。' : '登录后可以报名参赛。'}</div>
+        {!me ? <div className="meta">{phase === 'ended' ? '比赛已结束。' : data.signup?.flexible ? '登录后可以参加比赛。' : '登录后可以报名参赛。'}</div>
           : data.signup?.is_manager
             ? <div className="okbox">你是本场管理成员（可查看提交与榜单、按题重测、处理作弊），<b>不能报名参赛</b>。</div>
             : data.signup?.signed
@@ -279,14 +280,16 @@ export default function Contest() {
                             <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>参加比赛</button>
                           </>}
                   </div>
-                : <div>
-                    {data.signup?.invite_only && <label className="field"><span>邀请码</span>
-                      <input className="input" value={signupCode} onChange={e => setSignupCode(e.target.value)} placeholder="4 位小写字母" maxLength={8} style={{ maxWidth: 180 }} /></label>}
-                    <div className="meta" style={{ margin: '6px 0' }}>
-                      {data.signup?.invite_only ? '本场为邀请赛，请输入举办者给你的 4 位邀请码。' : data.signup?.required ? '本场需要报名才能提交代码。' : '报名后会记录在本场报名名单里。'}
-                    </div>
-                    <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>报名参赛</button>
-                  </div>}
+                : phase === 'ended'
+                  ? <div className="meta">比赛已结束，无法报名。</div>
+                  : <div>
+                      {data.signup?.invite_only && <label className="field"><span>邀请码</span>
+                        <input className="input" value={signupCode} onChange={e => setSignupCode(e.target.value)} placeholder="4 位小写字母" maxLength={8} style={{ maxWidth: 180 }} /></label>}
+                      <div className="meta" style={{ margin: '6px 0' }}>
+                        {data.signup?.invite_only ? '本场为邀请赛，请输入举办者给你的 4 位邀请码。' : data.signup?.required ? '本场需要报名才能提交代码。' : '报名后会记录在本场报名名单里。'}
+                      </div>
+                      <button className="btn primary" onClick={() => signupAction('signup', { code: signupCode })}>报名参赛</button>
+                    </div>}
       </Card>
     </div>}
 

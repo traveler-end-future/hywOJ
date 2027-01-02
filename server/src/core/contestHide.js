@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { nowStr, intOr } from '../util.js';
 import { hasPerm, isSuperUser } from '../auth.js';
+import { canManageTeam } from './teamSource.js';
 
 // 比赛期间（含 VP）的防泄题判定。
 // 管理成员（超管 / 比赛管理员 / 题目管理员 / 举办者 / 比赛管理组）可以看到完整信息；
@@ -8,6 +9,30 @@ import { hasPerm, isSuperUser } from '../auth.js';
 
 function contestPidList(ct) {
   return String(ct?.problem_ids || '').split(',').map(s => s.trim()).filter(Boolean).map(Number);
+}
+
+// 比赛对某用户是否可见（与 contests.js getContest 的口径一致：公开且审核通过，或管理成员/举办者/来源团队）。
+export function contestVisibleTo(user, ct) {
+  if (!ct) return false;
+  if ((ct.domain || 'public') === 'public' && String(ct.audit_status || '') === 'approved') return true;
+  if (!user) return false;
+  if (isSuperUser(user) || hasPerm(user, 'contest') || hasPerm(user, 'problem')) return true;
+  if (Number(user.uid) === Number(ct.owner_uid)) return true;
+  if (ct.source_team_id && canManageTeam(ct.source_team_id, user)) return true;
+  return !!db.prepare('SELECT 1 FROM contest_managers WHERE contest_id=? AND uid=?').get(intOr(ct.id), intOr(user.uid));
+}
+
+// 题目作为「比赛赛题」时：必须从包含该题的对应比赛页面查看（contestId 来自 ?contest=），
+// 且该比赛对当前用户可见。题目管理 / 出题人 / 题目管理员在 canViewProblem 中已直接放行。
+export function contestProblemVisibleTo(user, pid, contestId) {
+  if (!user) return false;
+  const cid = intOr(contestId);
+  const id = intOr(pid);
+  if (cid <= 0 || id <= 0) return false;
+  const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(cid);
+  if (!ct) return false;
+  if (!contestPidList(ct).includes(id)) return false;
+  return contestVisibleTo(user, ct);
 }
 
 function isManager(user, ct) {

@@ -438,7 +438,7 @@ CREATE TABLE IF NOT EXISTS checkins (
 `;
 
 const MIGRATIONS = {
-  problems: [['data_range', "TEXT DEFAULT ''"], ['hint', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"], ['locked', 'INTEGER DEFAULT 0'], ['locked_by', 'INTEGER DEFAULT 0'], ['locked_at', "TEXT DEFAULT ''"], ['allow_solution', 'INTEGER DEFAULT 1'], ['judge_paused', 'INTEGER DEFAULT 0'], ['data_mode', "TEXT DEFAULT 'static'"], ['binary_judge', 'INTEGER DEFAULT 0'], ['binary_threshold', 'REAL DEFAULT 3'], ['source_team_id', 'INTEGER DEFAULT 0']],
+  problems: [['data_range', "TEXT DEFAULT ''"], ['hint', "TEXT DEFAULT ''"], ['domain', "TEXT DEFAULT 'public'"], ['pre_contest_domain', "TEXT DEFAULT ''"], ['locked', 'INTEGER DEFAULT 0'], ['locked_by', 'INTEGER DEFAULT 0'], ['locked_at', "TEXT DEFAULT ''"], ['allow_solution', 'INTEGER DEFAULT 1'], ['judge_paused', 'INTEGER DEFAULT 0'], ['data_mode', "TEXT DEFAULT 'static'"], ['binary_judge', 'INTEGER DEFAULT 0'], ['binary_threshold', 'REAL DEFAULT 3'], ['source_team_id', 'INTEGER DEFAULT 0']],
   contests: [['domain', "TEXT DEFAULT 'public'"], ['rule', "TEXT DEFAULT 'ioi'"], ['problem_scores', "TEXT DEFAULT ''"], ['freeze_time', "TEXT DEFAULT ''"], ['penalty_min', 'INTEGER DEFAULT 20'], ['leduo_decay', 'REAL DEFAULT 0.95'], ['leduo_floor', 'REAL DEFAULT 0.7'], ['cf_submit_penalty', 'INTEGER DEFAULT 50'], ['cf_time_penalty', 'INTEGER DEFAULT 250'], ['cf_min_ratio', 'REAL DEFAULT 0.3'], ['hack_enabled', 'INTEGER DEFAULT 0'], ['hack_success_score', 'INTEGER DEFAULT 100'], ['hack_fail_penalty', 'INTEGER DEFAULT 50'], ['hack_open', 'INTEGER DEFAULT 0'], ['rated', 'INTEGER DEFAULT 0'], ['rating_done', 'INTEGER DEFAULT 0'], ['judge_paused', 'INTEGER DEFAULT 0'], ['invite_only', 'INTEGER DEFAULT 0'], ['invite_code', "TEXT DEFAULT ''"], ['require_signup', 'INTEGER DEFAULT 0'], ['allowed_langs', "TEXT DEFAULT ''"], ['flexible', 'INTEGER DEFAULT 0'], ['flexible_minutes', 'INTEGER DEFAULT 0'], ['guzhi_counted', 'INTEGER DEFAULT 0'], ['guzhi_settled_at', "TEXT DEFAULT ''"], ['audit_status', "TEXT DEFAULT ''"], ['audit_uid', 'INTEGER DEFAULT 0'], ['audit_note', "TEXT DEFAULT ''"], ['audited_at', "TEXT DEFAULT ''"], ['source_team_id', 'INTEGER DEFAULT 0']],
   problem_lists: [['source_team_id', 'INTEGER DEFAULT 0']],
   submissions: [['hacked', 'INTEGER DEFAULT 0'], ['locked', 'INTEGER DEFAULT 0'], ['vp', 'INTEGER DEFAULT 0'], ['o2', 'INTEGER DEFAULT 0']],
@@ -510,6 +510,29 @@ export function initDb() {
       audited_at=CASE WHEN COALESCE(audited_at,'')='' THEN COALESCE(created_at,'') ELSE audited_at END
       WHERE COALESCE(domain,'public')='public' AND COALESCE(audit_status,'')=''`).run();
     fs.writeFileSync(contestAuditMarker, '1');
+  }
+  // 比赛赛题初始化：已加入比赛的非公开（仅链接 / 隐藏）题目自动改为「比赛赛题」，并记录原可见性；
+  // 公开题目不受影响。之后新增/移出比赛时由 contests.js 的同步函数实时维护。
+  const contestProblemMarker = path.join(DATA, '.contest_problem_domains');
+  if (!fs.existsSync(contestProblemMarker)) {
+    const pids = new Set();
+    for (const c of db.prepare('SELECT problem_ids FROM contests').all()) {
+      for (const s of String(c.problem_ids || '').split(',')) {
+        const n = Number(String(s).trim());
+        if (Number.isInteger(n) && n > 0) pids.add(n);
+      }
+    }
+    const sel = db.prepare('SELECT id,domain,pre_contest_domain FROM problems WHERE id=?');
+    const upd = db.prepare("UPDATE problems SET pre_contest_domain=?,domain='contest' WHERE id=?");
+    db.transaction(() => {
+      for (const pid of pids) {
+        const p = sel.get(pid);
+        if (!p) continue;
+        if (p.domain === 'public' || p.domain === 'contest') continue;
+        upd.run(p.pre_contest_domain || p.domain || 'private', pid);
+      }
+    })();
+    try { fs.writeFileSync(contestProblemMarker, '1'); } catch { /* ignore */ }
   }
   db.prepare(`UPDATE contests SET rated=0 WHERE rated=1 AND (
     COALESCE(domain,'public')<>'public' OR COALESCE(audit_status,'')<>'approved')`).run();

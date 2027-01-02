@@ -15,7 +15,7 @@ const SECTIONS = [
   ['data_range', '数据范围'],
   ['hint', '提示'],
 ];
-const DOMAINS = [['public', '主题库（公开）'], ['link', '仅链接可见'], ['private', '隐藏']];
+const DOMAINS = [['public', '主题库（公开）'], ['link', '仅链接可见'], ['private', '隐藏'], ['contest', '比赛赛题']];
 
 // 独立页面：整页编辑 + 右侧实时预览，比弹窗好用（长题面不再被 86vh 截断）。
 // 路由 /create_problem 时同一个组件承担「创建题目」（v2 的 + 创建题目 入口）。
@@ -193,6 +193,7 @@ export default function ProblemEdit() {
               <select className="select" value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))}>
                 {DOMAINS
                   .filter(([k]) => isProblemAdmin || k !== 'public' || form.domain === 'public')
+                  .filter(([k]) => k !== 'contest' || form.domain === 'contest')
                   .map(([k, l]) => <option key={k} value={k} disabled={!isProblemAdmin && k === 'public'}>{l}</option>)}
               </select></label>
             <label className="field"><span>时间限制（ms，单点）</span>

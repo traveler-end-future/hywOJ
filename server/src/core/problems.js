@@ -6,7 +6,7 @@ import { PROBLEMS_DIR, MB, CASE_MAX_FILE, CASE_MAX_TOTAL } from '../config.js';
 import { nowStr, intOr, ValueError, humanSize } from '../util.js';
 import { hasPerm, userRow, canManage, isSuperUser } from '../auth.js';
 import { assertNoSensitive } from './sensitive.js';
-import { contestHiddenProblemIds } from './contestHide.js';
+import { contestHiddenProblemIds, contestProblemVisibleTo } from './contestHide.js';
 import { resolveSourceTeam, canManageTeam } from './teamSource.js';
 import { clearGenConfig, normalizeDataMode } from './generator.js';
 import { resolveBinarySettings, binaryConfigFromRow } from './binaryJudge.js';
@@ -276,7 +276,7 @@ export function canEditProblem(user, pid, ownerUid = null) {
   return [false, `这道题已被题目管理员锁定（锁定人 UID ${st.by}，级别不低于你），只有出题人与更高层管理员可以修改或解锁`];
 }
 
-export function canViewProblem(user, p) {
+export function canViewProblem(user, p, opts = {}) {
   const uid = Number(user?.uid) || 0;
   const domain = p.domain || 'public';
   if (domain === 'public') return true;
@@ -284,7 +284,10 @@ export function canViewProblem(user, p) {
   if (isSuperUser(user) || hasPerm(user, 'problem')) return true;
   if (uid === Number(p.owner_uid)) return true;
   if (p.source_team_id && canManageTeam(p.source_team_id, user)) return true;
-  return domain === 'link';
+  if (domain === 'link') return true;
+  // 比赛赛题：只能从包含该题的对应比赛页面查看（?contest=比赛编号）。
+  if (domain === 'contest') return contestProblemVisibleTo(user, p.id, opts.contestId);
+  return false;
 }
 
 // 测试数据（data/<seq>.in|.out）的下载权限：
@@ -292,9 +295,9 @@ export function canViewProblem(user, p) {
 //   2) 样例测试点随题面公开，可见者都能下载；
 //   3) 正式测试点就是答案数据，只有出题人和题目管理员能下载，
 //      否则任何人拉到测试点就能写死答案 AC，破坏评测公平性。
-export function canDownloadCase(user, p, caseCfg) {
+export function canDownloadCase(user, p, caseCfg, opts = {}) {
   if (!p) return [false, '题目不存在'];
-  if (!canViewProblem(user, p)) return [false, '题目不可见'];
+  if (!canViewProblem(user, p, opts)) return [false, '题目不可见'];
   if (caseCfg && caseCfg.is_sample) return [true, ''];
   if (!user) return [false, '请先登录'];
   if (Number(user.uid) === Number(p.owner_uid)) return [true, ''];
@@ -433,7 +436,11 @@ export function updateProblem(user, pid, patch) {
   const allowed = ['title', 'difficulty', 'tags', 'time_limit', 'memory_limit', 'scoring', 'domain', 'allow_solution', 'judge_paused', 'data_mode'];
   if (patch.domain !== undefined) {
     const nextDomain = String(patch.domain);
-    if (!['public', 'link', 'private'].includes(nextDomain)) throw new ValueError('无效的可见性设置');
+    if (!['public', 'link', 'private', 'contest'].includes(nextDomain)) throw new ValueError('无效的可见性设置');
+    // 「比赛赛题」只能由加入比赛自动设置，不能手动切换进来。
+    if (nextDomain === 'contest' && row.domain !== 'contest') {
+      throw new ValueError('「比赛赛题」由题目加入比赛时自动设置，不能手动选择');
+    }
     // 普通用户不能直接把题目设为公开进入主题库，需走「申请进入主题库」工单审核。
     if (nextDomain === 'public' && !hasPerm(user, 'problem') && row.domain !== 'public') {
       throw new ValueError('普通用户不能直接将题目加入主题库，请提交「申请进入主题库」工单');
@@ -476,6 +483,8 @@ export function updateProblem(user, pid, patch) {
     if (patch[k] === undefined) continue;
     sets.push(`${k}=?`); vals.push(k === 'data_mode' ? normalizeDataMode(patch[k]) : k === 'domain' ? String(patch[k]) : k === 'allow_solution' || k === 'judge_paused' ? (patch[k] ? 1 : 0) : ['time_limit', 'memory_limit'].includes(k) ? intOr(patch[k]) : String(patch[k]));
   }
+  // 手动把比赛赛题改成其他可见性后，清掉待恢复的原可见性记录，避免以后移出比赛时被旧值覆盖。
+  if (patch.domain !== undefined && patch.domain !== 'contest') sets.push("pre_contest_domain=''");
   if (sets.length) db.prepare(`UPDATE problems SET ${sets.join(',')} WHERE id=?`).run(...vals, pid);  if (modeChanged) resetDataConfigForMode(pid);
   // 题目级时空限制修改后同步到所有测试点，避免只改题目展示而评测仍用旧的测试点限制。
   if (patch.time_limit !== undefined || patch.memory_limit !== undefined) {
@@ -535,10 +544,12 @@ export function deleteProblem(user, pid) {
   return true;
 }
 
-export function problemView(user, pid, { withCases = false } = {}) {
+export function problemView(user, pid, { withCases = false, contestId = 0 } = {}) {
   const row = db.prepare('SELECT * FROM problems WHERE id=?').get(intOr(pid));
   if (!row) throw new ValueError('题目不存在');
-  if (!canViewProblem(user, row)) throw new ValueError('题目不可见');
+  if (!canViewProblem(user, row, { contestId })) {
+    throw new ValueError(row.domain === 'contest' ? '该题为比赛赛题，请从对应的比赛页面查看' : '题目不可见');
+  }
   const got = readProblemText(pid) || { meta: {}, statement: {}, config: {} };
   const { cfg } = loadCaseCfg(pid);
   const samples = [];

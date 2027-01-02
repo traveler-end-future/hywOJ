@@ -133,8 +133,8 @@ export default function Problems() {
                 ? <><Link to={`/team/${p.source_team_id}`}>{p.source_team_name || `团队 #${p.source_team_id}`}</Link>{p.owner_name ? <span> · {p.owner_name}</span> : null}</>
                 : (p.owner_name || `UID ${p.owner_uid}`)}
             </td>
-            {isAdmin && <td className="hide-sm"><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : 'grey'}`}>
-              {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : '隐藏'}</span></td>}
+            {isAdmin && <td className="hide-sm"><span className={`tag ${p.domain === 'public' ? 'green' : p.domain === 'link' ? 'orange' : p.domain === 'contest' ? 'blue' : 'grey'}`}>
+              {p.domain === 'public' ? '公开' : p.domain === 'link' ? '仅链接' : p.domain === 'contest' ? '比赛赛题' : '隐藏'}</span></td>}
             <td className="pv-cell hide-sm">{p.contest_hidden ? <span className="meta">—</span> : (p.allow_solution === 0
               ? <span className="pv pv-wa" title="未开放题解通道">✗</span>
               : <span className="pv pv-ac" title="题解通道开放">✓</span>)}</td>

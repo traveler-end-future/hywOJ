@@ -119,13 +119,17 @@ export function submit(user, data, ip = '') {
   if (code.length < 10 || code.length > 64 * 1024) throw new ValueError('代码长度需在 10 ~ 65536 字符之间');
   const p = db.prepare('SELECT * FROM problems WHERE id=?').get(pid);
   if (!p) throw new ValueError('题目不存在');
-  if (!canViewProblem(user, p)) throw new ValueError('题目不可见');
+  const contestId = intOr(data.contest_id);
+  // view_contest_id 只用于比赛赛题的查看权限判断（例如赛后从比赛页进入题目提交），不把提交计入该比赛。
+  const viewContestId = contestId || intOr(data.view_contest_id);
+  if (!canViewProblem(user, p, { contestId: viewContestId })) {
+    throw new ValueError(p.domain === 'contest' ? '该题为比赛赛题，请从对应的比赛页面查看' : '题目不可见');
+  }
   if (paused.value) throw new ValueError('站点已暂停评测（管理员操作），请稍后再提交');
   if (Number(p.judge_paused || 0)) throw new ValueError('这道题的评测已被管理员暂停，请稍后再提交');
   const last = RUN_LAST.get(uid) || 0;
   if (Date.now() - last < (PUBLIC_MODE ? SUBMIT_MIN_GAP : 1) * 1000) throw new ValueError('提交过于频繁，请稍后再试');
   RUN_LAST.set(uid, Date.now());
-  const contestId = intOr(data.contest_id);
   let vpId = 0;
   if (contestId) {
     const ct = db.prepare('SELECT * FROM contests WHERE id=?').get(contestId);

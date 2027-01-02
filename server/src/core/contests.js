@@ -271,6 +271,11 @@ export function signupContest(cid, user, code = '') {
       if (n > en) return [false, '比赛已结束，无法参加'];
     }
   }
+  if (!intOr(ct.flexible)) {
+    const n = parseDt(nowStr());
+    const en = parseDt(ct.end_time);
+    if (n && en && n > en) return [false, '比赛已结束，无法报名'];
+  }
   if (intOr(ct.invite_only)) {
     let want = String(ct.invite_code || '').trim().toLowerCase();
     const got = String(code || '').trim().toLowerCase();
@@ -394,13 +399,51 @@ export async function setContestCheat(cid, uid, actor, reasonInput = '') {
 }
 
 export function contestPids(ct) { return String(ct.problem_ids || '').split(',').map(s => s.trim()).filter(Boolean); }
+
+// ---------- 比赛赛题可见性联动 ----------
+// 题目加入比赛时：原本为仅链接 / 隐藏 / 其他非公开可见性的题目自动改为「比赛赛题（contest）」，
+// 并记录原可见性；公开题目不受影响。从比赛移出（或比赛被删除）且不再属于任何比赛时恢复原可见性。
+// 比赛结束不会自动回退（与赛题生命周期无关）。
+function splitPidList(raw) {
+  return String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+function contestUsesProblem(pid) {
+  const key = String(intOr(pid));
+  for (const c of db.prepare('SELECT problem_ids FROM contests').all()) {
+    if (splitPidList(c.problem_ids).includes(key)) return true;
+  }
+  return false;
+}
+
+export function reconcileContestProblemDomains(pids) {
+  const uniq = [...new Set((pids || []).map(n => intOr(n)).filter(n => n > 0))];
+  if (!uniq.length) return;
+  const sel = db.prepare('SELECT id,domain,pre_contest_domain FROM problems WHERE id=?');
+  const setContest = db.prepare("UPDATE problems SET pre_contest_domain=?,domain='contest' WHERE id=?");
+  const setRestore = db.prepare('UPDATE problems SET domain=?,pre_contest_domain=? WHERE id=?');
+  db.transaction(() => {
+    for (const pid of uniq) {
+      const p = sel.get(pid);
+      if (!p) continue;
+      if (contestUsesProblem(pid)) {
+        if (p.domain === 'public' || p.domain === 'contest') continue;
+        const origin = p.pre_contest_domain || p.domain || 'private';
+        setContest.run(origin, pid);
+      } else if (p.domain === 'contest') {
+        const origin = ['private', 'link', 'hidden'].includes(p.pre_contest_domain) ? p.pre_contest_domain : 'private';
+        setRestore.run(origin, '', pid);
+      }
+    }
+  })();
+}
 // 赛题列表：按比赛里的题号顺序返回可见题目（题目名称/难度/标签），
 // 前端题目列表与重测/编辑下拉都按题名展示，不再直接显示题目编号。
 export function contestProblems(user, ct) {
   const out = [];
   for (const pid of contestPids(ct)) {
     const p = db.prepare('SELECT id,title,difficulty,tags,domain,owner_uid,time_limit,memory_limit FROM problems WHERE id=?').get(intOr(pid));
-    if (!p || !canViewProblem(user, p)) continue;
+    if (!p || !canViewProblem(user, p, { contestId: ct.id })) continue;
     out.push(p);
   }
   return out;
@@ -817,11 +860,14 @@ export function createContest(user, data) {
     rated, guzhiCounted, data.hack_enabled ? 1 : 0, intOr(data.hack_success_score, 100), intOr(data.hack_fail_penalty, 50),
     inviteOnly, inviteCode, requireSignup, normalizeAllowedLangs(data.allowed_langs).join(','), flexible, flexibleMinutes,
     auditStatus, audited ? intOr(user.uid) : 0, '', audited ? nowStr() : '', sourceTeamId);
-  return Number(info.lastInsertRowid);
+  const cid = Number(info.lastInsertRowid);
+  reconcileContestProblemDomains(splitPidList(pids));
+  return cid;
 }
 
 export function updateContest(user, cid, patch) {
   const ct = getContest(user, cid);
+  const oldPids = contestPids(ct);
   const canPublish = canPublishContest(user);
   const manager = canPublish || Number(user.uid) === Number(ct.owner_uid) || (ct.source_team_id && canManageTeam(ct.source_team_id, user));
   if (!manager) throw new ValueError('只有出题人或比赛管理员可以修改');
@@ -899,6 +945,10 @@ export function updateContest(user, cid, patch) {
     if (!sets.includes('invite_code=?')) { sets.push('invite_code=?'); vals.push(ensureInviteCode(cid)); }
   }
   if (sets.length) db.prepare(`UPDATE contests SET ${sets.join(',')} WHERE id=?`).run(...vals, cid);
+  if (patch.problem_ids !== undefined) {
+    const saved = db.prepare('SELECT problem_ids FROM contests WHERE id=?').get(cid);
+    reconcileContestProblemDomains([...oldPids, ...splitPidList(saved?.problem_ids)]);
+  }
   // 任何比赛设置/赛题变更都可能影响已结算的咕值结果；清空缓存，待下次咕值计算或强制重算时重新结算。
   if (sets.length) {
     try {
@@ -912,8 +962,10 @@ export function updateContest(user, cid, patch) {
 export function deleteContest(user, cid) {
   const ct = getContest(user, cid);
   if (!(canPublishContest(user) || Number(user.uid) === Number(ct.owner_uid) || (ct.source_team_id && canManageTeam(ct.source_team_id, user)))) throw new ValueError('没有权限');
+  const oldPids = contestPids(ct);
   db.prepare('DELETE FROM contest_guzhi_results WHERE contest_id=?').run(cid);
   db.prepare('DELETE FROM contests WHERE id=?').run(cid);
+  reconcileContestProblemDomains(oldPids);
   return true;
 }
 

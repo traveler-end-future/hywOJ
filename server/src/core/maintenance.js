@@ -394,15 +394,27 @@ function tableHasColumn(table, col) {
   try { return db.prepare(`PRAGMA table_info(${table})`).all().some(r => r.name === col); } catch { return false; }
 }
 
-function remapColumn(table, col, mapping) {
+export function remapColumn(table, col, mapping) {
   if (!tableHasColumn(table, col) || !mapping.size) return 0;
+  const olds = [...mapping.keys()].filter(old => old > 0);
+  if (!olds.length) return 0;
+  // 两段式：先把旧编号停放到远离正常编号的负数临时区，再写入新编号。
+  // 旧版用 -old 作占位：如果表里本来就有历史遗留的负数占位（例如早期中断过的 checkins 前移），
+  // 再次前移时 UPDATE 会因主键冲突中途抛错；之前异常被外层 catch 吞掉，事务照常提交，
+  // 结果一半记录被留在负数占位、老数据看起来像被「重置」。现在临时区不会与任何合法/历史负值冲突，
+  // 并用 SAVEPOINT 保证单列映射要么完整成功要么回滚，不会留下半截状态。
+  const TEMP_BASE = 1000000000;
   let n = 0;
-  // 两段式：先把旧编号停放到负数，再写入新编号，避免 a→b、b→c 链式误替换。
-  for (const old of mapping.keys()) {
-    if (old > 0) n += db.prepare(`UPDATE ${table} SET ${col}=? WHERE ${col}=?`).run(-old, old).changes;
-  }
-  for (const [old, next] of mapping) {
-    if (old > 0) n += db.prepare(`UPDATE ${table} SET ${col}=? WHERE ${col}=?`).run(next, -old).changes;
+  db.exec('SAVEPOINT remap_column');
+  try {
+    const stage = db.prepare(`UPDATE ${table} SET ${col}=? WHERE ${col}=?`);
+    for (const old of olds) n += stage.run(-(old + TEMP_BASE), old).changes;
+    for (const old of olds) n += stage.run(mapping.get(old), -(old + TEMP_BASE)).changes;
+    db.exec('RELEASE remap_column');
+  } catch (e) {
+    try { db.exec('ROLLBACK TO remap_column'); db.exec('RELEASE remap_column'); } catch { /* ignore */ }
+    console.error(`[shift] 重映射 ${table}.${col} 失败，已回滚该列：${e.message}`);
+    return 0;
   }
   return n;
 }
@@ -572,6 +584,11 @@ export function renumberSelected(kinds) {
   }
   const shifted = {};
   db.transaction(() => {
+    // 用户前移前先清掉 checkins 中已不存在的用户的孤儿记录（例如已删除用户遗留的签到），
+    // 否则它们占用的编号在压缩后可能与目标编号冲突，导致整列映射回滚。
+    if (keys.includes('users')) {
+      try { db.prepare('DELETE FROM checkins WHERE uid > 0 AND uid NOT IN (SELECT uid FROM users)').run(); } catch { /* ignore */ }
+    }
     // 1) 先改所有受影响的外键引用（映射基于旧主键，因此必须在主键重排前完成）。
     for (const key of keys) {
       const mapping = maps[key];
