@@ -168,16 +168,26 @@ export default function NewYearPopup() {
   const flipTimer = useRef(null);
   const autoTimer = useRef(null);
   const closeTimer = useRef(null);
+  // 弹层打开时暂存的 body 滚动样式；关闭/滚轮跳过时立刻恢复，不等淡出结束。
+  const lockedOverflowRef = useRef(null);
+
+  const releaseScrollLock = useCallback(() => {
+    if (lockedOverflowRef.current === null) return;
+    document.body.style.overflow = lockedOverflowRef.current;
+    lockedOverflowRef.current = null;
+  }, []);
 
   const close = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
     clearTimeout(flipTimer.current);
     clearTimeout(autoTimer.current);
+    // 先解除页面滚动锁定：点击跳过或在弹层上滚动时，页面立刻可以继续滚动。
+    releaseScrollLock();
     setFlipped(true);
     setClosing(true);
     closeTimer.current = setTimeout(() => setVisible(false), CLOSE_FADE_MS);
-  }, []);
+  }, [releaseScrollLock]);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -192,17 +202,19 @@ export default function NewYearPopup() {
 
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (lockedOverflowRef.current === null) {
+      lockedOverflowRef.current = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
 
     return () => {
       clearTimeout(flipTimer.current);
       clearTimeout(autoTimer.current);
       clearTimeout(closeTimer.current);
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
     };
-  }, [close, visible]);
+  }, [close, visible, releaseScrollLock]);
 
   // 翻面后点燃烟花；关闭时停止继续发射，让已有粒子自然消散到卸载。
   useEffect(() => {
@@ -223,6 +235,8 @@ export default function NewYearPopup() {
       aria-modal="true"
       aria-label={`${FROM_YEAR} 到 ${TO_YEAR} 新年快乐动画`}
       onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}
+      onWheel={(e) => { if (e.deltaX !== 0 || e.deltaY !== 0) close(); }}
+      onTouchMove={close}
     >
       <div className="ny-stars" aria-hidden="true">
         {STARS.map((s, i) => (
