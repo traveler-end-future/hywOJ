@@ -1,6 +1,7 @@
-// 维护群：私信里的管理成员群聊。
-// - 只有一个固定的维护群，加入后可以查看全部历史消息；
-// - 谁可以进群由站点设置（settings.maint_group）决定：按身份（超管 / 高级管理 / 其他管理成员）
+// 维护群：私信里的管理成员群聊（仅群内成员可见）。
+// - 只有一个固定的维护群，进群后可以查看全部历史消息；不在群里的人看不到入口，也读不到任何群消息；
+// - 进群的唯一方式是超级管理员手动拉人（核心函数 addMaintGroupMember）；
+// - 站点设置（settings.maint_group）决定哪些人「可以被拉进群」：按身份（超管 / 高级管理 / 其他管理成员）
 //   以及额外的 UID 白名单；
 // - 进群 / 退群 / 被移出都会在群里留下一条系统消息并推送给所有成员；
 // - 群里可以 @ 群内成员：发送时解析 @用户名 / @昵称，给被提及的群成员发站内提及通知。
@@ -137,13 +138,15 @@ export function maintGroupUnread(uid) {
   } catch { return 0; }
 }
 
-// 会话列表里的维护群摘要。
+// 会话列表里的维护群摘要：维护群只对群内成员可见；超级管理员未加入时也能看到入口用于管理（拉人 / 自己加入）。
 export function maintGroupSummary(uid) {
   const n = intOr(uid);
   const cfg = maintGroupConfig();
   const user = n ? userRow(n) : null;
   const joined = n ? isMaintGroupMember(n) : false;
   const allowed = canAccessMaintGroup(user, cfg);
+  const isSuper = !!user && isSuperUser(user);
+  const visible = cfg.enabled && (joined || isSuper);
   const last = joined && cfg.enabled
     ? db.prepare('SELECT sender_uid, kind, content, created_at FROM maint_group_messages ORDER BY id DESC LIMIT 1').get()
     : null;
@@ -151,7 +154,9 @@ export function maintGroupSummary(uid) {
     enabled: cfg.enabled,
     joined,
     allowed,
-    can_join: cfg.enabled && !joined && allowed,
+    is_super: isSuper,
+    visible,
+    can_add: isSuper && cfg.enabled,
     member_count: maintGroupMemberCount(),
     unread: cfg.enabled && joined ? maintGroupUnread(n) : 0,
     last_message: last ? String(last.content || '').slice(0, 200) : '',
@@ -214,7 +219,7 @@ export function maintGroupState(uid, { page = 1, size = 50 } = {}) {
   const cfg = maintGroupConfig();
   const user = userRow(n);
   const joined = isMaintGroupMember(n);
-  const allowed = canAccessMaintGroup(user, cfg);
+  const isSuper = !!user && isSuperUser(user);
   const state = {
     ...maintGroupSummary(n),
     messages: [],
@@ -247,29 +252,53 @@ export function maintGroupState(uid, { page = 1, size = 50 } = {}) {
     state.page = p;
     state.size = s;
     state.unread = maintGroupUnread(n);
-  } else if (allowed) {
-    // 未加入但符合进群条件：可看成员列表人数，但看不到任何消息（进群后才可查看全部历史）。
-    state.members = [];
+  } else if (isSuper) {
+    // 超级管理员未加入时：只能看成员列表用于管理（拉人 / 移出），看不到任何群消息。
+    state.members = maintGroupMembers();
   }
   return state;
 }
 
-export function joinMaintGroup(uid) {
-  const n = intOr(uid);
+function findMaintAddTarget(query) {
+  const q = String(query ?? '').trim().replace(/^@/, '');
+  if (!q) throw new ValueError('请输入要拉入维护群的 UID、用户名或昵称');
+  let u = null;
+  if (/^\d+$/.test(q)) u = userRow(Number(q));
+  if (!u) u = db.prepare('SELECT * FROM users WHERE username=?').get(q);
+  if (!u) {
+    const rows = db.prepare('SELECT * FROM users WHERE nickname=? ORDER BY uid LIMIT 2').all(q);
+    if (rows.length > 1) throw new ValueError(`昵称「${q}」对应多个用户，请改用 UID 或用户名`);
+    u = rows[0] || null;
+  }
+  if (!u) throw new ValueError(`用户不存在：${q}`);
+  return u;
+}
+
+// 进群的唯一方式：由超级管理员手动把用户拉进维护群（可拉自己）。
+export function addMaintGroupMember(actor, query) {
+  if (!actor || !isSuperUser(actor)) throw new ValueError('只有超级管理员可以拉人进维护群');
   const cfg = maintGroupConfig();
   if (!cfg.enabled) throw new ValueError('维护群未开启');
-  const user = userRow(n);
-  if (!user) throw new ValueError('用户不存在');
-  if (isMaintGroupMember(n)) return { joined: true, already: true };
-  if (!canAccessMaintGroup(user, cfg)) throw new ValueError('你不在维护群的可进群范围内');
+  const target = findMaintAddTarget(query);
+  const n = Number(target.uid);
+  if (isMaintGroupMember(n)) throw new ValueError(`${displayNameOf(target)} 已在维护群中`);
+  if (!canAccessMaintGroup(target, cfg)) {
+    throw new ValueError(`${displayNameOf(target)} 不在可进入维护群的范围，请先到 站点设置 → 维护群 勾选对应管理身份或把 TA 加入白名单`);
+  }
+  const actorId = intOr(actor.uid);
+  const self = actorId === n;
   const maxId = db.prepare('SELECT COALESCE(MAX(id),0) m FROM maint_group_messages').get().m;
   const ts = nowStr();
-  db.prepare('INSERT OR IGNORE INTO maint_group_members(uid,joined_at,last_read_id,by_uid) VALUES(?,?,?,?)').run(n, ts, maxId, n);
-  const mid = addSystemMessage('join', `${displayNameOf(user)} 加入了维护群`, ts);
-  // 新成员自己刚进群，从这条加入通知起视为已读；历史消息仍完整可见。
+  db.prepare('INSERT OR IGNORE INTO maint_group_members(uid,joined_at,last_read_id,by_uid) VALUES(?,?,?,?)')
+    .run(n, ts, maxId, actorId);
+  const text = self
+    ? `${displayNameOf(target)} 加入了维护群`
+    : `${displayNameOf(target)} 加入了维护群（由 ${displayNameOf(actor)} 拉入）`;
+  const mid = addSystemMessage('join', text, ts);
+  // 新成员自己刚进群，从这条加入通知起视为已读；历史消息仍完整可见（进群即可查看所有过往消息）。
   db.prepare('UPDATE maint_group_members SET last_read_id=? WHERE uid=? AND last_read_id<?').run(mid, n, mid);
-  broadcastGroup('join', { id: mid, uid: n });
-  return { joined: true, id: mid };
+  broadcastGroup('join', { id: mid, uid: n, by_uid: actorId });
+  return { joined: true, uid: n, id: mid };
 }
 
 export function leaveMaintGroup(uid) {

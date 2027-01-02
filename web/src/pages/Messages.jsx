@@ -79,6 +79,7 @@ export default function Messages() {
   const [groupBusy, setGroupBusy] = useState(false);
   const [groupSending, setGroupSending] = useState(false);
   const [groupContent, setGroupContent] = useState('');
+  const [addQuery, setAddQuery] = useState('');
   const [membersOpen, setMembersOpen] = useState(false);
   const [mentionState, setMentionState] = useState(null);
   const groupSeqRef = useRef(0);
@@ -298,17 +299,20 @@ export default function Messages() {
   }
 
   // ---- 维护群操作 ----
-  async function joinGroup() {
-    if (groupBusy) return;
+  // 进群的唯一方式：超级管理员手动把用户拉进群（q 支持 UID / 用户名 / 昵称；也可拉自己）。
+  async function addGroupMember(input) {
+    const q = String(input ?? '').trim();
+    if (!q || groupBusy) return;
     setGroupBusy(true);
     try {
-      const r = await post('/messages/group/join', {});
+      const r = await post('/messages/group/add', { q });
       setGroupChat(r);
       setGroupPage(Number(r.page) || 1);
       setGroupLoading(false);
+      setAddQuery('');
       loadConvs();
       refresh();
-      toast('已加入维护群', 'success');
+      toast('已添加到维护群', 'success');
     } catch (e) { toast(e.message, 'error'); }
     finally { setGroupBusy(false); }
   }
@@ -468,7 +472,8 @@ export default function Messages() {
   }
 
   const isSuper = me?.level === 'super' || Number(me?.uid) === 1;
-  const canSeeGroupEntry = !!(group && group.enabled && (group.joined || group.allowed));
+  // 维护群只对群内成员可见；未加入的超级管理员也能看到入口，用于管理（拉人 / 自己加入）。
+  const canSeeGroupEntry = !!(group && group.enabled && (group.joined || group.is_super));
   const groupJoined = !!groupChat?.joined;
   const groupTitle = <span className="profile-title">
     <span className="msg-group-avatar"><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
@@ -484,24 +489,24 @@ export default function Messages() {
             <span className="row" style={{ gap: 8, minWidth: 0 }}>
               <span className="msg-group-avatar" style={{ width: 28, height: 28 }}><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
               <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>维护群</b>
-              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '可加入'}</span>
+              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '未加入'}</span>
             </span>
             {group.joined && group.unread > 0 && <span className="tag red">{group.unread}</span>}
           </div>
           <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {group.joined ? (group.last_message || '还没有消息') : '点击查看并加入维护群'}
+            {group.joined ? (group.last_message || '还没有消息') : '仅群成员可见 · 点击进入管理'}
           </div>
         </div> : <Link to="/messages/group" className="card tight msg-group-card" style={{ margin: '0 0 8px', display: 'block' }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="row" style={{ gap: 8, minWidth: 0 }}>
               <span className="msg-group-avatar" style={{ width: 28, height: 28 }}><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
               <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>维护群</b>
-              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '可加入'}</span>
+              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '未加入'}</span>
             </span>
             {group.joined && group.unread > 0 && <span className="tag red">{group.unread}</span>}
           </div>
           <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {group.joined ? (group.last_message || '还没有消息') : '管理成员内部群聊，点击进入'}
+            {group.joined ? (group.last_message || '还没有消息') : '仅群成员可见 · 点击进入管理'}
           </div>
         </Link>)}
         {convs.length ? convs.map(c => <Link key={c.id} to={`/messages/${c.peer_uid}`}
@@ -533,12 +538,44 @@ export default function Messages() {
             <p className="meta">维护群当前已关闭，暂时无法查看与加入。</p>
           </div>
         ) : !groupChat.joined ? (
-          <div className="msg-group-join">
-            <h3><i className="fa-solid fa-users-gear" aria-hidden="true" /> 维护群</h3>
-            <p className="meta">这里是站点管理成员的内部群聊，方便维护和互通消息。加入后可以查看<b>全部过往消息</b>，也能在群里用 @ 提及群内成员。</p>
-            <p className="meta">当前成员 {groupChat.member_count || 0} 人 · {groupChat.allowed ? '你符合进群条件' : '当前账号不在可进群范围内（可在站点设置里调整允许进群的人群）'}</p>
-            {groupChat.allowed && <button className="btn primary" disabled={groupBusy} onClick={joinGroup}><i className="fa-solid fa-user-plus" aria-hidden="true" /> {groupBusy ? '加入中…' : '加入维护群'}</button>}
-          </div>
+          groupChat.is_super ? <>
+            <div className="msg-group-join">
+              <h3><i className="fa-solid fa-users-gear" aria-hidden="true" /> 维护群</h3>
+              <p className="meta">维护群只对群内成员可见，不在群里的人看不到入口也看不到任何消息。进群的唯一方式是由<b>超级管理员手动把用户拉进群</b>。</p>
+              <p className="meta">当前成员 {groupChat.member_count || 0} 人 · 你还未加入维护群</p>
+              <button className="btn primary" disabled={groupBusy} onClick={() => addGroupMember(me?.uid)}>
+                <i className="fa-solid fa-user-plus" aria-hidden="true" /> {groupBusy ? '处理中…' : '作为超管加入维护群'}
+              </button>
+            </div>
+            <div className="divider" />
+            <h3 style={{ marginTop: 0 }}>添加成员</h3>
+            <p className="meta" style={{ marginBottom: 8 }}>输入 UID、用户名或昵称，把符合站点设置范围的人拉进维护群；加入后 TA 即可查看全部过往消息。</p>
+            <div className="row" style={{ gap: 8, marginBottom: 6 }}>
+              <input className="input" placeholder="UID / 用户名 / 昵称" value={addQuery}
+                onChange={e => setAddQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') addGroupMember(addQuery); }} />
+              <button className="btn primary" disabled={!addQuery.trim() || groupBusy} onClick={() => addGroupMember(addQuery)}>拉入维护群</button>
+            </div>
+            <div className="meta" style={{ marginBottom: 6 }}>当前成员（{groupChat.member_count || 0}）：</div>
+            <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+              {(groupChat.members || []).map(mb => <div key={mb.uid} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', gap: 8 }}>
+                <Link to={`/user/${mb.uid}`} className="row" style={{ gap: 8, minWidth: 0 }}>
+                  <Avatar src={mb.avatar} name={mb.nickname || mb.username} size={28} />
+                  <span style={{ minWidth: 0 }}>
+                    <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><UserName uid={mb.uid} name={mb.nickname || mb.username} /></b>
+                    {mb.joined_at && <span className="meta">{fmtTime(mb.joined_at)} 加入</span>}
+                  </span>
+                </Link>
+                <button className="btn sm danger" disabled={groupBusy} onClick={() => kickMember(mb)}>移出</button>
+              </div>)}
+              {!(groupChat.members || []).length && <div className="meta">暂无成员</div>}
+            </div>
+          </> : (
+            <div className="msg-group-join">
+              <h3><i className="fa-solid fa-users-gear" aria-hidden="true" /> 维护群</h3>
+              <p className="meta">你不是维护群成员。维护群只对群内成员可见，只有被超级管理员手动拉入后才能查看群消息。</p>
+            </div>
+          )
         ) : <>
           <div ref={groupListRef} className="msg-list">
             {groupChat.messages?.length ? groupChat.messages.map(m => {
@@ -602,6 +639,16 @@ export default function Messages() {
 
     {membersOpen && isGroup && groupChat?.joined && <Modal title={`维护群成员（${groupChat.member_count || (groupChat.members || []).length}）`} onClose={() => setMembersOpen(false)} width={460}>
       <div style={{ padding: '4px 16px 16px', maxHeight: 400, overflowY: 'auto' }}>
+        {isSuper && groupChat.can_add && <>
+          <div className="meta" style={{ marginBottom: 6 }}>手动拉人进群：输入 UID、用户名或昵称（只有超级管理员可以拉人进维护群）</div>
+          <div className="row" style={{ gap: 6, marginBottom: 10 }}>
+            <input className="input" placeholder="UID / 用户名 / 昵称" value={addQuery}
+              onChange={e => setAddQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') addGroupMember(addQuery); }} />
+            <button className="btn primary" disabled={!addQuery.trim() || groupBusy} onClick={() => addGroupMember(addQuery)}>拉入</button>
+          </div>
+          <div className="divider" style={{ marginTop: 0 }} />
+        </>}
         {(groupChat.members || []).map(mb => <div key={mb.uid} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', gap: 8 }}>
           <Link to={`/user/${mb.uid}`} className="row" style={{ gap: 8, minWidth: 0 }} onClick={() => setMembersOpen(false)}>
             <Avatar src={mb.avatar} name={mb.nickname || mb.username} size={28} />

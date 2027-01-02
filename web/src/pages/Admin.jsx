@@ -1699,7 +1699,7 @@ export default function Admin() {
 
         <div className="divider" />
         <h3 style={{ marginTop: 0 }}>维护群</h3>
-        <p className="meta">私信里的管理成员群聊（会话列表顶部的「维护群」）。符合下面条件的人可以自行加入；进群后可查看全部过往消息，进群 / 退群都会在群里留下通知，群内支持 @ 提及群成员。</p>
+        <p className="meta">私信里的管理成员群聊（会话列表中的「维护群」）。维护群只对群内成员可见，不在群里的人看不到入口也看不到消息；进群的唯一方式是由超级管理员手动把用户拉进群（私信 → 维护群 → 成员 / 添加成员）。下面设置的是「可以被拉入维护群的人选范围」，不符合范围的人无法被拉入。</p>
         <div className="row wrap" style={{ gap: 14, marginBottom: 10 }}>
           <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
             <input type="checkbox" checked={!!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, enabled: e.target.checked }))} />
@@ -1707,7 +1707,7 @@ export default function Admin() {
           </label>
         </div>
         <div className="field">
-          <span>允许进群的人</span>
+          <span>可以被拉入维护群的人（选择范围，仍需超管手动拉人）</span>
           <div className="row wrap" style={{ gap: 14, marginTop: 4 }}>
             <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
               <input type="checkbox" checked={!!mgCfg.allow_super} disabled={!mgCfg.enabled} onChange={e => setMgCfg(c => ({ ...c, allow_super: e.target.checked }))} />

@@ -5,7 +5,7 @@ import {
 } from '../core/messages.js';
 import { publicUser } from '../core/users.js';
 import {
-  maintGroupState, maintGroupSummary, joinMaintGroup, leaveMaintGroup,
+  maintGroupState, maintGroupSummary, addMaintGroupMember, leaveMaintGroup,
   sendMaintGroupMessage, kickMaintGroupMember,
 } from '../core/maintGroup.js';
 import { db } from '../db.js';
@@ -39,9 +39,10 @@ export function registerMessageRoutes(r) {
     const u = needLogin(ctx);
     return ok(maintGroupState(u.uid, { page: ctx.query.page, size: ctx.query.size }));
   });
-  r.post('/api/messages/group/join', ctx => {
+  // 进群的唯一方式：超级管理员手动拉人进群（q 支持 UID / 用户名 / 昵称）。
+  r.post('/api/messages/group/add', ctx => {
     const u = needLogin(ctx);
-    joinMaintGroup(u.uid);
+    addMaintGroupMember(u, ctx.body?.q ?? ctx.body?.uid);
     return ok(maintGroupState(u.uid));
   });
   r.post('/api/messages/group/leave', ctx => {

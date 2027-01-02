@@ -12,11 +12,12 @@ import {
   MAINT_GROUP_SETTING_KEY, MAINT_GROUP_RATE_PER_MIN,
   maintGroupConfig, saveMaintGroupConfig, canAccessMaintGroup,
   isMaintGroupMember, maintGroupState, maintGroupSummary, maintGroupUnread,
-  joinMaintGroup, leaveMaintGroup, kickMaintGroupMember,
+  addMaintGroupMember, leaveMaintGroup, kickMaintGroupMember,
   sendMaintGroupMessage, resolveMaintMentions,
 } from '../src/core/maintGroup.js';
 
-// 维护群（私信里的管理成员群聊）：谁能进群由站点设置决定，进群可看全部历史，进群有群内通知，群里支持 @ 群内用户。
+// 维护群（私信里的管理成员群聊）：只对群内成员可见；进群的唯一方式是超级管理员手动拉人进群；
+// 站点设置决定「可被拉入维护群的人选范围」；进群后可看全部历史，进群有群内通知，群里支持 @ 群内用户。
 
 initDb();
 const router = new Router();
@@ -49,6 +50,10 @@ function resetGroup() {
   db.prepare('DELETE FROM maint_group_messages').run();
 }
 
+function resetDefaultConfig() {
+  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+}
+
 test.after(() => {
   db.prepare('DELETE FROM maint_group_members WHERE uid IN (' + created.map(() => '?').join(',') + ')').run(...created);
   db.prepare('DELETE FROM maint_group_messages').run();
@@ -65,10 +70,9 @@ test.after(() => {
 const superU = makeUser('super', PERM_BITS.superadmin);
 const seniorU = makeUser('senior', PERM_BITS.senior);
 const adminU = makeUser('admin', PERM_BITS.problem);
-const admin2U = makeUser('admin2', PERM_BITS.contest, '管理员二号');
 const normalU = makeUser('normal', 0);
 
-test('默认配置：管理成员（超管/高级/任意权限）可进，普通用户不可', () => {
+test('默认配置：决定可被拉入维护群的人选范围（超管/高级/任意管理权限），普通用户不可被拉；不会自动进群', () => {
   resetGroup();
   db.prepare('DELETE FROM settings WHERE key=?').run(MAINT_GROUP_SETTING_KEY);
   const cfg = maintGroupConfig();
@@ -81,14 +85,18 @@ test('默认配置：管理成员（超管/高级/任意权限）可进，普通
   assert.equal(canAccessMaintGroup(seniorU), true);
   assert.equal(canAccessMaintGroup(adminU), true);
   assert.equal(canAccessMaintGroup(normalU), false);
+  // 有资格 ≠ 已进群：没有任何人自动成为成员
+  assert.equal(isMaintGroupMember(superU.uid), false);
+  assert.equal(isMaintGroupMember(adminU.uid), false);
+  assert.equal(isMaintGroupMember(normalU.uid), false);
 
-  // 关闭「所有管理成员」后普通管理员不可进，但高级管理仍可
+  // 关闭「其他管理成员」范围后普通管理员不可被拉，但高级管理仍可
   saveMaintGroupConfig({ allow_admin: false });
   assert.equal(canAccessMaintGroup(adminU), false);
   assert.equal(canAccessMaintGroup(seniorU), true);
   assert.equal(canAccessMaintGroup(superU), true);
 
-  // 白名单可加入普通用户
+  // 白名单可让普通用户变成可被拉对象
   saveMaintGroupConfig({ allow_admin: false, uids: String(normalU.username) });
   assert.equal(canAccessMaintGroup(normalU), true);
   assert.deepEqual(maintGroupConfig().uids, [Number(normalU.uid)]);
@@ -99,36 +107,34 @@ test('默认配置：管理成员（超管/高级/任意权限）可进，普通
   assert.equal(canAccessMaintGroup(normalU), false);
   assert.equal(maintGroupConfig().enabled, false);
 
-  // 恢复默认
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   assert.deepEqual(maintGroupConfig().uids, []);
 });
 
-test('加入需符合条件；进群写入群内通知，加入后可查看全部历史消息', () => {
+test('只有超级管理员能手动拉人进群；进群写入群内通知，进群后即可查看全部历史消息', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const adminA = makeUser('joinA', PERM_BITS.problem);
-  const adminB = makeUser('joinB', PERM_BITS.contest);
+  const adminB = makeUser('joinB', PERM_BITS.contest, '二号管理员');
   const plain = makeUser('joinPlain', 0);
 
-  // 普通用户不在可进群范围
-  assert.throws(() => joinMaintGroup(plain.uid), /不在维护群的可进群范围内/);
+  // 普通管理员（非超管）不能拉人，也不能拉自己
+  assert.throws(() => addMaintGroupMember(adminA, plain.username), /只有超级管理员/);
+  assert.throws(() => addMaintGroupMember(adminA, adminA.uid), /只有超级管理员/);
+  assert.equal(isMaintGroupMember(adminA.uid), false);
+
+  // 超管也不能把范围外的人拉进来
+  assert.throws(() => addMaintGroupMember(superU, plain.username), /不在可进入维护群的范围/);
+  // 不存在的用户
+  assert.throws(() => addMaintGroupMember(superU, 'no_such_user_zzz'), /用户不存在/);
   assert.equal(isMaintGroupMember(plain.uid), false);
 
-  // 未加入者看不到任何群消息
-  const before = maintGroupState(plain.uid);
-  assert.equal(before.enabled, true);
-  assert.equal(before.joined, false);
-  assert.equal(before.allowed, false);
-  assert.deepEqual(before.messages, []);
-  assert.equal(before.total, 0);
-
-  // A 加入
-  joinMaintGroup(adminA.uid);
+  // 超管拉入 adminA：成员生效并写群通知
+  const rA = addMaintGroupMember(superU, adminA.uid);
+  assert.equal(rA.joined, true);
   assert.equal(isMaintGroupMember(adminA.uid), true);
-  // 重复加入幂等，不重复写入成员与系统消息
-  const again = joinMaintGroup(adminA.uid);
-  assert.equal(again.already, true);
+  // 重复拉入报错
+  assert.throws(() => addMaintGroupMember(superU, adminA.username), /已在维护群中/);
   let list = db.prepare('SELECT * FROM maint_group_messages ORDER BY id').all();
   assert.equal(list.length, 1);
   assert.equal(list[0].kind, 'join');
@@ -137,18 +143,30 @@ test('加入需符合条件；进群写入群内通知，加入后可查看全�
   assert.match(list[0].content, /joinA/);
   assert.equal(maintGroupState(adminA.uid).unread, 0);
 
-  // A 发一条消息；未加入的 B 没有读取权限，也不能发消息
+  // 进群后在群里发一条历史消息
   sendMaintGroupMessage(adminA.uid, '第一条历史消息');
-  assert.deepEqual(maintGroupState(adminB.uid).messages, []);
-  assert.throws(() => sendMaintGroupMessage(adminB.uid, '未加入不能发言'), /请先加入维护群/);
-  assert.match(maintGroupState(adminB.uid).messages.length === 0 ? 'empty' : 'x', /empty/);
-  // B 符合条件（管理员）可进群；此时 A 收到未读（B 的加入通知 + 之后的新消息）
-  const bState = maintGroupState(adminB.uid);
-  assert.equal(bState.joined, false);
-  assert.equal(bState.allowed, true);
-  assert.equal(bState.can_join, true);
 
-  joinMaintGroup(adminB.uid);
+  // 未加入的人看不到任何群消息：
+  // 1) 普通管理员 adminB：state 里没有消息、没有成员列表，也不能发言
+  const bBefore = maintGroupState(adminB.uid);
+  assert.equal(bBefore.joined, false);
+  assert.equal(bBefore.is_super, false);
+  assert.deepEqual(bBefore.messages, []);
+  assert.deepEqual(bBefore.members, []);
+  assert.equal(bBefore.visible, false);
+  assert.throws(() => sendMaintGroupMessage(adminB.uid, '未加入不能发言'), /请先加入维护群/);
+  // 2) 超管未加入：可看成员列表用于管理，但同样看不到消息
+  const superBefore = maintGroupState(superU.uid);
+  assert.equal(superBefore.joined, false);
+  assert.equal(superBefore.is_super, true);
+  assert.equal(superBefore.visible, true);
+  assert.equal(superBefore.can_add, true);
+  assert.deepEqual(superBefore.messages, []);
+  assert.deepEqual(superBefore.members.map(m => Number(m.uid)), [Number(adminA.uid)]);
+
+  // 超管用昵称把 adminB 拉进群
+  addMaintGroupMember(superU, '二号管理员');
+  assert.equal(isMaintGroupMember(adminB.uid), true);
   const after = maintGroupState(adminB.uid);
   assert.equal(after.joined, true);
   assert.equal(after.member_count, 2);
@@ -161,23 +179,37 @@ test('加入需符合条件；进群写入群内通知，加入后可查看全�
   assert.equal(after.messages[1].sender.username, adminA.username);
   assert.equal(after.messages[2].kind, 'join');
   assert.match(after.messages[2].content, /加入了维护群/);
-  // B 刚进群时自己的加入通知视为已读
+  assert.match(after.messages[2].content, /二号管理员/);
+  assert.match(after.messages[2].content, /由 super 拉入/);
+  // 刚被拉进群时自己的加入通知视为已读
   assert.equal(after.unread, 0);
   assert.equal(maintGroupUnread(adminB.uid), 0);
-  // A 的未读：B 加入后有一条系统消息未读（A 自己发消息已读）
+  // A 的未读：B 被拉入产生的系统消息 1 条
   assert.equal(maintGroupUnread(adminA.uid), 1);
   assert.equal(maintGroupSummary(adminA.uid).joined, true);
+  assert.equal(maintGroupSummary(adminA.uid).visible, true);
   assert.equal(maintGroupSummary(adminA.uid).unread, 1);
   assert.equal(maintGroupSummary(adminA.uid).last_kind, 'join');
+  // 超管也能把自己拉进群
+  addMaintGroupMember(superU, superU.username);
+  assert.equal(isMaintGroupMember(superU.uid), true);
+  assert.equal(maintGroupState(superU.uid).members.length, 3);
+  // 同昵称多人时提示改用 UID/用户名
+  const dup1 = makeUser('dupA', PERM_BITS.problem, '同名的人');
+  const dup2 = makeUser('dupB', PERM_BITS.problem, '同名的人');
+  assert.throws(() => addMaintGroupMember(superU, '同名的人'), /对应多个用户/);
+  addMaintGroupMember(superU, dup1.uid);
+  assert.equal(isMaintGroupMember(dup1.uid), true);
+  assert.equal(isMaintGroupMember(dup2.uid), false);
 });
 
-test('未读与已读：打开群聊标记已读；私信未读数合并维护群未读', () => {
+test('未读与已读：打开群聊标记已读；私信未读数合并维护群未读；非成员看不到入口', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const a = makeUser('unreadA', PERM_BITS.problem);
   const b = makeUser('unreadB', PERM_BITS.contest);
-  joinMaintGroup(a.uid);
-  joinMaintGroup(b.uid);
+  addMaintGroupMember(superU, a.uid);
+  addMaintGroupMember(superU, b.uid);
   // 清掉之前的状态，手动把两人都标为已读
   const maxId = db.prepare('SELECT COALESCE(MAX(id),0) m FROM maint_group_messages').get().m;
   db.prepare('UPDATE maint_group_members SET last_read_id=?').run(maxId);
@@ -206,30 +238,32 @@ test('未读与已读：打开群聊标记已读；私信未读数合并维护�
   sendMaintGroupMessage(b.uid, '又一条新消息');
   assert.equal(maintGroupUnread(a.uid), 1);
 
-  // 未加入但符合条件者的摘要：can_join=true、无未读、无最后消息
+  // 未加入者（即使属于可被拉范围）：无入口、无未读、无最后消息
   const c = makeUser('unreadC', PERM_BITS.problem);
   const sum = maintGroupSummary(c.uid);
   assert.equal(sum.joined, false);
   assert.equal(sum.allowed, true);
-  assert.equal(sum.can_join, true);
+  assert.equal(sum.visible, false);
   assert.equal(sum.unread, 0);
   assert.equal(sum.last_message, '');
-  // 普通用户摘要：都不允许
+  // 普通用户摘要：无资格也无入口
   const plain = makeUser('unreadPlain', 0);
   const sum2 = maintGroupSummary(plain.uid);
   assert.equal(sum2.allowed, false);
-  assert.equal(sum2.can_join, false);
+  assert.equal(sum2.visible, false);
   assert.equal(sum2.enabled, true);
+  // 只有群内成员才显示入口
+  assert.equal(maintGroupSummary(a.uid).visible, true);
 });
 
 test('@ 提及：解析群成员用户名/昵称并发送提及通知，非成员不通知', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const a = makeUser('mentionA', PERM_BITS.problem, '被提及的人');
   const b = makeUser('mentionB', PERM_BITS.contest);
   const notJoined = makeUser('mentionC', PERM_BITS.solution);
-  joinMaintGroup(a.uid);
-  joinMaintGroup(b.uid);
+  addMaintGroupMember(superU, a.uid);
+  addMaintGroupMember(superU, b.uid);
   db.prepare('DELETE FROM notifications WHERE uid IN (?,?,?)').run(a.uid, b.uid, notJoined.uid);
 
   // 用户名提及
@@ -261,19 +295,19 @@ test('@ 提及：解析群成员用户名/昵称并发送提及通知，非成�
 
   // 前缀不误伤：用户 mentionA2 不应在 @mentionA2 时被当作 @mentionA
   const a2 = makeUser('mentionA2', PERM_BITS.problem);
-  joinMaintGroup(a2.uid);
+  addMaintGroupMember(superU, a2.uid);
   assert.deepEqual(resolveMaintMentions(`@${a2.username} hi`), [Number(a2.uid)]);
   // 邮箱里 @ 的片段不命中
   assert.deepEqual(resolveMaintMentions(`mail me at foo@${a.username}.com`), []);
 });
 
-test('退出 / 移出维护群：写系统消息并失去群读取与发言权限', () => {
+test('退出 / 移出维护群：写系统消息并失去群读取与发言权限；退出后需超管重新拉入', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const a = makeUser('leaveA', PERM_BITS.problem);
   const b = makeUser('leaveB', PERM_BITS.contest);
-  joinMaintGroup(a.uid);
-  joinMaintGroup(b.uid);
+  addMaintGroupMember(superU, a.uid);
+  addMaintGroupMember(superU, b.uid);
 
   leaveMaintGroup(b.uid);
   assert.equal(isMaintGroupMember(b.uid), false);
@@ -284,10 +318,13 @@ test('退出 / 移出维护群：写系统消息并失去群读取与发言权�
   assert.deepEqual(maintGroupState(b.uid).messages, []);
   assert.throws(() => sendMaintGroupMessage(b.uid, '退出后不能发'), /请先加入维护群/);
   assert.throws(() => leaveMaintGroup(b.uid), /你不在维护群中/);
-
-  // 重新加入后可以被移出；普通管理员没有踢人权，超管可以
-  joinMaintGroup(b.uid);
+  // 退出后不能自助回来，只能由超管重新拉入；普通管理员不行
+  assert.throws(() => addMaintGroupMember(a, b.uid), /只有超级管理员/);
+  assert.equal(isMaintGroupMember(b.uid), false);
+  addMaintGroupMember(superU, b.uid);
   assert.equal(isMaintGroupMember(b.uid), true);
+
+  // 被移出：普通管理员没有踢人权，超管可以
   assert.throws(() => kickMaintGroupMember(userRow(a.uid), b.uid), /只有超级管理员/);
   assert.equal(isMaintGroupMember(b.uid), true);
   const kicked = kickMaintGroupMember(superU, b.uid);
@@ -301,10 +338,10 @@ test('退出 / 移出维护群：写系统消息并失去群读取与发言权�
 
 test('发送校验与限流：空消息/超长/非成员报错，60 秒最多 10 条', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const a = makeUser('rateA', PERM_BITS.problem);
   const plain = makeUser('ratePlain', 0);
-  joinMaintGroup(a.uid);
+  addMaintGroupMember(superU, a.uid);
 
   assert.throws(() => sendMaintGroupMessage(plain.uid, 'x'), /请先加入维护群/);
   assert.throws(() => sendMaintGroupMessage(a.uid, '   '), /消息不能为空/);
@@ -318,11 +355,12 @@ test('发送校验与限流：空消息/超长/非成员报错，60 秒最多 10
   assert.equal(MAINT_GROUP_RATE_PER_MIN, 10);
 });
 
-test('站点设置接口：仅超管可读写；白名单支持用户名/UID，未知用户报错；关闭后不可进群', () => {
+test('站点设置接口：仅超管可读写；设置决定可被拉入范围；白名单支持用户名/UID，未知用户报错；关闭后不可进群', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const normal = makeUser('cfgNormal', 0);
   const normal2 = makeUser('cfgNormal2', 0);
+  const normal3 = makeUser('cfgNormal3', 0);
   // 非超管拒绝
   assert.throws(() => callRoute('GET', '/api/admin/maint-group', normal), e => e.status === 403);
   assert.throws(() => callRoute('PUT', '/api/admin/maint-group', seniorU, { body: { enabled: true } }), e => e.status === 403);
@@ -332,7 +370,7 @@ test('站点设置接口：仅超管可读写；白名单支持用户名/UID，�
   assert.equal(g.config.enabled, true);
   assert.equal(g.config.allow_super, true);
   assert.deepEqual(g.config.uids, []);
-  // 保留现有已加入成员？不清理已有成员会影响统计，这里只校验配置
+
   // 超管保存：只允许超管 + 白名单（用户名 + UID）
   const res = callRoute('PUT', '/api/admin/maint-group', superU, {
     body: { enabled: true, allow_super: true, allow_senior: false, allow_admin: false, uids: `${normal.username}, ${normal2.uid}` },
@@ -344,6 +382,9 @@ test('站点设置接口：仅超管可读写；白名单支持用户名/UID，�
   assert.equal(res.whitelist.find(w => Number(w.uid) === Number(normal.uid)).username, normal.username);
   assert.equal(canAccessMaintGroup(normal), true);
   assert.equal(canAccessMaintGroup(adminU), false);
+  // 有白名单资格仍不会自动进群，只有超管手动拉入才进
+  assert.equal(isMaintGroupMember(normal2.uid), false);
+  assert.equal(maintGroupSummary(normal2.uid).visible, false);
 
   // 未知用户名保存失败（400），原配置不变
   assert.throws(
@@ -352,78 +393,105 @@ test('站点设置接口：仅超管可读写；白名单支持用户名/UID，�
   );
   assert.equal(maintGroupConfig().allow_admin, false);
 
-  // 白名单用户现在可加入；不在范围内者被拒
+  // 白名单用户现在可由超管拉入；范围外用户被拒
   assert.equal(canAccessMaintGroup(normal2), true);
-  joinMaintGroup(normal2.uid);
+  assert.throws(() => addMaintGroupMember(superU, adminU.uid), /不在可进入维护群的范围/);
+  addMaintGroupMember(superU, normal2.uid);
   assert.equal(isMaintGroupMember(normal2.uid), true);
 
-  // 关闭维护群：已加入者也看不到消息，且不能加入/发言
+  // 关闭维护群：已加入者也看不到消息，且不能拉人/发言
   const off = callRoute('PUT', '/api/admin/maint-group', superU, { body: { enabled: false } }).json;
   assert.equal(off.config.enabled, false);
   const st = maintGroupState(normal2.uid);
   assert.equal(st.enabled, false);
   assert.deepEqual(st.messages, []);
-  const normal3 = makeUser('cfgNormal3', 0);
-  assert.throws(() => joinMaintGroup(normal3.uid), /维护群未开启/);
+  assert.throws(() => addMaintGroupMember(superU, normal3.uid), /维护群未开启/);
+  assert.throws(() => addMaintGroupMember(superU, normal.uid), /维护群未开启/);
   assert.throws(() => sendMaintGroupMessage(normal2.uid, 'closed'), /维护群未开启/);
+  assert.equal(maintGroupSummary(normal2.uid).visible, false);
 
   // 恢复默认配置
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   // POST /api/admin/settings 不允许绕过专门接口改动维护群配置
   callRoute('POST', '/api/admin/settings', superU, { body: { [MAINT_GROUP_SETTING_KEY]: '{"enabled":false}' } });
   assert.equal(maintGroupConfig().enabled, true);
 });
 
-test('HTTP 路由：/api/messages/group 不被 :uid 抢占；会话列表带维护群摘要；加入后可收发', () => {
+test('HTTP 路由：没有自助加入接口；/api/messages/group 不被 :uid 抢占；超管 add 拉人后成员可收发', () => {
   resetGroup();
-  saveMaintGroupConfig({ enabled: true, allow_super: true, allow_senior: true, allow_admin: true, uids: '' });
+  resetDefaultConfig();
   const a = makeUser('routeA', PERM_BITS.problem);
   const b = makeUser('routeB', PERM_BITS.contest);
 
-  // GET /api/messages/group 命中群状态（不是把 "group" 当作用户 UID 查）
-  const st0 = callRoute('GET', '/api/messages/group', a).json;
-  assert.equal(typeof st0.enabled, 'boolean');
-  assert.equal(st0.enabled, true);
-  assert.equal(st0.joined, false);
-  assert.equal(st0.allowed, true);
+  // 已不存在自助加入路由
+  assert.equal(router.match('POST', '/api/messages/group/join'), null);
+  // 非超管不能拉人
+  assert.throws(() => callRoute('POST', '/api/messages/group/add', a, { body: { q: b.username } }), /只有超级管理员/);
 
-  // 加入
-  const joined = callRoute('POST', '/api/messages/group/join', a).json;
-  assert.equal(joined.joined, true);
-  assert.equal(joined.members.length, 1);
-  assert.equal(joined.messages.length, 1);
-  assert.equal(joined.messages[0].kind, 'join');
+  // 非成员的普通管理员：会话列表没有维护群入口
+  const listA0 = callRoute('GET', '/api/messages', a).json;
+  assert.equal(listA0.group.visible, false);
+  assert.equal(listA0.group.joined, false);
+  const convA0 = callRoute('GET', '/api/messages/conversations', a).json;
+  assert.equal(convA0.group.visible, false);
+  // 非成员访问 /api/messages/group：没有任何消息与成员
+  const aState0 = callRoute('GET', '/api/messages/group', a).json;
+  assert.equal(aState0.joined, false);
+  assert.equal(aState0.enabled, true);
+  assert.equal(aState0.is_super, false);
+  assert.equal(aState0.visible, false);
+  assert.deepEqual(aState0.messages, []);
+  assert.deepEqual(aState0.members, []);
 
-  // 未加入前会话列表摘要：can_join
-  const listB0 = callRoute('GET', '/api/messages/conversations', b).json;
-  assert.equal(listB0.group.joined, false);
-  assert.equal(listB0.group.can_join, true);
-  // 加入后摘要
-  callRoute('POST', '/api/messages/group/join', b).json;
-  callRoute('POST', '/api/messages/group/send', b, { body: { content: `@${a.username} 路由层发送` } });
-  const listA = callRoute('GET', '/api/messages', a).json;
-  assert.equal(listA.group.joined, true);
-  assert.equal(typeof listA.group.unread, 'number');
-  assert.ok(listA.group.member_count >= 2);
-  assert.match(listA.group.last_message, /路由层发送/);
-  const listConv = callRoute('GET', '/api/messages/conversations', a).json;
-  assert.ok(listConv.group);
-  assert.equal(listConv.group.joined, true);
+  // 超管的会话列表可见入口（管理入口），未加入时能看成员列表但看不到消息
+  const listSuper0 = callRoute('GET', '/api/messages', superU).json;
+  assert.equal(listSuper0.group.visible, true);
+  assert.equal(listSuper0.group.joined, false);
+  assert.equal(listSuper0.group.is_super, true);
+  assert.equal(listSuper0.group.can_add, true);
+  const sState0 = callRoute('GET', '/api/messages/group', superU).json;
+  assert.equal(sState0.joined, false);
+  assert.equal(sState0.is_super, true);
+  assert.equal(sState0.can_add, true);
+  assert.deepEqual(sState0.messages, []);
 
-  // 读取群消息并标记已读
+  // 超管把自己拉进群
+  const joinedSuper = callRoute('POST', '/api/messages/group/add', superU, { body: { q: String(superU.uid) } }).json;
+  assert.equal(joinedSuper.joined, true);
+  assert.equal(joinedSuper.member_count, 1);
+  assert.equal(joinedSuper.messages.length, 1);
+  assert.equal(joinedSuper.messages[0].kind, 'join');
+
+  // 超管拉 a、b 进群
+  callRoute('POST', '/api/messages/group/add', superU, { body: { q: a.username } });
+  callRoute('POST', '/api/messages/group/add', superU, { body: { q: b.uid } });
+  const listA1 = callRoute('GET', '/api/messages', a).json;
+  assert.equal(listA1.group.visible, true);
+  assert.equal(listA1.group.joined, true);
+  assert.ok(listA1.group.member_count >= 3);
+
+  // 成员发送消息（@ 超级管理员）
+  const sent = callRoute('POST', '/api/messages/group/send', b, { body: { content: `@${superU.username} 路由层发送` } });
+  assert.equal(sent.status, 201);
+  assert.deepEqual(sent.json.mentions, [Number(superU.uid)]);
+
+  // a 读取群消息并标记已读
   const st1 = callRoute('GET', '/api/messages/group', a, { query: { page: '1' } }).json;
   assert.ok(st1.messages.some(m => m.content.includes('路由层发送')));
   assert.equal(st1.unread, 0);
+  assert.ok(st1.members.some(m => Number(m.uid) === Number(b.uid)));
 
   // 普通私信会话接口仍按 :uid 正常工作
   const dm = callRoute('GET', `/api/messages/${b.uid}`, a).json;
   assert.equal(Number(dm.peer.uid), Number(b.uid));
-  // 退出群
+
+  // b 退出群：失去读取，且列表入口消失（非超管）
   const left = callRoute('POST', '/api/messages/group/leave', b).json;
   assert.equal(left.joined, false);
   assert.deepEqual(left.messages, []);
-  // 退出后读取群消息接口返回空（未加入），不再包含历史
   const stB = callRoute('GET', '/api/messages/group', b).json;
   assert.equal(stB.joined, false);
+  assert.equal(stB.visible, false);
   assert.deepEqual(stB.messages, []);
+  assert.equal(callRoute('GET', '/api/messages', b).json.group.visible, false);
 });
