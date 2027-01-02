@@ -788,20 +788,25 @@ table.tbl.problems-tbl { table-layout: fixed; }
 .md details.lg-info > summary { cursor: pointer; font-weight: 600; color: var(--text); outline: none; user-select: none; }
 .md details.lg-info > summary:hover { color: var(--primary); }
 .md details.lg-info[open] > summary { margin-bottom: 8px; }
-/* 彩色提示框容器：:::success[Code] / :::warning / :::error ... ::: */
-.md .lg-box {
+/* 彩色折叠框容器：:::success[Code]{open} / :::warning / :::error ... ::: */
+.md details.lg-box {
   background: var(--surface-2); border: 1px solid var(--border);
   border-left: 3px solid var(--primary); border-radius: 8px;
   padding: 10px 14px; margin: 10px 0;
 }
-.md .lg-box > .lg-box-title { font-weight: 600; margin-bottom: 6px; color: var(--text); }
-.md .lg-box > :last-child { margin-bottom: 0; }
-.md .lg-box-success { border-left-color: var(--success); }
-.md .lg-box-success > .lg-box-title { color: var(--success); }
-.md .lg-box-warning { border-left-color: var(--warning); }
-.md .lg-box-warning > .lg-box-title { color: var(--warning); }
-.md .lg-box-error { border-left-color: var(--danger); }
-.md .lg-box-error > .lg-box-title { color: var(--danger); }
+.md details.lg-box > summary {
+  cursor: pointer; font-weight: 600; color: var(--text);
+  outline: none; user-select: none;
+}
+.md details.lg-box > summary:hover { color: var(--primary); }
+.md details.lg-box[open] > summary { margin-bottom: 8px; }
+.md details.lg-box > :last-child { margin-bottom: 0; }
+.md details.lg-box-success { border-left-color: var(--success); }
+.md details.lg-box-success > summary { color: var(--success); }
+.md details.lg-box-warning { border-left-color: var(--warning); }
+.md details.lg-box-warning > summary { color: var(--warning); }
+.md details.lg-box-error { border-left-color: var(--danger); }
+.md details.lg-box-error > summary { color: var(--danger); }
 /* 代码块语法高亮（highlight.js）：统一为参考项目的 Tomorrow 主题，
    与题目页 Monaco/CodeMirror tomorrow 编辑器及 syntect-tomorrow 使用同一套配色。 */
 .md pre code.hljs { display: block; background: none; padding: 0; color: var(--code-fg); overflow-x: visible; font-family: inherit; }
