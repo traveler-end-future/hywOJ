@@ -13,7 +13,7 @@ import {
   maintGroupConfig, saveMaintGroupConfig,
   isMaintGroupMember, maintGroupState, maintGroupSummary, maintGroupUnread,
   addMaintGroupMember, leaveMaintGroup, kickMaintGroupMember,
-  sendMaintGroupMessage, resolveMaintMentions,
+  sendMaintGroupMessage, resolveMaintMentions, isMaintMentionAll,
 } from '../src/core/maintGroup.js';
 
 // 维护群（私信里的管理成员群聊）：只对群内成员可见；进群的唯一方式是超级管理员手动拉人进群（任意用户）；
@@ -292,6 +292,56 @@ test('@ 提及：解析群成员用户名/昵称并发送提及通知，非成�
   assert.deepEqual(resolveMaintMentions(`@${a2.username} hi`), [Number(a2.uid)]);
   // 邮箱里 @ 的片段不命中
   assert.deepEqual(resolveMaintMentions(`mail me at foo@${a.username}.com`), []);
+});
+
+test('@所有人：解析 @所有人 / @全体成员 / @all，通知群内全部成员（不含发送者与非成员）', () => {
+  resetGroup();
+  resetDefaultConfig();
+  const a = makeUser('allA', PERM_BITS.problem);
+  const b = makeUser('allB', PERM_BITS.contest);
+  const c = makeUser('allC', 0);
+  const outsider = makeUser('allOut', 0);
+  addMaintGroupMember(superU, a.uid);
+  addMaintGroupMember(superU, b.uid);
+  addMaintGroupMember(superU, c.uid);
+  const clearNotifs = () => db.prepare('DELETE FROM notifications WHERE uid IN (?,?,?,?)').run(a.uid, b.uid, c.uid, outsider.uid);
+  const notifCount = uid => db.prepare("SELECT COUNT(*) c FROM notifications WHERE uid=? AND kind='mention'").get(uid).c;
+  const sorted = arr => [...arr].sort((x, y) => x - y);
+
+  clearNotifs();
+  const r = sendMaintGroupMessage(b.uid, '@所有人 今晚维护停服');
+  assert.equal(r.mention_all, true);
+  assert.deepEqual(sorted(r.mentions), sorted([Number(a.uid), Number(b.uid), Number(c.uid)]));
+  assert.equal(notifCount(a.uid), 1);
+  assert.equal(notifCount(c.uid), 1);
+  assert.equal(notifCount(b.uid), 0); // 自己 @所有人 不通知自己
+  assert.equal(notifCount(outsider.uid), 0);
+  const n = db.prepare("SELECT * FROM notifications WHERE uid=? AND kind='mention'").get(a.uid);
+  assert.match(n.title, /@所有人/);
+  assert.equal(n.link, '/messages/group');
+
+  // 别名：@全体成员 / @all
+  for (const kw of ['@全体成员', '@all']) {
+    clearNotifs();
+    const rr = sendMaintGroupMessage(a.uid, `${kw} 开会通知`);
+    assert.equal(rr.mention_all, true);
+    assert.equal(notifCount(b.uid), 1);
+    assert.equal(notifCount(c.uid), 1);
+    assert.equal(notifCount(a.uid), 0);
+  }
+
+  // 关键字识别边界：@allow / 邮箱不算 @所有人；普通 @某人 不触发全体通知
+  assert.equal(isMaintMentionAll('@allow 你好'), false);
+  assert.equal(isMaintMentionAll('mail foo@all.com'), false);
+  assert.equal(isMaintMentionAll('@全体成员开会'), true);
+  assert.equal(isMaintMentionAll('@所有人'), true);
+  assert.equal(isMaintMentionAll(`@${a.username} 你好`), false);
+  clearNotifs();
+  const r2 = sendMaintGroupMessage(c.uid, `@${a.username} 单独提醒`);
+  assert.equal(r2.mention_all, false);
+  assert.deepEqual(r2.mentions, [Number(a.uid)]);
+  assert.equal(notifCount(a.uid), 1);
+  assert.equal(notifCount(b.uid), 0);
 });
 
 test('退出 / 移出维护群：写系统消息并失去群读取与发言权限；退出后需超管重新拉入', () => {

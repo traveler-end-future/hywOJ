@@ -250,6 +250,13 @@ function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// 群内 @所有人：支持 `@所有人` / `@全体成员`（也兼容 `@all`，大小写不敏感）。
+// 前面不能紧接字母数字下划线，避免命中邮箱；`所有人` 后不要求空格，方便直接跟正文。
+const MENTION_ALL_RE = /(?<![A-Za-z0-9_])@(?:所有人|全体成员|all(?![A-Za-z0-9_\-\u4e00-\u9fa5]))/i;
+export function isMaintMentionAll(text) {
+  return MENTION_ALL_RE.test(String(text || ''));
+}
+
 // 解析消息正文里 @ 到的群成员（匹配用户名或昵称，前面不能紧接字母数字下划线，避免邮箱误命中）。
 export function resolveMaintMentions(text) {
   const src = String(text || '');
@@ -287,7 +294,10 @@ export function sendMaintGroupMessage(fromUid, content) {
   if (recent >= MAINT_GROUP_RATE_PER_MIN) {
     throw new ValueError(`发送过于频繁：一分钟内最多发送 ${MAINT_GROUP_RATE_PER_MIN} 条群消息，请稍后再试`);
   }
-  const mentions = resolveMaintMentions(text);
+  const mentionAll = isMaintMentionAll(text);
+  const mentions = mentionAll
+    ? maintGroupMembers().map(m => Number(m.uid))
+    : resolveMaintMentions(text);
   const ts = nowStr();
   const info = db.prepare("INSERT INTO maint_group_messages(sender_uid,kind,content,mentions,created_at) VALUES(?,'text',?,?,?)")
     .run(a, text, JSON.stringify(mentions), ts);
@@ -296,10 +306,13 @@ export function sendMaintGroupMessage(fromUid, content) {
   const snippet = text.length > 300 ? `${text.slice(0, 300)}…` : text;
   for (const mu of mentions) {
     if (mu === a || !isMaintGroupMember(mu)) continue;
+    const title = mentionAll
+      ? `${displayNameOf(sender)} 在维护群中 @所有人`
+      : `${displayNameOf(sender)} 在维护群中提到了你`;
     try {
-      notify(mu, 'mention', `${displayNameOf(sender)} 在维护群中提到了你`, snippet, '/messages/group', a, sender.username);
+      notify(mu, 'mention', title, snippet, '/messages/group', a, sender.username);
     } catch { /* notification failure must not lose the message */ }
   }
   broadcastGroup('message', { id, sender_uid: a });
-  return { id, mentions, created_at: ts };
+  return { id, mentions, mention_all: mentionAll, created_at: ts };
 }

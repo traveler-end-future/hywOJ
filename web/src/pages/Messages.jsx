@@ -20,18 +20,23 @@ function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// 把群消息正文中的 @群成员 渲染为高亮胶囊（用户名或昵称；前面不能紧接字母数字下划线，避免命中邮箱）。
+// 把群消息正文中的 @群成员 / @所有人 渲染为高亮胶囊（用户名或昵称；前面不能紧接字母数字下划线，避免命中邮箱）。
+const GROUP_MENTION_ALL = ['所有人', '全体成员'];
 function renderGroupText(text, members) {
   const src = String(text ?? '');
+  if (!src || !src.includes('@')) return src;
   const names = new Set();
   for (const m of members || []) {
     if (m.username) names.add(m.username);
     if (m.nickname) names.add(m.nickname);
   }
-  if (!src || !names.size || !src.includes('@')) return src;
-  const parts = [...names].sort((a, b) => b.length - a.length).map(escapeRe);
+  const memberParts = [...names].sort((a, b) => b.length - a.length).map(escapeRe);
+  const allParts = GROUP_MENTION_ALL.map(escapeRe).join('|');
+  const pattern = memberParts.length
+    ? `(?<![A-Za-z0-9_])@(?:${allParts}|(?:${memberParts.join('|')})(?![A-Za-z0-9_\\-\\u4e00-\\u9fa5]))`
+    : `(?<![A-Za-z0-9_])@(?:${allParts})`;
   let re;
-  try { re = new RegExp(`(?<![A-Za-z0-9_])@(?:${parts.join('|')})(?![A-Za-z0-9_\\-\\u4e00-\\u9fa5])`, 'g'); }
+  try { re = new RegExp(pattern, 'g'); }
   catch { return src; }
   const out = [];
   let last = 0; let i = 0; let m;
@@ -353,7 +358,7 @@ export default function Messages() {
   async function kickMember(mb) {
     if (groupBusy) return;
     const nm = mb.nickname || mb.username || `UID ${mb.uid}`;
-    if (!(await appConfirm(`把 ${nm} 移出维护群？移出后 TA 将无法查看群消息（若仍符合进群条件可重新加入）。`, { title: '移出成员', danger: true, confirmText: '移出' }))) return;
+    if (!(await appConfirm(`把 ${nm} 移出维护群？移出后 TA 将无法查看群消息，需要由超级管理员重新拉入才能回群。`, { title: '移出成员', danger: true, confirmText: '移出' }))) return;
     setGroupBusy(true);
     try {
       const r = await post('/messages/group/kick', { uid: mb.uid });
@@ -390,14 +395,14 @@ export default function Messages() {
     requestAnimationFrame(() => { if (el) { el.focus(); el.setSelectionRange(pos + 1, pos + 1); } });
   }
 
-  function pickMention(mb) {
+  function pickMentionText(name) {
     const el = groupInputRef.current;
     const text = groupContent;
     const pos = el && typeof el.selectionStart === 'number' ? el.selectionStart : text.length;
     const ms = mentionState || { start: pos, pos, query: '' };
     const start = Math.max(0, Math.min(ms.start, text.length));
     const end = Math.max(start, Math.min(ms.pos, text.length));
-    const insert = `@${mb.username} `;
+    const insert = `@${name} `;
     const next = text.slice(0, start) + insert + text.slice(end);
     setGroupContent(next);
     setMentionState(null);
@@ -408,6 +413,14 @@ export default function Messages() {
       el.setSelectionRange(p, p);
     });
   }
+  function pickMention(mb) { pickMentionText(mb.username); }
+
+  const mentionAllMatch = (() => {
+    if (!mentionState || !groupChat?.joined) return false;
+    const q = String(mentionState.query || '').toLowerCase();
+    if (!q) return true;
+    return ['所有人', '全体成员', 'all'].some(k => k.startsWith(q));
+  })();
 
   const mentionCandidates = (() => {
     if (!mentionState || !groupChat?.joined) return [];
@@ -600,8 +613,11 @@ export default function Messages() {
             <Pager page={groupPage} size={GROUP_PAGE_SIZE} total={groupChat.total} onChange={goGroupPage} />
           </div>}
           <div className="divider" />
-          {mentionState && mentionCandidates.length > 0 && <div className="mention-picker">
-            <span className="meta" style={{ alignSelf: 'center' }}>选择群成员：</span>
+          {mentionState && (mentionAllMatch || mentionCandidates.length > 0) && <div className="mention-picker">
+            <span className="meta" style={{ alignSelf: 'center' }}>提及：</span>
+            {mentionAllMatch && <button type="button" onClick={() => pickMentionText('所有人')} title="提醒群内所有成员">
+              <i className="fa-solid fa-users" aria-hidden="true" /> 所有人
+            </button>}
             {mentionCandidates.map(mb => <button key={mb.uid} type="button" onClick={() => pickMention(mb)}>
               <Avatar src={mb.avatar} name={mb.nickname || mb.username} size={18} />
               <span>{mb.nickname || mb.username}</span>
@@ -609,7 +625,7 @@ export default function Messages() {
             </button>)}
           </div>}
           <textarea ref={groupInputRef} className="textarea" style={{ minHeight: 80 }}
-            placeholder="输入消息… 输入 @ 可提及群成员，Ctrl+Enter 发送"
+            placeholder="输入消息… 输入 @ 可提及群成员或 @所有人，Ctrl+Enter 发送"
             value={groupContent}
             onChange={e => { setGroupContent(e.target.value); syncMentionFromValue(e.target.value, e.target.selectionStart); }}
             onClick={e => syncMentionFromValue(e.target.value, e.target.selectionStart)}
