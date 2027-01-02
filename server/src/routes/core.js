@@ -7,6 +7,7 @@ import { ratingRanking } from '../core/contests.js';
 import { autoSettleRatings } from '../core/contests.js';
 import { ok, fail, needLogin, needPerm, parseId } from './router.js';
 import { unreadCount, conversations, setPmOff } from '../core/messages.js';
+import { maintGroupSummary } from '../core/maintGroup.js';
 import { globalSearch } from '../core/search.js';
 import { resolveQuickLink } from '../core/links.js';
 import { getCheckin, doCheckin } from '../core/checkins.js';
@@ -149,5 +150,5 @@ export function registerCoreRoutes(r) {
   });
 
   r.get('/api/messages/unread', ctx => ctx.user ? ok({ count: unreadCount(ctx.user.uid) }) : ok({ count: 0 }));
-  r.get('/api/messages/conversations', ctx => { const u = needLogin(ctx); return ok({ conversations: conversations(u.uid) }); });
+  r.get('/api/messages/conversations', ctx => { const u = needLogin(ctx); return ok({ conversations: conversations(u.uid), group: maintGroupSummary(u.uid) }); });
 }

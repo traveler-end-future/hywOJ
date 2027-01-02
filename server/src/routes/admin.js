@@ -14,6 +14,7 @@ import { listSensitiveWords, addSensitiveWords, removeSensitiveWord } from '../c
 import { listOwnedContent, transferOwnership } from '../core/ownership.js';
 import { adminBulkDelete, listAdminArticles, setArticleDomain } from '../core/content.js';
 import { DEFAULT_RATE_PER_MINUTE, listIpRateLimits, setIpRateLimit, removeIpRateLimit } from '../core/ipRateLimit.js';
+import { maintGroupConfig, maintGroupWhitelist, saveMaintGroupConfig, MAINT_GROUP_SETTING_KEY } from '../core/maintGroup.js';
 
 // 敏感词管理：任何管理成员（含仅持单项权限的管理员）可用。
 function needAdminUser(ctx) {
@@ -91,9 +92,29 @@ export function registerAdminRoutes(r) {
     if (!isSuperUser(ctx.user)) fail('只有超级管理员可以修改站点设置', 403);
     for (const [k, v] of Object.entries(ctx.body || {})) {
       if (!/^[a-z_]{1,40}$/.test(k)) continue;
+      // 维护群配置必须走 /api/admin/maint-group 的校验逻辑，不允许直接以字符串覆盖。
+      if (k === MAINT_GROUP_SETTING_KEY) continue;
       setSetting(k, String(v).slice(0, k.startsWith('doc_') ? 20000 : 4000));
     }
     return ok({ ok: true });
+  });
+
+  // 维护群（私信里的管理成员群聊）：站点设置里配置谁能进群。
+  r.get('/api/admin/maint-group', ctx => {
+    needLogin(ctx);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以查看站点设置', 403);
+    return ok({ config: maintGroupConfig(), whitelist: maintGroupWhitelist() });
+  });
+  r.put('/api/admin/maint-group', ctx => {
+    needLogin(ctx);
+    if (!isSuperUser(ctx.user)) fail('只有超级管理员可以修改站点设置', 403);
+    try {
+      const config = saveMaintGroupConfig(ctx.body || {});
+      return ok({ config, whitelist: maintGroupWhitelist() });
+    } catch (e) {
+      if (e instanceof ValueError) fail(e.message, 400);
+      throw e;
+    }
   });
 
   r.get('/api/admin/links', ctx => {
@@ -336,9 +357,10 @@ export function registerAdminRoutes(r) {
     if (!ctx.user.is_senior && !isSuperUser(ctx.user)) fail('只有高级管理可以永久删除账号', 403);
     const [o, msg] = manageGuard(ctx.user.uid, uid, '该用户');
     if (!o) fail(msg, 403);
-    for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'team_discussions', 'team_discussion_replies', 'tickets', 'sessions']) {
+    for (const t of ['notifications', 'submissions', 'private_messages', 'user_blocks', 'problems', 'articles', 'discussions', 'team_discussions', 'team_discussion_replies', 'tickets', 'sessions', 'maint_group_members']) {
       try { db.prepare(`DELETE FROM ${t} WHERE uid=?`).run(uid); } catch { /* some tables have no uid column */ }
     }
+    try { db.prepare('DELETE FROM maint_group_messages WHERE sender_uid=?').run(uid); } catch { /* 表尚未创建时忽略 */ }
     db.prepare('DELETE FROM users WHERE uid=?').run(uid);
     return ok({ ok: true });
   });

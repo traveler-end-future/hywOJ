@@ -340,6 +340,22 @@ CREATE TABLE IF NOT EXISTS private_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_pm_msg_conv ON private_messages(conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_pm_msg_unread ON private_messages(receiver_uid, is_read);
+-- 维护群（私信里的管理成员群聊）
+CREATE TABLE IF NOT EXISTS maint_group_members (
+  uid INTEGER PRIMARY KEY,
+  joined_at TEXT DEFAULT (datetime('now','localtime')),
+  last_read_id INTEGER DEFAULT 0,
+  by_uid INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS maint_group_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_uid INTEGER NOT NULL DEFAULT 0,
+  kind TEXT DEFAULT 'text',
+  content TEXT NOT NULL DEFAULT '',
+  mentions TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_mg_msg_id ON maint_group_messages(id);
 CREATE TABLE IF NOT EXISTS user_blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, blocked_uid INTEGER NOT NULL,
   created_at TEXT DEFAULT (datetime('now','localtime')), UNIQUE(uid, blocked_uid)

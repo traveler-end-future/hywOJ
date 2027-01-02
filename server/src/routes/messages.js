@@ -4,10 +4,17 @@ import {
   listBlocks, blockUser, unblockUser, openConversationByQuery, searchUsersForConversation,
 } from '../core/messages.js';
 import { publicUser } from '../core/users.js';
+import {
+  maintGroupState, maintGroupSummary, joinMaintGroup, leaveMaintGroup,
+  sendMaintGroupMessage, kickMaintGroupMember,
+} from '../core/maintGroup.js';
 import { db } from '../db.js';
 
 export function registerMessageRoutes(r) {
-  r.get('/api/messages', ctx => { const u = needLogin(ctx); return ok({ conversations: conversations(u.uid), unread: unreadCount(u.uid) }); });
+  r.get('/api/messages', ctx => {
+    const u = needLogin(ctx);
+    return ok({ conversations: conversations(u.uid), unread: unreadCount(u.uid), group: maintGroupSummary(u.uid) });
+  });
   // Candidate picker for new conversations: up to 10 best matches by
   // uid/username/nickname, sharing at least one character with the query.
   r.post('/api/messages/search-users', ctx => {
@@ -25,6 +32,32 @@ export function registerMessageRoutes(r) {
     catch (e) { throw new HttpError(400, e.message); }
     const peer = db.prepare('SELECT * FROM users WHERE uid=?').get(res.uid);
     return ok({ uid: res.uid, peer: publicUser(peer) });
+  });
+  // ---- 维护群（私信里的管理成员群聊）----
+  // 必须注册在 GET /api/messages/:uid 之前，否则 "group" 会被当成用户 UID。
+  r.get('/api/messages/group', ctx => {
+    const u = needLogin(ctx);
+    return ok(maintGroupState(u.uid, { page: ctx.query.page, size: ctx.query.size }));
+  });
+  r.post('/api/messages/group/join', ctx => {
+    const u = needLogin(ctx);
+    joinMaintGroup(u.uid);
+    return ok(maintGroupState(u.uid));
+  });
+  r.post('/api/messages/group/leave', ctx => {
+    const u = needLogin(ctx);
+    leaveMaintGroup(u.uid);
+    return ok(maintGroupState(u.uid));
+  });
+  r.post('/api/messages/group/send', ctx => {
+    const u = needLogin(ctx);
+    const res = sendMaintGroupMessage(u.uid, ctx.body?.content);
+    return ok({ ...res, unread: 0 }, { status: 201 });
+  });
+  r.post('/api/messages/group/kick', ctx => {
+    const u = needLogin(ctx);
+    kickMaintGroupMember(u, ctx.body?.uid);
+    return ok(maintGroupState(u.uid));
   });
   r.get('/api/messages/:uid', ctx => {
     const u = needLogin(ctx);

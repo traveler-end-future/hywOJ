@@ -2,6 +2,7 @@ import { db } from '../db.js';
 import { nowStr, intOr, ValueError } from '../util.js';
 import { hasAnyPerm, isSuperUser } from '../auth.js';
 import { wsHub } from '../ws.js';
+import { maintGroupUnread } from './maintGroup.js';
 
 export const ERR_PM_OFF = '对方已关闭私信接收（设置为「不接收私信」），消息未写入、未送达';
 
@@ -172,7 +173,7 @@ export function messagesWith(uid, peerUid, { page = 1, size = 50 } = {}) {
 }
 
 export function unreadCount(uid) {
-  return db.prepare('SELECT COUNT(*) n FROM private_messages WHERE receiver_uid=? AND is_read=0').get(uid).n;
+  return db.prepare('SELECT COUNT(*) n FROM private_messages WHERE receiver_uid=? AND is_read=0').get(uid).n + maintGroupUnread(uid);
 }
 
 export function markConversationRead(uid, peerUid) {

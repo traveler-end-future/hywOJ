@@ -13,7 +13,14 @@ const HEARTBEAT_MS = 30000;
 export function defaultSnapshot(uid) {
   const n = Number(uid) || 0;
   if (!n) return { unread_messages: 0, unread_notifications: 0 };
-  const unreadMessages = db.prepare('SELECT COUNT(*) n FROM private_messages WHERE receiver_uid=? AND is_read=0').get(n).n;
+  const unreadMessages = db.prepare('SELECT COUNT(*) n FROM private_messages WHERE receiver_uid=? AND is_read=0').get(n).n
+    + (() => {
+      // 维护群未读（表尚未创建时忽略，例如极旧的测试库）。
+      try {
+        return db.prepare(`SELECT COUNT(*) n FROM maint_group_messages g
+          JOIN maint_group_members m ON m.uid=? WHERE g.id > COALESCE(m.last_read_id,0) AND g.sender_uid <> ?`).get(n, n).n;
+      } catch { return 0; }
+    })();
   const unreadNotifications = db.prepare("SELECT COUNT(*) n FROM notifications WHERE uid=? AND is_read=0 AND kind<>'message'").get(n).n;
   return { unread_messages: unreadMessages, unread_notifications: unreadNotifications };
 }

@@ -363,6 +363,7 @@ const SHIFT_REFS = {
     ['team_contests', 'added_by'], ['polls', 'uid'], ['poll_votes', 'uid'], ['checkins', 'uid'],
     ['uid_reserved', 'uid'], ['sessions', 'uid'], ['quotes', 'created_by'],
     ['article_likes', 'uid'], ['article_comments', 'uid'], ['contest_guzhi_results', 'uid'],
+    ['maint_group_members', 'uid'], ['maint_group_members', 'by_uid'], ['maint_group_messages', 'sender_uid'],
   ],
   problems: [
     ['testcases', 'problem_id'], ['problem_files', 'problem_id'], ['submissions', 'problem_id'],

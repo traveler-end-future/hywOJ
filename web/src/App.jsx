@@ -462,6 +462,14 @@ export default function App() {
         });
         return;
       }
+      if (msg.type === 'group') {
+        // 维护群有新消息 / 成员变动：每个成员的未读数由服务端单独计算后随事件下发。
+        const unread = msg.data?.unread;
+        if (typeof unread === 'number') {
+          setSite(prev => (prev && prev.unread_messages !== unread ? { ...prev, unread_messages: unread } : prev));
+        }
+        return;
+      }
       if (msg.type !== 'message' && msg.type !== 'notification') return;
       // 未读数是包在 data 里的（{ type, data:{ ..., unread } }）；
       // 直接读 msg.unread 永远是 undefined，角标就只能等 refresh() 回来。

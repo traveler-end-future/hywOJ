@@ -4,21 +4,54 @@ import { get, post, del } from '../api.js';
 import { onSocketMessage, onSocketReady } from '../ws.js';
 import { useApp } from '../context.jsx';
 import { Card, Empty, Loading, UserLink, UserName, Pager, Avatar, Modal } from '../components/Common.jsx';
+import { appConfirm } from '../alert.js';
 import { fmtTime } from '../time.js';
 
 // Page size for a conversation is fixed by the server; never sent as a query.
 const CHAT_PAGE_SIZE = 50;
+const GROUP_PAGE_SIZE = 50;
 
 // Show the same timestamp format as the server for optimistic bubbles（显示统一两位年份）。
 function nowLabel() {
   return fmtTime(new Date());
 }
 
+function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// 把群消息正文中的 @群成员 渲染为高亮胶囊（用户名或昵称；前面不能紧接字母数字下划线，避免命中邮箱）。
+function renderGroupText(text, members) {
+  const src = String(text ?? '');
+  const names = new Set();
+  for (const m of members || []) {
+    if (m.username) names.add(m.username);
+    if (m.nickname) names.add(m.nickname);
+  }
+  if (!src || !names.size || !src.includes('@')) return src;
+  const parts = [...names].sort((a, b) => b.length - a.length).map(escapeRe);
+  let re;
+  try { re = new RegExp(`(?<![A-Za-z0-9_])@(?:${parts.join('|')})(?![A-Za-z0-9_\\-\\u4e00-\\u9fa5])`, 'g'); }
+  catch { return src; }
+  const out = [];
+  let last = 0; let i = 0; let m;
+  while ((m = re.exec(src))) {
+    if (m.index > last) out.push(src.slice(last, m.index));
+    out.push(<span key={`mn-${i++}`} className="msg-mention">{m[0]}</span>);
+    last = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (last < src.length) out.push(src.slice(last));
+  return out;
+}
+
 export default function Messages() {
   const { uid } = useParams();
   const navigate = useNavigate();
   const { me, toast, refresh } = useApp();
+  const isGroup = uid === 'group';
   const [convs, setConvs] = useState(null);
+  const [group, setGroup] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newQuery, setNewQuery] = useState('');
   const [newBusy, setNewBusy] = useState(false);
@@ -39,8 +72,25 @@ export default function Messages() {
   // 'bottom' after opening/sending, 'top' when browsing older pages.
   const scrollModeRef = useRef('bottom');
 
+  // ---- 维护群状态 ----
+  const [groupChat, setGroupChat] = useState(null);
+  const [groupPage, setGroupPage] = useState(1);
+  const [groupLoading, setGroupLoading] = useState(false);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupSending, setGroupSending] = useState(false);
+  const [groupContent, setGroupContent] = useState('');
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [mentionState, setMentionState] = useState(null);
+  const groupSeqRef = useRef(0);
+  const groupListRef = useRef(null);
+  const groupInputRef = useRef(null);
+  const groupScrollRef = useRef({ key: '', count: 0 });
+
   function loadConvs() {
-    return get('/messages/conversations').then(r => setConvs(r.conversations || [])).catch(() => setConvs([]));
+    return get('/messages/conversations').then(r => {
+      setConvs(r.conversations || []);
+      setGroup(r.group || null);
+    }).catch(() => setConvs([]));
   }
 
   // Read from refs so a request started before a conversation switch can never
@@ -49,6 +99,7 @@ export default function Messages() {
   function loadChat(pageOverride, silent = false) {
     const target = activeUidRef.current;
     if (!target) { setChat(null); setPeer(null); setChatLoading(false); return Promise.resolve(); }
+    if (target === 'group') return Promise.resolve();
     const wanted = pageOverride || page;
     const seq = ++chatSeqRef.current;
     if (!silent) setChatLoading(true);
@@ -75,6 +126,29 @@ export default function Messages() {
     });
   }
 
+  // 维护群：加载状态与消息（服务端在第 1 页时把群标记为已读）。
+  function loadGroupChat(pageOverride, silent = false) {
+    const wanted = pageOverride || groupPage;
+    const seq = ++groupSeqRef.current;
+    if (!silent) setGroupLoading(true);
+    return get(`/messages/group?page=${wanted}`).then(r => {
+      if (seq !== groupSeqRef.current) return;
+      setGroupChat(r);
+      setGroupPage(Number(r.page) || 1);
+      setGroupLoading(false);
+      setGroup(g => (g ? {
+        ...g, enabled: r.enabled, joined: r.joined, allowed: r.allowed, can_join: r.can_join,
+        member_count: r.member_count, unread: r.unread, last_message: r.last_message,
+        last_kind: r.last_kind, last_sender_uid: r.last_sender_uid, updated_at: r.updated_at,
+      } : g));
+      if (!silent) { loadConvs(); refresh(); }
+    }).catch(e => {
+      if (seq !== groupSeqRef.current) return;
+      setGroupLoading(false);
+      toast(e.message, 'error');
+    });
+  }
+
   useEffect(() => {
     loadConvs();
     get('/blocks').then(r => setBlocked(r.blocks || [])).catch(() => {});
@@ -83,6 +157,7 @@ export default function Messages() {
   useEffect(() => {
     activeUidRef.current = uid ? String(uid) : '';
     chatSeqRef.current++;
+    groupSeqRef.current++;
     // Force the next chat render to jump to the bottom even when reopening
     // the same conversation (the previous key would otherwise still match).
     scrollStateRef.current = { key: '', count: 0 };
@@ -90,8 +165,18 @@ export default function Messages() {
     setChat(null);
     setPeer(null);
     setPage(1);
-    if (uid) loadChat(1);
-    return () => { chatSeqRef.current++; };
+    setMembersOpen(false);
+    setMentionState(null);
+    if (uid === 'group') {
+      setGroupChat(null);
+      setGroupPage(1);
+      setGroupLoading(true);
+      groupScrollRef.current = { key: '', count: 0 };
+      loadGroupChat(1);
+    } else if (uid) {
+      loadChat(1);
+    }
+    return () => { chatSeqRef.current++; groupSeqRef.current++; };
   }, [uid]);
 
   function goPage(next) {
@@ -102,10 +187,22 @@ export default function Messages() {
     loadChat(next);
   }
 
+  function goGroupPage(next) {
+    groupScrollRef.current = { key: '', count: 0 };
+    loadGroupChat(next);
+  }
+
   // Incoming messages arrive over the shared socket, so no polling is needed.
   useEffect(() => {
     if (!uid) return undefined;
     return onSocketMessage(msg => {
+      if (msg.type === 'group') {
+        loadConvs();
+        if (uid === 'group' && groupPage === 1) {
+          loadGroupChat(1, true).then(() => refresh());
+        }
+        return;
+      }
       if (msg.type !== 'message') return;
       if (Number(msg.data?.sender_uid) === Number(uid)) {
         // Only pull the newest page; leave the user's history view untouched.
@@ -113,13 +210,14 @@ export default function Messages() {
         loadConvs();
       }
     });
-  }, [uid, page]);
+  }, [uid, page, groupPage]);
 
   // A reconnect means messages may have arrived while offline; resync the
   // conversation list and the open chat without flashing the loading state.
   useEffect(() => onSocketReady(() => {
     loadConvs();
-    if (uid) loadChat(1, true);
+    if (uid === 'group') loadGroupChat(1, true);
+    else if (uid) loadChat(1, true);
   }), [uid]);
 
   // Jump to the bottom on conversation switch, glide there on new messages.
@@ -146,9 +244,31 @@ export default function Messages() {
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [chat]);
 
+  // 维护群消息列表自动滚到底（切换 / 进入群聊或第 1 页有新消息时）；翻历史页回到顶部。
+  useLayoutEffect(() => {
+    const box = groupListRef.current;
+    if (!box || !isGroup || !groupChat || !groupChat.joined) return undefined;
+    const msgs = groupChat.messages || [];
+    const key = `g:${groupChat.page || 1}`;
+    const count = msgs.length;
+    const prev = groupScrollRef.current;
+    const jump = prev.key !== key;
+    const appended = !jump && groupChat.page === 1 && count > prev.count;
+    groupScrollRef.current = { key, count };
+    if (!jump && !appended) return undefined;
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (groupChat.page === 1) box.scrollTo({ top: box.scrollHeight, behavior: appended ? 'smooth' : 'auto' });
+        else box.scrollTo({ top: 0, behavior: 'auto' });
+      });
+    });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [groupChat, isGroup]);
+
   async function send() {
     const text = content.trim();
-    if (!text || !uid) return;
+    if (!text || !uid || isGroup) return;
     const target = Number(uid);
     const tempId = `pending-${Date.now()}`;
     setContent('');
@@ -176,6 +296,123 @@ export default function Messages() {
       toast(e.message, 'error');
     }
   }
+
+  // ---- 维护群操作 ----
+  async function joinGroup() {
+    if (groupBusy) return;
+    setGroupBusy(true);
+    try {
+      const r = await post('/messages/group/join', {});
+      setGroupChat(r);
+      setGroupPage(Number(r.page) || 1);
+      setGroupLoading(false);
+      loadConvs();
+      refresh();
+      toast('已加入维护群', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setGroupBusy(false); }
+  }
+
+  async function leaveGroup() {
+    if (groupBusy) return;
+    if (!(await appConfirm('确定退出维护群？退出后将无法查看群消息，之后符合进群条件仍可重新加入。', { title: '退出维护群', danger: true, confirmText: '退出' }))) return;
+    setGroupBusy(true);
+    try {
+      await post('/messages/group/leave', {});
+      setGroupChat(null);
+      setGroupContent('');
+      setMentionState(null);
+      navigate('/messages');
+      loadConvs();
+      refresh();
+      toast('已退出维护群', 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setGroupBusy(false); }
+  }
+
+  async function sendGroup() {
+    const text = groupContent.trim();
+    if (!text || groupSending) return;
+    setGroupSending(true);
+    try {
+      await post('/messages/group/send', { content: text });
+      setGroupContent('');
+      setMentionState(null);
+      setGroupPage(1);
+      await loadGroupChat(1, true);
+      loadConvs();
+      refresh();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setGroupSending(false); }
+  }
+
+  async function kickMember(mb) {
+    if (groupBusy) return;
+    const nm = mb.nickname || mb.username || `UID ${mb.uid}`;
+    if (!(await appConfirm(`把 ${nm} 移出维护群？移出后 TA 将无法查看群消息（若仍符合进群条件可重新加入）。`, { title: '移出成员', danger: true, confirmText: '移出' }))) return;
+    setGroupBusy(true);
+    try {
+      const r = await post('/messages/group/kick', { uid: mb.uid });
+      setGroupChat(r);
+      loadConvs();
+      toast(`${nm} 已被移出维护群`, 'success');
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setGroupBusy(false); }
+  }
+
+  // ---- 群内 @ 提及 ----
+  function syncMentionFromValue(value, caret) {
+    const pos = typeof caret === 'number' ? caret : value.length;
+    const before = value.slice(0, pos);
+    const m = /(?:^|[^A-Za-z0-9_])@([^\s@]{0,24})$/.exec(before);
+    if (m) setMentionState({ start: pos - m[1].length - 1, pos, query: m[1].toLowerCase() });
+    else setMentionState(null);
+  }
+
+  function openMentionPicker() {
+    const el = groupInputRef.current;
+    const text = groupContent;
+    const pos = el && typeof el.selectionStart === 'number' ? el.selectionStart : text.length;
+    const before = text.slice(0, pos);
+    const lastAt = before.lastIndexOf('@');
+    if (lastAt >= 0 && !/[\s@]/.test(before.slice(lastAt + 1))) {
+      setMentionState({ start: lastAt, pos, query: before.slice(lastAt + 1).toLowerCase() });
+      requestAnimationFrame(() => { if (el) { el.focus(); el.setSelectionRange(pos, pos); } });
+      return;
+    }
+    const next = `${text.slice(0, pos)}@${text.slice(pos)}`;
+    setGroupContent(next);
+    setMentionState({ start: pos, pos: pos + 1, query: '' });
+    requestAnimationFrame(() => { if (el) { el.focus(); el.setSelectionRange(pos + 1, pos + 1); } });
+  }
+
+  function pickMention(mb) {
+    const el = groupInputRef.current;
+    const text = groupContent;
+    const pos = el && typeof el.selectionStart === 'number' ? el.selectionStart : text.length;
+    const ms = mentionState || { start: pos, pos, query: '' };
+    const start = Math.max(0, Math.min(ms.start, text.length));
+    const end = Math.max(start, Math.min(ms.pos, text.length));
+    const insert = `@${mb.username} `;
+    const next = text.slice(0, start) + insert + text.slice(end);
+    setGroupContent(next);
+    setMentionState(null);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const p = start + insert.length;
+      el.setSelectionRange(p, p);
+    });
+  }
+
+  const mentionCandidates = (() => {
+    if (!mentionState || !groupChat?.joined) return [];
+    const q = mentionState.query || '';
+    return (groupChat.members || []).filter(mb => {
+      if (!q) return true;
+      return String(mb.username || '').toLowerCase().includes(q) || String(mb.nickname || '').toLowerCase().includes(q);
+    }).slice(0, 8);
+  })();
 
   async function toggleBlock() {
     const target = Number(uid);
@@ -230,28 +467,123 @@ export default function Messages() {
     }
   }
 
+  const isSuper = me?.level === 'super' || Number(me?.uid) === 1;
+  const canSeeGroupEntry = !!(group && group.enabled && (group.joined || group.allowed));
+  const groupJoined = !!groupChat?.joined;
+  const groupTitle = <span className="profile-title">
+    <span className="msg-group-avatar"><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
+    <b>维护群</b>{groupJoined && <span className="meta">（{groupChat?.member_count || 0} 人）</span>}
+  </span>;
+  const chatTitle = isGroup ? groupTitle : (peer ? <span className="profile-title"><Avatar src={peer.avatar} name={peer.nickname || peer.username} size={30} /><UserName uid={peer.uid} name={peer.nickname || peer.username} /></span> : '选择一个会话');
+
   return <div className={`msgs-layout${uid ? ' with-chat' : ''}`}>
     <Card className="msg-convs" title="会话" tight extra={<button className="btn sm" onClick={openNewDialog}><i className="fa-solid fa-plus" aria-hidden="true" /> 新建会话</button>}>
-      {convs === null ? <Loading /> : convs.length ? convs.map(c => <Link key={c.id} to={`/messages/${c.peer_uid}`}
-        className="card tight" style={{ margin: '0 0 8px', display: 'block', borderColor: Number(uid) === c.peer_uid ? 'var(--primary)' : undefined }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span className="row" style={{ gap: 8, minWidth: 0 }}>
-            <Avatar src={c.peer_avatar} name={c.peer_nick || c.peer_name} size={28} />
-            <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><UserName uid={c.peer_uid} name={c.peer_name || `UID ${c.peer_uid}`} /></b>
-          </span>
-          {c.unread > 0 && <span className="tag red">{c.unread}</span>}
-        </div>
-        <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message}</div>
-      </Link>) : <Empty text="还没有私信" />}
+      {convs === null ? <Loading /> : <>
+        {canSeeGroupEntry && (isGroup ? <div className="card tight msg-group-card" style={{ margin: '0 0 8px', borderColor: 'var(--primary)' }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="row" style={{ gap: 8, minWidth: 0 }}>
+              <span className="msg-group-avatar" style={{ width: 28, height: 28 }}><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
+              <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>维护群</b>
+              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '可加入'}</span>
+            </span>
+            {group.joined && group.unread > 0 && <span className="tag red">{group.unread}</span>}
+          </div>
+          <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {group.joined ? (group.last_message || '还没有消息') : '点击查看并加入维护群'}
+          </div>
+        </div> : <Link to="/messages/group" className="card tight msg-group-card" style={{ margin: '0 0 8px', display: 'block' }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="row" style={{ gap: 8, minWidth: 0 }}>
+              <span className="msg-group-avatar" style={{ width: 28, height: 28 }}><i className="fa-solid fa-users-gear" aria-hidden="true" /></span>
+              <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>维护群</b>
+              <span className="tag grey" style={{ flexShrink: 0 }}>{group.joined ? `${group.member_count} 人` : '可加入'}</span>
+            </span>
+            {group.joined && group.unread > 0 && <span className="tag red">{group.unread}</span>}
+          </div>
+          <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {group.joined ? (group.last_message || '还没有消息') : '管理成员内部群聊，点击进入'}
+          </div>
+        </Link>)}
+        {convs.length ? convs.map(c => <Link key={c.id} to={`/messages/${c.peer_uid}`}
+          className="card tight" style={{ margin: '0 0 8px', display: 'block', borderColor: !isGroup && Number(uid) === c.peer_uid ? 'var(--primary)' : undefined }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="row" style={{ gap: 8, minWidth: 0 }}>
+              <Avatar src={c.peer_avatar} name={c.peer_nick || c.peer_name} size={28} />
+              <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><UserName uid={c.peer_uid} name={c.peer_name || `UID ${c.peer_uid}`} /></b>
+            </span>
+            {c.unread > 0 && <span className="tag red">{c.unread}</span>}
+          </div>
+          <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_message}</div>
+        </Link>) : (!canSeeGroupEntry && <Empty text="还没有私信" />)}
+      </>}
       <div className="divider" />
       <div className="meta">拉黑用户：{blocked.map(b => <span key={b.blocked_uid} className="tag grey"><UserLink uid={b.blocked_uid} name={b.username} /></span>)}{!blocked.length && '无'}</div>
     </Card>
 
-    <Card className="msg-chat" title={peer ? <span className="profile-title"><Avatar src={peer.avatar} name={peer.nickname || peer.username} size={30} /><UserName uid={peer.uid} name={peer.nickname || peer.username} /></span> : '选择一个会话'} extra={<div className="row wrap" style={{ gap: 6 }}>
+    <Card className="msg-chat" title={chatTitle} extra={<div className="row wrap" style={{ gap: 6 }}>
       <Link to="/messages" className="btn sm msg-back"><i className="fa-solid fa-arrow-left" aria-hidden="true" /> 会话列表</Link>
-      {peer && <button className="btn sm" onClick={toggleBlock}>{blocked.some(b => Number(b.blocked_uid) === Number(uid)) ? '解除拉黑' : '拉黑该用户'}</button>}
+      {isGroup && groupJoined && <button className="btn sm" onClick={() => setMembersOpen(true)}><i className="fa-solid fa-user-group" aria-hidden="true" /> 成员 {groupChat?.member_count || 0}</button>}
+      {isGroup && groupJoined && <button className="btn sm" disabled={groupBusy} onClick={leaveGroup}>退出群聊</button>}
+      {!isGroup && peer && <button className="btn sm" onClick={toggleBlock}>{blocked.some(b => Number(b.blocked_uid) === Number(uid)) ? '解除拉黑' : '拉黑该用户'}</button>}
     </div>}>
-      {chat ? <>
+      {isGroup ? (
+        groupLoading && !groupChat ? <Loading /> : !groupChat ? (groupLoading ? <Loading /> : <Empty text="维护群加载失败" />) : !groupChat.enabled ? (
+          <div className="msg-group-join">
+            <h3><i className="fa-solid fa-users-gear" aria-hidden="true" /> 维护群</h3>
+            <p className="meta">维护群当前已关闭，暂时无法查看与加入。</p>
+          </div>
+        ) : !groupChat.joined ? (
+          <div className="msg-group-join">
+            <h3><i className="fa-solid fa-users-gear" aria-hidden="true" /> 维护群</h3>
+            <p className="meta">这里是站点管理成员的内部群聊，方便维护和互通消息。加入后可以查看<b>全部过往消息</b>，也能在群里用 @ 提及群内成员。</p>
+            <p className="meta">当前成员 {groupChat.member_count || 0} 人 · {groupChat.allowed ? '你符合进群条件' : '当前账号不在可进群范围内（可在站点设置里调整允许进群的人群）'}</p>
+            {groupChat.allowed && <button className="btn primary" disabled={groupBusy} onClick={joinGroup}><i className="fa-solid fa-user-plus" aria-hidden="true" /> {groupBusy ? '加入中…' : '加入维护群'}</button>}
+          </div>
+        ) : <>
+          <div ref={groupListRef} className="msg-list">
+            {groupChat.messages?.length ? groupChat.messages.map(m => {
+              if (m.kind !== 'text' || !m.sender_uid) {
+                return <div key={m.id} className="group-sys">{m.content}<span className="msg-time"> · {fmtTime(m.created_at)}</span></div>;
+              }
+              const mine = Number(m.sender_uid) === Number(me.uid);
+              const senderName = m.sender?.nickname || m.sender?.username || `UID ${m.sender_uid}`;
+              return <div key={m.id} className={`group-msg${mine ? ' mine' : ''}`}>
+                <Avatar src={m.sender?.avatar} name={senderName} size={30} />
+                <div className="group-msg-main">
+                  <div className="group-msg-head">
+                    <UserName uid={m.sender_uid} name={senderName} />
+                    <span className="msg-time">{fmtTime(m.created_at)}</span>
+                  </div>
+                  <div className={`msg-bubble${mine ? ' mine' : ''}`}>{renderGroupText(m.content, groupChat.members)}</div>
+                </div>
+              </div>;
+            }) : <Empty text="还没有消息，发一条消息吧" />}
+          </div>
+          {(groupChat.total || 0) > GROUP_PAGE_SIZE && <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}>
+            <Pager page={groupPage} size={GROUP_PAGE_SIZE} total={groupChat.total} onChange={goGroupPage} />
+          </div>}
+          <div className="divider" />
+          {mentionState && mentionCandidates.length > 0 && <div className="mention-picker">
+            <span className="meta" style={{ alignSelf: 'center' }}>选择群成员：</span>
+            {mentionCandidates.map(mb => <button key={mb.uid} type="button" onClick={() => pickMention(mb)}>
+              <Avatar src={mb.avatar} name={mb.nickname || mb.username} size={18} />
+              <span>{mb.nickname || mb.username}</span>
+              {mb.nickname && mb.username && <span className="meta">@{mb.username}</span>}
+            </button>)}
+          </div>}
+          <textarea ref={groupInputRef} className="textarea" style={{ minHeight: 80 }}
+            placeholder="输入消息… 输入 @ 可提及群成员，Ctrl+Enter 发送"
+            value={groupContent}
+            onChange={e => { setGroupContent(e.target.value); syncMentionFromValue(e.target.value, e.target.selectionStart); }}
+            onClick={e => syncMentionFromValue(e.target.value, e.target.selectionStart)}
+            onKeyUp={e => { if (e.key === 'Escape') setMentionState(null); }}
+            onKeyDown={e => { if (e.ctrlKey && e.key === 'Enter') sendGroup(); }} />
+          <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, gap: 8 }}>
+            <button className="btn sm" type="button" onClick={openMentionPicker}><i className="fa-solid fa-at" aria-hidden="true" /> @ 群成员</button>
+            <button className="btn primary" onClick={sendGroup} disabled={!groupContent.trim() || groupSending}>{groupSending ? '发送中…' : '发送（Ctrl+Enter）'}</button>
+          </div>
+        </>
+      ) : chat ? <>
         <div ref={listRef} className="msg-list">
           {chatLoading ? <Loading /> : chat.messages?.length ? chat.messages.map(m => <div key={m.id} style={{ display: 'flex', justifyContent: Number(m.sender_uid) === Number(me.uid) ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
             <div className={`msg-bubble${Number(m.sender_uid) === Number(me.uid) ? ' mine' : ''}`} style={{ maxWidth: '72%', padding: '8px 13px' }}>
@@ -267,6 +599,22 @@ export default function Messages() {
         <div className="text-right" style={{ marginTop: 8 }}><button className="btn primary" onClick={send} disabled={!content.trim()}>发送（Ctrl+Enter）</button></div>
       </> : (chatLoading || uid) ? <Loading /> : <Empty text="从左侧选择一位用户开始聊天" />}
     </Card>
+
+    {membersOpen && isGroup && groupChat?.joined && <Modal title={`维护群成员（${groupChat.member_count || (groupChat.members || []).length}）`} onClose={() => setMembersOpen(false)} width={460}>
+      <div style={{ padding: '4px 16px 16px', maxHeight: 400, overflowY: 'auto' }}>
+        {(groupChat.members || []).map(mb => <div key={mb.uid} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', gap: 8 }}>
+          <Link to={`/user/${mb.uid}`} className="row" style={{ gap: 8, minWidth: 0 }} onClick={() => setMembersOpen(false)}>
+            <Avatar src={mb.avatar} name={mb.nickname || mb.username} size={28} />
+            <span style={{ minWidth: 0 }}>
+              <b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><UserName uid={mb.uid} name={mb.nickname || mb.username} /></b>
+              {mb.joined_at && <span className="meta">{fmtTime(mb.joined_at)} 加入</span>}
+            </span>
+          </Link>
+          {isSuper && Number(mb.uid) !== Number(me.uid) && <button className="btn sm danger" disabled={groupBusy} onClick={() => kickMember(mb)}>移出</button>}
+        </div>)}
+        {!(groupChat.members || []).length && <div className="meta">暂无成员</div>}
+      </div>
+    </Modal>}
 
     {newOpen && <Modal title="新建会话" onClose={() => setNewOpen(false)} width={460}>
       <div style={{ padding: '4px 16px 16px' }}>
