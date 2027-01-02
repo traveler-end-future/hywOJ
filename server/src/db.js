@@ -524,9 +524,15 @@ export function initDb() {
     }
     fs.writeFileSync(linksMarker, '1');
   }
-  const tags = ['动态规划', '贪心', '数学', '字符串', '数据结构', '图论', '搜索', '模拟'];
-  const ins = db.prepare('INSERT OR IGNORE INTO tags(name,color,sort_order) VALUES(?,?,?)');
-  tags.forEach((name, i) => ins.run(name, '#3498db', i));
+  // 默认算法标签只在首次初始化时种入（与 .links_seeded / .sensitive_words_seeded 相同的一次性标记）。
+  // 以前每次 initDb() 都无条件 INSERT OR IGNORE，导致服务重启或快照恢复后，管理页删掉的默认标签又被补回来。
+  const tagsMarker = path.join(DATA, '.tags_seeded');
+  if (!fs.existsSync(tagsMarker)) {
+    const tags = ['动态规划', '贪心', '数学', '字符串', '数据结构', '图论', '搜索', '模拟'];
+    const ins = db.prepare('INSERT OR IGNORE INTO tags(name,color,sort_order) VALUES(?,?,?)');
+    if (!db.prepare('SELECT COUNT(*) n FROM tags').get().n) tags.forEach((name, i) => ins.run(name, '#3498db', i));
+    try { fs.writeFileSync(tagsMarker, '1'); } catch { /* ignore */ }
+  }
   db.prepare("UPDATE users SET is_admin=1 WHERE uid=1").run();
   // 独立投票页已并入讨论区：把还没挂到帖子上的旧投票补成一条投票帖（幂等）。
   try {
