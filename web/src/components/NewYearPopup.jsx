@@ -9,6 +9,15 @@ const TO_YEAR = 2027;
 const FLIP_DELAY_MS = 1250;
 const AUTO_CLOSE_MS = 11000;
 const CLOSE_FADE_MS = 420;
+// 每个浏览器只弹一次：首次展示即写入，之后打开/刷新站点都不再出现。
+const SEEN_KEY = 'hywoj_newyear_2027_seen';
+
+function hasSeen() {
+  try { return localStorage.getItem(SEEN_KEY) === '1'; } catch { return false; }
+}
+function markSeen() {
+  try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* 隐私模式等存储不可用时忽略 */ }
+}
 
 // 固定种子的星点，避免每次渲染位置变化。
 const STARS = Array.from({ length: 56 }, (_, i) => {
@@ -150,7 +159,7 @@ function startFireworks(canvas, isOpen) {
 }
 
 export default function NewYearPopup() {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(() => !hasSeen());
   const [flipped, setFlipped] = useState(false);
   const [closing, setClosing] = useState(false);
   const canvasRef = useRef(null);
@@ -171,6 +180,8 @@ export default function NewYearPopup() {
   }, []);
 
   useEffect(() => {
+    if (!visible) return undefined;
+    markSeen();
     const mq = typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
       : null;
@@ -191,7 +202,7 @@ export default function NewYearPopup() {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [close]);
+  }, [close, visible]);
 
   // 翻面后点燃烟花；关闭时停止继续发射，让已有粒子自然消散到卸载。
   useEffect(() => {
